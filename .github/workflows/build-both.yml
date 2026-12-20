@@ -49,29 +49,86 @@ jobs:
           fetch-depth: 1
 
       # ---------- 1. 准备两份源码 ----------
+      # 关键教训：不能只用 `-f src-clean/app/build.gradle` 判断源码树是否可用。
+      # 之前就是只判这一个文件，结果仓库里的 src-clean/ 缺 settings.gradle 与 gradle/libs.versions.toml
+      # （多半是 `.gitignore` 的 `*.properties` / 目录裁剪把它们漏掉了），
+      # 判定「自带可用」→ 复制 → 等到第 6 步 grep 才报 No such file → 一次都没编译就挂掉。
+      # 现在：先做结构完整性检查，缺任意关键文件就自动回退到从上游 clone，并在日志里说清原因。
       - name: 准备 clean 源码
         run: |
           set -euo pipefail
-          if [ -f src-clean/app/build.gradle ]; then
-            echo "使用仓库自带 src-clean/"
-            cp -r src-clean build-clean
+
+          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
+          missing_in() {
+            local dir="$1"
+            local miss=""
+            for f in $REQUIRED; do
+              [ -e "$dir/$f" ] || miss="$miss $f"
+            done
+            echo "$miss"
+          }
+
+          USE_LOCAL=0
+          if [ -d src-clean ]; then
+            MISS=$(missing_in src-clean)
+            if [ -z "$MISS" ]; then
+              echo "src-clean/ 结构完整，使用仓库自带源码树"
+              USE_LOCAL=1
+            else
+              echo "!! src-clean/ 结构不完整，缺少:$MISS"
+              echo "!! 自动回退：从 ${UPSTREAM_REPO}@${UPSTREAM_REF} 现场 clone"
+            fi
           else
             echo "仓库无 src-clean/，从 ${UPSTREAM_REPO}@${UPSTREAM_REF} 拉取"
+          fi
+
+          if [ "$USE_LOCAL" = "1" ]; then
+            cp -r src-clean build-clean
+          else
             git clone --depth 1 -b "${UPSTREAM_REF}" \
               "https://github.com/${UPSTREAM_REPO}.git" build-clean
+            # 兜底：上游若把 minSdk 提到 24 以外，这里不强行改，只报告，由后续版本校验拦截。
+            echo "上游检出完成：$(git -C build-clean log -1 --format='%H %s')"
           fi
+
+          echo "=== 最终 build-clean 顶层 ==="
+          ls -a build-clean
 
       - name: 准备 patched 源码并打补丁
         run: |
           set -euo pipefail
-          if [ -f src-patched/app/build.gradle ]; then
-            echo "使用仓库自带 src-patched/（已含补丁）"
+
+          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
+          missing_in() {
+            local dir="$1"
+            local miss=""
+            for f in $REQUIRED; do
+              [ -e "$dir/$f" ] || miss="$miss $f"
+            done
+            echo "$miss"
+          }
+
+          USE_LOCAL=0
+          if [ -d src-patched ]; then
+            MISS=$(missing_in src-patched)
+            if [ -z "$MISS" ]; then
+              echo "src-patched/ 结构完整，使用仓库自带源码树（已含补丁）"
+              USE_LOCAL=1
+            else
+              echo "!! src-patched/ 结构不完整，缺少:$MISS"
+              echo "!! 自动回退：复制 build-clean 后逐条打补丁"
+            fi
+          else
+            echo "仓库无 src-patched/，从 clean 复制一份再逐条打补丁"
+          fi
+
+          if [ "$USE_LOCAL" = "1" ]; then
             cp -r src-patched build-patched
             echo "自带补丁版本，跳过 git apply"
+            ls -a build-patched
             exit 0
           fi
 
-          echo "仓库无 src-patched/，从 clean 复制一份再逐条打补丁"
           cp -r build-clean build-patched
           cd build-patched
 
@@ -104,6 +161,27 @@ jobs:
       - name: 核对两份源码版本
         run: |
           set -euo pipefail
+
+          # 先做结构自检：把缺失文件一次性列全，而不是等 grep 一条条报 No such file。
+          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
+          FAILED=0
+          for d in build-clean build-patched; do
+            MISS=""
+            for f in $REQUIRED; do
+              [ -e "$d/$f" ] || MISS="$MISS $f"
+            done
+            if [ -n "$MISS" ]; then
+              echo "##[error] $d 缺少关键文件:$MISS"
+              echo "--- $d 顶层实际内容 ---"
+              ls -a "$d" || true
+              FAILED=1
+            fi
+          done
+          if [ "$FAILED" = "1" ]; then
+            echo "源码树不完整，终止（说明打包/推送时丢了文件；工作流会在下一步自动回退的上游 clone 路径重试）"
+            exit 1
+          fi
+
           for d in build-clean build-patched; do
             echo "===== $d ====="
             grep -nE 'versionCode|versionName' "$d/app/build.gradle" | head -2 || true

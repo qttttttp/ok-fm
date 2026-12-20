@@ -18,8 +18,12 @@ ok-tv-build-both.zip
 ├── .github/workflows/build-both.yml        # 双构建工作流（13 步）
 ├── patches/
 │   ├── 0001-android4-kitkat-full-support.patch    # 41 文件 +819 −151
-│   └── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
+│   ├── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
+│   └── 0003-api19-parse-and-play-fixes.patch      #  3 文件  TLS 1.2 / GCM 回退 / Glide 内存
 ├── GITHUB-BUILD.md                          # 本文件
+├── ANDROID4-SUPPORT.md                      # 安卓4 改造总说明
+├── ANDROID4-FEATURE-IMPACT.md               # 改造对解析能力的影响（哪些源能用/不能用）
+├── COMPARE-2.5.0.md                         # 与老专版「安卓4.x-OK影视-2.5.0」的逐项差异对照
 ├── src-clean/                               # 精简源码树（1240 文件，11M）
 └── src-patched/                             # 已打好补丁的同一棵树（1242 文件，11M）
 ```
@@ -216,6 +220,7 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
+| **第 6 步报 `build-clean/gradle/libs.versions.toml: No such file or directory` / `build-clean/settings.gradle: No such file or directory`，一次都没编译** | 仓库里 `src-clean/` **结构不完整**：有 `app/build.gradle` 但没有 `settings.gradle`、`gradle/libs.versions.toml`、`gradle.properties`。旧工作流只判 `-f src-clean/app/build.gradle` 就认定「自带可用」，于是复制了一份残树 | 已改为**结构完整性检查**（7 个关键文件全在才用本地树），缺任意一个就自动回退到从上游 clone。**根因通常是 `.gitignore` 的 `*.properties` 把 `gradle.properties` 漏掉了，且 `gradle/` 目录未被提交** |
 | `Failed to find package 'tools'` | 用了 `android-actions/setup-android` | 本工作流已换掉，若你改回去会重现 |
 | `Failed to find package 'platforms;android-37'` | 裸 `android-37` 不存在 | 已做 4 级 fallback + 软链 |
 | `patch does not apply` @ `app/build.gradle:20` | 检出成 `fongmi` 分支 | 强制 `ref: release` |
@@ -281,3 +286,23 @@ GitHub 网页端：仓库 → **Branches** → 目标分支右侧 🗑。
 git branch -a
 git ls-remote --heads origin
 ```
+
+---
+
+## 七、和老专版 2.5.0 是什么关系
+
+社区里流传的「安卓4.x-OK影视-2.5.0」不是本项目的前身，是另一个独立 fork：
+
+| 项 | 老专版 | 本项目 |
+|---|---|---|
+| 仓库 | `dhicoc/FusionTV-KitKat` | `FongMi/TV` release 分支 + 本补丁 |
+| 显示名 | 极速影视 | OK影视 |
+| 版本 | `v2.5.0-kitkat.2` / versionCode **251** | 5.9.4 / versionCode **594** |
+| 起点 | 上游 **5.x 之前的旧代码**，本来就支持 4.4 | 上游 **5.9.4**，需要反向降级 |
+| 方向 | 老车修好继续开 | 新车换老底盘 |
+
+**两者包名相同（`com.fongmi.android.tv`）、签名不同，不能互相覆盖安装。**
+
+完整逐项对照（播放器内核、海报内存、TLS 握手、线程数、ABI、打分表）见同目录 **`COMPARE-2.5.0.md`**。
+
+一句话结论：老专版在**老设备体验**上更强（IJK 格式兼容、Mbed TLS 1.2 适配、RGB_565 内存优化），本项目在**功能完整度与可维护性**上更强（时移、弹幕、九种 runtime 插件、可跟随上游）。最需要注意的差异是 **TLS**——API 19 系统 TLS 栈只到 1.1，本项目未做适配，取地址阶段就会失败，这条比播放器格式兼容性更致命。

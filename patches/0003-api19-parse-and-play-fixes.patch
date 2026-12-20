@@ -1,0 +1,217 @@
+diff --git a/catvod/src/main/java/com/github/catvod/net/OkHttp.java b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+--- a/catvod/src/main/java/com/github/catvod/net/OkHttp.java
++++ b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+@@ -10,15 +10,22 @@
+ import com.github.catvod.utils.Auth;
+ import com.google.common.net.HttpHeaders;
+ 
++import java.io.IOException;
++import java.net.InetAddress;
+ import java.net.Proxy;
++import java.net.Socket;
+ import java.security.GeneralSecurityException;
+ import java.security.SecureRandom;
+ import java.security.cert.X509Certificate;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
+ import java.util.Map;
+ import java.util.Objects;
+ import java.util.concurrent.TimeUnit;
+ 
+ import javax.net.ssl.SSLContext;
++import javax.net.ssl.SSLSocket;
+ import javax.net.ssl.SSLSocketFactory;
+ import javax.net.ssl.TrustManager;
+ import javax.net.ssl.X509TrustManager;
+@@ -252,14 +259,91 @@
+ 
+     private static SSLSocketFactory createSslSocketFactory(X509TrustManager trustManager) {
+         try {
++            // API 19 上 "TLS" 协商上限停在 TLS 1.1，而现代站点几乎只开 1.2+，
++            // 直接握手会被对端以 protocol_version 断掉。这里显式把 TLSv1.2 加进启用列表。
++            // 老系统的 SSLSocketFactory 默认不启用 1.2，但底层实现是支持的（Conscrypt/OpenSSL），
++            // 只需 setEnabledProtocols 打开它——这是官方 SDK 文档给出的做法，不需要换 TLS 栈。
+             SSLContext context = SSLContext.getInstance("TLS");
+             context.init(null, new TrustManager[]{trustManager}, new SecureRandom());
+-            return context.getSocketFactory();
++            return new Tls12SocketFactory(context.getSocketFactory());
+         } catch (GeneralSecurityException e) {
+             throw new IllegalStateException("Unable to initialize TLS", e);
+         }
+     }
+ 
++    /**
++     * 在握手前把 TLSv1.2 加进 SSLSocket 的启用协议列表。
++     * <p>
++     * 保留设备原本已启用的协议（TLSv1/1.1）作为回退，只是把 1.2 追加进去，
++     * 因此对新系统（本身已默认启用 1.2）是幂等的，对 API 19 则是把被默认关闭的 1.2 打开。
++     */
++    private static final class Tls12SocketFactory extends SSLSocketFactory {
++
++        private static final String TLS_1_2 = "TLSv1.2";
++
++        private final SSLSocketFactory delegate;
++
++        Tls12SocketFactory(SSLSocketFactory delegate) {
++            this.delegate = delegate;
++        }
++
++        @Override
++        public String[] getDefaultCipherSuites() {
++            return delegate.getDefaultCipherSuites();
++        }
++
++        @Override
++        public String[] getSupportedCipherSuites() {
++            return delegate.getSupportedCipherSuites();
++        }
++
++        @Override
++        public Socket createSocket() throws IOException {
++            return configure(delegate.createSocket());
++        }
++
++        @Override
++        public Socket createSocket(Socket socket, String host, int port, boolean autoClose) throws IOException {
++            return configure(delegate.createSocket(socket, host, port, autoClose));
++        }
++
++        @Override
++        public Socket createSocket(String host, int port) throws IOException {
++            return configure(delegate.createSocket(host, port));
++        }
++
++        @Override
++        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
++            return configure(delegate.createSocket(host, port, localHost, localPort));
++        }
++
++        @Override
++        public Socket createSocket(InetAddress host, int port) throws IOException {
++            return configure(delegate.createSocket(host, port));
++        }
++
++        @Override
++        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
++            return configure(delegate.createSocket(address, port, localAddress, localPort));
++        }
++
++        private Socket configure(Socket socket) {
++            if (!(socket instanceof SSLSocket ssl)) return socket;
++            String[] supported = ssl.getSupportedProtocols();
++            if (supported == null || !Arrays.asList(supported).contains(TLS_1_2)) return socket;
++            List<String> enabled = new ArrayList<>(Arrays.asList(ssl.getEnabledProtocols()));
++            if (!enabled.contains(TLS_1_2)) {
++                enabled.add(TLS_1_2);
++                try {
++                    ssl.setEnabledProtocols(enabled.toArray(new String[0]));
++                } catch (IllegalArgumentException ignored) {
++                    // 个别 ROM 的 SSLSocket 实现会拒绝追加，此时退回系统默认行为。
++                }
++            }
++            return socket;
++        }
++    }
++
+     @SuppressLint({"TrustAllX509TrustManager", "CustomX509TrustManager"})
+     private static X509TrustManager trustAllCertificates() {
+         return new X509TrustManager() {
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Crypto.java b/catvod/src/main/java/com/github/catvod/utils/Crypto.java
+--- a/catvod/src/main/java/com/github/catvod/utils/Crypto.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Crypto.java
+@@ -139,14 +139,42 @@
+     private static String aesGcm(boolean encrypt, String input, boolean inputBase64, String keyHex, String ivHex, boolean outputBase64) throws GeneralSecurityException {
+         byte[] data = !encrypt && !inputBase64 ? fromHex(input) : decode(input, inputBase64);
+         if (!encrypt && data.length < GCM_TAG_SIZE) return "";
+-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+-        SecretKeySpec key = new SecretKeySpec(fromHex(keyHex), "AES");
+-        GCMParameterSpec params = new GCMParameterSpec(GCM_TAG_SIZE * Byte.SIZE, fromHex(ivHex));
+-        cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, key, params);
+-        byte[] output = cipher.doFinal(data);
++        byte[] iv = fromHex(ivHex);
++        byte[] output = doGcm(encrypt, data, fromHex(keyHex), iv);
+         return encrypt && !outputBase64 ? toHex(output) : encode(output, outputBase64);
+     }
+ 
++    /**
++     * 执行 AES/GCM 加解密，兼容 API 19。
++     * <p>
++     * 为什么需要两个分支：Android 4.4（API 19）的 Cipher provider 只接受
++     * {@link IvParameterSpec} 作为 GCM 参数；直接传 {@link GCMParameterSpec}
++     * 会抛 {@code NoSuchAlgorithmException}（该 provider 的算法表里没有这种 init 签名）。
++     * 而 GCMParameterSpec 的类本身自 API 19 起才存在，所以类加载没问题，问题在 provider 的分派。
++     * <p>
++     * 两个分支在密码学上是等价的：GCM 默认认证标签长度就是 128 位，
++     * 这正是 {@link #GCM_TAG_SIZE} 的取值，因此 IvParameterSpec 路径得到的
++     * 密文、标签与 GCMParameterSpec 路径逐字节相同。解密时两者可以互相解开。
++     * <p>
++     * 优先走 GCMParameterSpec 是因为它显式声明了 tLen，语义更清楚，且能正确抛
++     * {@code AEADBADTagException}；失败时退回 IvParameterSpec 只影响异常类型（改为 BadPaddingException），
++     * 不影响解密正确性。
++     */
++    private static byte[] doGcm(boolean encrypt, byte[] data, byte[] key, byte[] iv) throws GeneralSecurityException {
++        SecretKeySpec keySpec = new SecretKeySpec(key, "AES");
++        int operation = encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE;
++        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
++        try {
++            cipher.init(operation, keySpec, new GCMParameterSpec(GCM_TAG_SIZE * Byte.SIZE, iv));
++        } catch (GeneralSecurityException | RuntimeException unsupported) {
++            // API 19 的 provider 不认 GCMParameterSpec，换用等价的 IvParameterSpec。
++            // 注意必须重新 getInstance：已经失败的 Cipher 实例状态不确定，不能复用。
++            cipher = Cipher.getInstance("AES/GCM/NoPadding");
++            cipher.init(operation, keySpec, new IvParameterSpec(iv));
++        }
++        return cipher.doFinal(data);
++    }
++
+     private static Cipher newCipher(String transformation, String algorithm, boolean encrypt, byte[] key, byte[] iv) throws GeneralSecurityException {
+         if (iv == null && transformation.contains("/CBC/")) throw new GeneralSecurityException("IV is required for CBC mode");
+         Cipher cipher = Cipher.getInstance(transformation);
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/OkGlideModule.java b/app/src/main/java/com/fongmi/android/tv/utils/OkGlideModule.java
+--- a/app/src/main/java/com/fongmi/android/tv/utils/OkGlideModule.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/OkGlideModule.java
+@@ -10,8 +10,13 @@
+ import com.bumptech.glide.Registry;
+ import com.bumptech.glide.annotation.GlideModule;
+ import com.bumptech.glide.integration.okhttp3.OkHttpUrlLoader;
++import com.bumptech.glide.load.DecodeFormat;
++import com.bumptech.glide.load.engine.cache.LruResourceCache;
++import com.bumptech.glide.load.engine.cache.MemorySizeCalculator;
++import com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool;
+ import com.bumptech.glide.load.model.GlideUrl;
+ import com.bumptech.glide.module.AppGlideModule;
++import com.bumptech.glide.request.RequestOptions;
+ import com.github.catvod.net.OkHttp;
+ 
+ import java.io.InputStream;
+@@ -19,9 +24,29 @@
+ @GlideModule
+ public class OkGlideModule extends AppGlideModule {
+ 
++    /**
++     * 老设备（1GB 内存的 ARM32 电视/盒子）上 Glide 默认配置的瓶颈：
++     * <ul>
++     *   <li>默认解码格式 ARGB_8888，每像素 4 字节。海报墙一屏十几张 720p 海报就是几十 MB。</li>
++     *   <li>默认内存缓存与 BitmapPool 按 {@code MemorySizeCalculator} 推算，在内存充裕的机器上能到几十 MB，
++     *       但在低内存设备上加上 ARGB_8888 很容易触发 OOM，表现为海报墙滑动闪退或整页变白。</li>
++     * </ul>
++     * 这里把解码格式改成 RGB_565（每像素 2 字节，内存直接减半），并把缓存上下限压到 16MB。
++     * <p>
++     * RGB_565 的代价是色深从 24 位降到 16 位，在电视观看距离下肉眼基本不可分辨；
++     * 而 ARGB_8888 的 alpha 通道对 JPEG 海报毫无用处（海报不透明），属于纯浪费。
++     */
++    private static final int CACHE_BYTES = 16 * 1024 * 1024;
++
+     @Override
+     public void applyOptions(@NonNull Context context, @NonNull GlideBuilder builder) {
+         builder.setLogLevel(Log.ERROR);
++        builder.setDefaultRequestOptions(new RequestOptions().format(DecodeFormat.PREFER_RGB_565));
++        // 不直接用固定值，而是对系统推荐值取小：在高内存机上是 16MB，在极低内存机上
++        // 仍会进一步收缩，避免把缓存开得比可用内存还大反而加重 GC 压力。
++        MemorySizeCalculator calculator = new MemorySizeCalculator.Builder(context).build();
++        builder.setMemoryCache(new LruResourceCache(Math.min(calculator.getMemoryCacheSize(), CACHE_BYTES)));
++        builder.setBitmapPool(new LruBitmapPool(Math.min(calculator.getBitmapPoolSize(), CACHE_BYTES)));
+     }
+ 
+     @Override

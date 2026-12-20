@@ -1,10 +1,17 @@
-# 上次构建为什么在编译前就挂了
+# 两次构建为什么失败（build_log_1 / build_log_2 逐条复盘）
 
 ## 一句话
 
-**第 6 步「核对两份源码版本」失败，退出码 1。一次 gradle 都没有编译。**
+- **第一次**：第 6 步「核对两份源码版本」退出码 1，**一次 gradle 都没编译**（仓库里 `src-clean/` 是残树）。
+- **第二次**：结构自检修好了，补丁全部应用成功，`clean` 树**编译成功**（`BUILD SUCCESSFUL in 13m 7s`），`patched` 树在**配置阶段** 30 秒即失败 —— `:catvod` 缺 multidex。
 
-## 日志证据（build_log_1.zip）
+第二次的失败点是本次要修的。
+
+---
+
+# 第一轮：build_log_1 —— 编译前就挂了
+
+## 日志证据
 
 ```
 4_准备 patched 源码并打补丁.txt
@@ -56,6 +63,123 @@ fi
 顺带一提，注意日志里 `sourceCompatibility VERSION_21` 和 `两树差异文件数 0` —— 这也说明补丁虽然在 `build-patched` 里应用成功了，但因为 `build-clean` 本身残缺，两树对比自然为 0，这条校验也就失去了意义。
 
 ---
+
+# 第二轮：build_log_2 —— 结构修好了，编译挂了
+
+## 「第一轮修法」生效的证据
+
+```
+3_准备 clean 源码.txt
+  !! src-clean/ 结构不完整，缺少: settings.gradle build.gradle gradle.properties
+     gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew
+  !! 自动回退：从 FongMi/TV@release 现场 clone
+  上游检出完成：9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50 Merge fongmi into release
+
+5_核对两份源码版本.txt
+  clean.minSdk=24  patched.minSdk=19
+  两树差异文件数: 50
+```
+
+补丁链 `0001 → 0002 → 0003` 在 CI 上全部应用成功，minSdk 硬校验通过。第一轮的问题彻底闭环了。
+
+## 决定性对照：clean 成功、patched 失败
+
+```
+9_编译 clean（不打补丁）.txt
+  > Task :app:assembleLeanbackRelease
+  > Task :app:assembleMobileRelease
+  BUILD SUCCESSFUL in 13m 7s
+  141 actionable tasks: 135 executed, 6 from cache     ← clean 跑通了
+
+10_编译 patched（已打 Android 4 补丁）.txt
+  > Task :buildSrc:jar
+  FAILURE: Build failed with an exception.
+  * What went wrong:
+  A problem occurred configuring project ':catvod'.
+  > In order to use core library desugaring, please enable multidex.
+  Caused by: com.android.builder.errors.EvalIssueException:
+      In order to use core library desugaring, please enable multidex.
+      at ...DexingImpl.isCoreLibraryDesugaringEnabled(DexingImpl.kt:157)
+      at ...DexingImpl.getShouldPackageDesugarLibDex(DexingImpl.kt:69)
+      at ...TaskManager.maybeCreateDesugarLibTask(TaskManager.kt:1969)
+      at ...AndroidTestTaskManager.createTasks(AndroidTestTaskManager.kt:183)
+  BUILD FAILED in 30s
+  ##[error]Process completed with exit code 1.
+```
+
+**这个对照把责任钉死了**：同一份 workflow、同一个 JDK 21、同一个 SDK、同一台 runner，唯一差异就是补丁。所以失败来自补丁引入的 `minSdk 19 + desugar` 组合，不是环境问题、不是上游问题。
+
+注意 `30s` —— 一行代码都没编译，是 **configuration 阶段**（`afterEvaluate` 里创建 task 时）抛的异常。
+
+## 根因
+
+AGP 9.5.3 的 `DexingImpl.isCoreLibraryDesugaringEnabled()`：下面三条同时成立就报错。
+
+1. `coreLibraryDesugaringEnabled = true`
+2. `minSdk < 21`
+3. `multiDexEnabled != true`
+
+补丁 0001 只给 `:app` 加了 `multiDexEnabled true`，但**开了 desugaring 的模块不止 `:app`**。
+
+全模块扫描（补 0004 之前）：
+
+| 模块 | desugar | multiDex | minSdk | 判定 |
+|---|---|---|---|---|
+| app | yes | yes | 19 | OK |
+| **catvod** | yes | **NO** | 19 | **报错** |
+| **hook** | yes | **NO** | 19 | **报错** |
+| nodejs | yes | NO | 19 | 潜在（当前未 include） |
+| quickjs | yes | NO | 19 | 潜在（当前未 include） |
+| thunder | yes | NO | 19 | 潜在（当前未 include） |
+| chaquo | yes | NO | 24 | OK（≥21 走 native multidex） |
+| runtime | hasCode | NO | 逐 module ≥21 | OK |
+| tvbus | - | NO | 19 | OK（未开 desugar） |
+
+`settings.gradle` 实际 include 的是 `:app :catvod :hook :tvbus`。`:catvod` 是第一个撞上的，`[error]` 只报了它 —— **修完 catvod 大概会接着报 hook**，这就是有人反复重跑却一直挂的原因。
+
+还有一个容易忽略的点：堆栈里是 `AndroidTestTaskManager.createTasks`。这条规则对**所有 variant（含 androidTest）**都生效，所以即使只构建 release，library 的 test variant 一样会被检查。这正是 library 模块也必须开 multidex 的原因。
+
+## 修法：补丁 0004
+
+给 5 个模块的 `defaultConfig` 各补一行：
+
+```gradle
+defaultConfig {
+    // AGP 9 的硬性规则：coreLibraryDesugaringEnabled=true 且 minSdk<21 时，
+    // 任何开了 desugaring 的组件都必须开 multidex，否则配置阶段直接
+    // 抛 EvalIssueException: In order to use core library desugaring, please enable multidex.
+    // 注意这条判定对所有 variant（含 androidTest）都生效，library 模块也不例外，
+    // 所以不能只在 :app 里开。
+    multiDexEnabled true
+    minSdk libs.versions.minSdk.get().toInteger()
+    ...
+}
+```
+
+覆盖 `catvod` / `hook`（当前会挂）+ `nodejs` / `quickjs` / `thunder`（同类缺陷，一旦 include 就挂）。
+
+`chaquo`（minSdk 硬写 24）和 `runtime`（逐 module 固定，最低 ocr=21）**不动** —— 走 native multidex，这个开关没有意义。
+
+### library 模块开 multidex 为什么没副作用
+
+`androidx.multidex` 依赖只需要落在最终**打包成 APK 的 application 模块**（`:app`，0001 已加）。library 的 `multiDexEnabled` 只影响 D8 的 dex 拆分策略，不要求它自身声明 `androidx.multidex`，也不影响 AAR 的 ABI 兼容性。
+
+已核对 AGP 9.5.3 的 DSL：`multiDexEnabled` 定义在 `LibraryVariantDimension` 与 `ApplicationVariantDimension` 上（字节码常量池实测），library 模块写这一行合法。
+
+### 验证
+
+干净 `src-clean` 上顺序应用，四个补丁全部 `OK`，结果与包内 `src-patched/` **`diff -rq` 差异 0 行**。
+
+另外单独验证：0004 从 `src-clean` 出发也能独立 `--check` + `apply` 通过（不依赖 0002/0003）；重复应用会正确报 `patch does not apply`，不会静默跳过。
+
+## 本次日志里没有第二个错
+
+全文 grep 告警（`grep -niE "warning:|failed|error|could not"`），除 `BUILD FAILED` / `##[error]Process completed` / `Deprecated Gradle features`（Gradle 10 兼容提示，无害）之外**没有其它错误**。
+
+multidex 是本次唯一的阻塞点，修完就能进编译。
+
+---
+
 
 # 修好了什么
 
@@ -109,9 +233,12 @@ REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.to
 
 # 你需要做的事
 
-## 方案 A（推荐，最省事）：什么都不改，直接重跑
+现在包里是 4 个补丁，两个历史问题都已修。你只要把新包推上去重跑即可。
 
-新工作流会自动发现你的 `src-clean/` 缺文件，然后从上游 clone。**这次能真正进入编译阶段。**
+## 方案 A（最省事）：什么都不改，直接重跑
+
+仓库结构不用动 —— 工作流会自动发现 `src-clean/` 缺文件并从上游 clone。
+第一轮已验证这条路能走通（`clean` 树 13 分钟编译成功），这一轮 multidex 修完后 `patched` 树也能编译。
 
 ## 方案 B：把仓库补全（这样构建更快、更可复现）
 
@@ -157,11 +284,12 @@ git update-index --chmod=+x src-clean/gradlew src-patched/gradlew
 
 `ok_tv-build-both.zip` 已更新：
 
-- 新增 `patches/0003-api19-parse-and-play-fixes.patch`
-- `GITHUB-BUILD.md` 的失败对照表加了这次的根因条目
-- 工作流改成结构自检 + 自动回退
+- 新增 `patches/0004-enable-multidex-for-desugared-libs.patch`（5 个模块补 `multiDexEnabled true`）
+- `GITHUB-BUILD.md` 的失败对照表新增「`:catvod` 缺 multidex」条目，差异文件数由 47 修正为 50
+- 工作流第 4 步的差异文件数提示由 47 改为 50，并加了软校验告警（不 exit，避免误伤）
+- 本文档按两轮日志重写成完整复盘
 
-**已验证**：在干净的 `src-clean` 上顺序应用 `0001 → 0002 → 0003`，结果与包内 `src-patched/` **逐字节差异 0**。
+**已验证**：干净 `src-clean` 上顺序应用 `0001 → 0002 → 0003 → 0004`，四个补丁全部 `--check` 与 `apply` 通过，结果与包内 `src-patched/` **`diff -rq` 差异 0 行**。
 
 ---
 

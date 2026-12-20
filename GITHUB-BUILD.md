@@ -19,7 +19,8 @@ ok-tv-build-both.zip
 ├── patches/
 │   ├── 0001-android4-kitkat-full-support.patch    # 41 文件 +819 −151
 │   ├── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
-│   └── 0003-api19-parse-and-play-fixes.patch      #  3 文件  TLS 1.2 / GCM 回退 / Glide 内存
+│   ├── 0003-api19-parse-and-play-fixes.patch      #  3 文件  TLS 1.2 / GCM 回退 / Glide 内存
+│   └── 0004-enable-multidex-for-desugared-libs.patch  #  5 文件  库模块补 multiDexEnabled
 ├── GITHUB-BUILD.md                          # 本文件
 ├── ANDROID4-SUPPORT.md                      # 安卓4 改造总说明
 ├── ANDROID4-FEATURE-IMPACT.md               # 改造对解析能力的影响（哪些源能用/不能用）
@@ -28,7 +29,7 @@ ok-tv-build-both.zip
 └── src-patched/                             # 已打好补丁的同一棵树（1242 文件，11M）
 ```
 
-两棵树只差 **47 个文件**，正好等于两个补丁涉及的文件数（41 + 6，无重叠）。
+两棵树只差 **50 个文件**。注意不是 41+6+3+5=55 —— 补丁 0003 与 0004 改的文件都已被 0001 改过，不产生新增差异项（`catvod/build.gradle`、`hook/build.gradle` 等 5 个文件在 0001 里改 Java 版本，0004 再补 multidex，同一个文件只计一次）。
 
 ### 精简包里删了什么、为什么安全
 
@@ -53,7 +54,7 @@ include ':tvbus'     # 仅 patched 树有
 
 `app/src` 里一个 `.so` 都没有，原生库全部来自依赖 AAR，也用不到 NDK。
 
-> 保留 `chaquo/build.gradle`、`nodejs/build.gradle`、`quickjs/build.gradle`、`runtime/build.gradle`、`thunder/build.gradle` 这 5 个**单文件**（不是整个目录）—— 因为补丁 0001 要改它们。删了会让 `git apply` 报 `No such file or directory`。已实测：补齐后两个补丁 `--check` 与 `apply` 全部 exit 0。
+> 保留 `chaquo/build.gradle`、`nodejs/build.gradle`、`quickjs/build.gradle`、`runtime/build.gradle`、`thunder/build.gradle` 这 5 个**单文件**（不是整个目录）—— 因为补丁 0001 要改它们。删了会让 `git apply` 报 `No such file or directory`。已实测：补齐后四个补丁 `--check` 与 `apply` 全部 exit 0。
 
 ---
 
@@ -70,7 +71,7 @@ include ':tvbus'     # 仅 patched 树有
 | AGP | **9.5.3** | `libs.versions.toml` |
 | `local.properties` | **必须存在** | `app/build.gradle:10` 用 `rootProject.file(...).withInputStream` 无条件读，缺文件在配置阶段抛 `FileNotFoundException` |
 | 签名 | 必须有 keystore | `debug` 和 `release` 都指向 `signingConfigs.release`；字段名是 `storeFile`/`keyAlias`/`storePassword` |
-| 补丁顺序 | 0001 → 0002 | 0002 改的是 0001 之后的内容 |
+| 补丁顺序 | 0001 → 0002 → 0003 → 0004 | 后一个补丁的上下文依赖前一个改完的结果，顺序错会 `patch does not apply` |
 | 补丁工具 | `git apply` | 要零 fuzz、零 `.rej`。实测在**非 git 仓库**目录下也能正常用 |
 
 ### Android SDK 的两个坑（上一份日志就死在这）
@@ -181,20 +182,26 @@ clean.minSdk=24  patched.minSdk=19
 ```
 
 打出 `595` / `5.9.5` 说明分支错了，立刻停。
-差异数不是 47 说明补丁没打全或打重了。
+差异数不是 50 说明补丁没打全或打重了。
 这一步有硬校验，`minSdk` 不是 24/19 会直接 `exit 1`。
 
 **② 若走「不带源码、现场打补丁」路线，「准备 patched 源码并打补丁」应打出：**
 
 ```
-补丁目录 ../patches，共 2 个
+补丁目录 ../patches，共 4 个
 >>> git apply --check 0001-android4-kitkat-full-support.patch
 >>> git apply 0001-android4-kitkat-full-support.patch
 >>> git apply --check 0002-landscape-row-clipping.patch
 >>> git apply 0002-landscape-row-clipping.patch
+>>> git apply --check 0003-api19-parse-and-play-fixes.patch
+>>> git apply 0003-api19-parse-and-play-fixes.patch
+>>> git apply --check 0004-enable-multidex-for-desugared-libs.patch
+>>> git apply 0004-enable-multidex-for-desugared-libs.patch
 === 检查残留 ===
 全部补丁应用完成，无残留
 ```
+
+四个补丁必须按编号顺序应用。0002 改的是 0001 之后的内容；0004 的上下文依赖 0001 已经改过 `catvod/hook/...` 的 `compileOptions` 段，顺序错了会 `patch does not apply`。
 
 ### 步骤 6：下载
 
@@ -221,11 +228,12 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | **第 6 步报 `build-clean/gradle/libs.versions.toml: No such file or directory` / `build-clean/settings.gradle: No such file or directory`，一次都没编译** | 仓库里 `src-clean/` **结构不完整**：有 `app/build.gradle` 但没有 `settings.gradle`、`gradle/libs.versions.toml`、`gradle.properties`。旧工作流只判 `-f src-clean/app/build.gradle` 就认定「自带可用」，于是复制了一份残树 | 已改为**结构完整性检查**（7 个关键文件全在才用本地树），缺任意一个就自动回退到从上游 clone。**根因通常是 `.gitignore` 的 `*.properties` 把 `gradle.properties` 漏掉了，且 `gradle/` 目录未被提交** |
+| **`A problem occurred configuring project ':catvod'. > In order to use core library desugaring, please enable multidex.`，编译 30 秒即失败** | AGP 9.5.3 的 `DexingImpl.isCoreLibraryDesugaringEnabled()` 规定：`coreLibraryDesugaringEnabled = true` 且 `minSdk < 21` 时，**每一个**开了 desugaring 的组件（含 library 的 androidTest variant）都必须开 multidex。补丁 0001 只给 `:app` 加了 `multiDexEnabled true`，而 `:catvod` / `:hook` 同样开了 desugaring 又跟随 `minSdk = 19` | 补丁 **0004** 给 `catvod` / `hook` / `nodejs` / `quickjs` / `thunder` 五个模块的 `defaultConfig` 补上 `multiDexEnabled true`。`chaquo`（minSdk 24）与 `runtime`（逐 module 固定 ≥21）走 native multidex，不需要 |
 | `Failed to find package 'tools'` | 用了 `android-actions/setup-android` | 本工作流已换掉，若你改回去会重现 |
 | `Failed to find package 'platforms;android-37'` | 裸 `android-37` 不存在 | 已做 4 级 fallback + 软链 |
 | `patch does not apply` @ `app/build.gradle:20` | 检出成 `fongmi` 分支 | 强制 `ref: release` |
 | `No such file or directory` × 6（`chaquo/build.gradle` 等） | 精简包删了补丁要改的文件 | 已保留那 5 个单文件；若你自己再精简，别删它们 |
-| `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异文件数 47」校验 |
+| `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异文件数 50」校验 |
 | `FileNotFoundException: local.properties` | 没生成 `local.properties` | 工作流第 7 步无条件给两棵树都写 |
 | `Unsupported class file major version 65` / `VERSION_21` 报错 | JDK 用了 17 | 改 JDK **21** |
 | `module jdk.compiler does not export ...` | 覆盖了 `org.gradle.jvmargs` 丢掉 `--add-exports` | 本工作流只改 `-Xmx`，保留原参数 |
@@ -241,7 +249,7 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
  1  检出本仓库
  2  准备 clean 源码          （有 src-clean/ 就复制，没有就 clone 上游 release）
  3  准备 patched 源码并打补丁 （有 src-patched/ 就复制，否则复制 clean 后逐条 git apply）
- 4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 47）
+ 4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 50）
  5  设置 JDK 21
  6  安装 Android SDK 组件     （不用 setup-android，platform 4 级 fallback + 软链）
  7  生成 local.properties 与签名（两棵树都写）

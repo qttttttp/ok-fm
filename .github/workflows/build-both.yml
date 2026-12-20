@@ -1,0 +1,357 @@
+name: Build Both Variants (clean + patched)
+
+# 一次构建产出两份 APK：
+#   clean   = 上游纯净源码，不打补丁（minSdk 24 / Java 21）
+#   patched = 同一份源码，先应用 Android 4.4 补丁（minSdk 19 / Java 17）
+#
+# 仓库结构两种都支持：
+#   A) 只放 patches/ + .github/           -> 工作流现场从上游 clone
+#   B) 再放 src-clean/ 与 src-patched/    -> 直接用本地源码树（免下载、结果可复现）
+#                                           工作流会优先用本地那份。
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavors:
+        description: '要构建的 flavor（逗号分隔：leanback,mobile）'
+        required: true
+        default: 'leanback,mobile'
+      build_type:
+        description: '构建类型'
+        required: true
+        default: 'release'
+        type: choice
+        options: [release, debug]
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: FongMi/TV
+  UPSTREAM_REF: release
+  # compileSdk / targetSdk 均为 37，buildTools 37.0.0（两棵树相同）
+  SDK_PLATFORM: 'platforms;android-37'
+  SDK_BUILD_TOOLS: 'build-tools;37.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      # ---------- 0. 检出本仓库（补丁 + 可能自带的源码树） ----------
+      - name: 检出本仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # ---------- 1. 准备两份源码 ----------
+      - name: 准备 clean 源码
+        run: |
+          set -euo pipefail
+          if [ -f src-clean/app/build.gradle ]; then
+            echo "使用仓库自带 src-clean/"
+            cp -r src-clean build-clean
+          else
+            echo "仓库无 src-clean/，从 ${UPSTREAM_REPO}@${UPSTREAM_REF} 拉取"
+            git clone --depth 1 -b "${UPSTREAM_REF}" \
+              "https://github.com/${UPSTREAM_REPO}.git" build-clean
+          fi
+
+      - name: 准备 patched 源码并打补丁
+        run: |
+          set -euo pipefail
+          if [ -f src-patched/app/build.gradle ]; then
+            echo "使用仓库自带 src-patched/（已含补丁）"
+            cp -r src-patched build-patched
+            echo "自带补丁版本，跳过 git apply"
+            exit 0
+          fi
+
+          echo "仓库无 src-patched/，从 clean 复制一份再逐条打补丁"
+          cp -r build-clean build-patched
+          cd build-patched
+
+          shopt -s nullglob
+          files=(../patches/*.patch)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "!! 找不到 patches/*.patch，patched 将与 clean 完全一致"
+            exit 1
+          fi
+          echo "补丁目录 ../patches，共 ${#files[@]} 个"
+          for f in "${files[@]}"; do
+            echo "==============================================="
+            echo ">>> git apply --check $(basename "$f")"
+            # 必须显式 -c core.autocrlf=false：
+            # 若 runner 上开着 autocrlf，git apply 会把打出 CRLF，补丁上下文与实际文件行尾不一致，
+            # 后续补丁（0002 改的是 0001 之后的文件）就会 apply 失败，而且报错位置很误导。
+            git -c core.autocrlf=false apply --check "$f"
+            echo ">>> git apply $(basename "$f")"
+            git -c core.autocrlf=false apply "$f"
+          done
+
+          echo "=== 检查残留 ==="
+          if find . \( -name '*.rej' -o -name '*.orig' \) -print | grep -q .; then
+            echo "补丁产生了 .rej/.orig，中止"
+            find . \( -name '*.rej' -o -name '*.orig' \) -print
+            exit 1
+          fi
+          echo "全部补丁应用完成，无残留"
+
+      - name: 核对两份源码版本
+        run: |
+          set -euo pipefail
+          for d in build-clean build-patched; do
+            echo "===== $d ====="
+            grep -nE 'versionCode|versionName' "$d/app/build.gradle" | head -2 || true
+            grep -nE '^(minSdk|compileSdk|targetSdk|buildTools) ' "$d/gradle/libs.versions.toml" || true
+            grep -nE 'sourceCompatibility|targetCompatibility' "$d/app/build.gradle" | head -2 || true
+            grep -nE '^include ' "$d/settings.gradle" || true
+          done
+          echo "===== 两树差异文件数（应等于补丁涉及文件数 47）====="
+          diff -rq build-clean build-patched 2>/dev/null | wc -l || true
+
+          # 硬校验：minSdk 必须是 24 / 19，防呆
+          CL=$(grep -E '^minSdk ' build-clean/gradle/libs.versions.toml | grep -oE '"[0-9]+"' | tr -d '"')
+          PT=$(grep -E '^minSdk ' build-patched/gradle/libs.versions.toml | grep -oE '"[0-9]+"' | tr -d '"')
+          echo "clean.minSdk=$CL  patched.minSdk=$PT"
+          [ "$CL" = "24" ] || { echo "clean minSdk 应为 24，实为 $CL"; exit 1; }
+          [ "$PT" = "19" ] || { echo "patched minSdk 应为 19，实为 $PT"; exit 1; }
+
+      # ---------- 2. JDK ----------
+      # 上游 clean 树用 Java 21（sourceCompatibility VERSION_21 + gradle-daemon-jvm toolchainVersion=21），
+      # patched 树被补丁降到 17。用 JDK 21 可以同时满足两边（17 目标在 21 上可编）。
+      - name: 设置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      # ---------- 3. Android SDK ----------
+      # 关键修正：不使用 android-actions/setup-android。
+      # 它默认 packages 含 "tools"，而这个包在新版 SDK 仓库里已不存在，
+      # 会报 "Warning: Failed to find package 'tools'" 然后 exit 1。
+      # 这里用 runner 自带的 sdkmanager，只装真正需要的包。
+      - name: 安装 Android SDK 组件
+        run: |
+          set -euo pipefail
+          BASE="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "SDK root = $BASE"
+
+          SDKMANAGER="$BASE/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$BASE" -name sdkmanager -type f 2>/dev/null | head -1)
+          fi
+          if [ -z "${SDKMANAGER:-}" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "找不到 sdkmanager，列出已知 cmdline-tools："
+            ls -1 "$BASE/cmdline-tools" 2>/dev/null || true
+            exit 1
+          fi
+          echo "sdkmanager = $SDKMANAGER"
+          "$SDKMANAGER" --version
+
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+
+          # build-tools 与 platform-tools 是 stable 通道，必有
+          "$SDKMANAGER" --install "${SDK_BUILD_TOOLS}" "platform-tools"
+
+          # platform 需容错：google 仓库里 API 37 的目录名是 android-37.0 / 37.1 / 37.2，
+          # 裸 android-37 大概率不存在。逐个尝试，装到哪个就把哪个软链成 android-37。
+          INSTALLED=""
+          for p in "${SDK_PLATFORM}" "platforms;android-37.0" "platforms;android-37.1" "platforms;android-37.2"; do
+            echo "----- 尝试 $p -----"
+            if "$SDKMANAGER" --install "$p" > /dev/null 2>&1; then
+              INSTALLED="${p#platforms;}"
+              echo "OK: $p"
+              break
+            fi
+            echo "失败：$p"
+          done
+
+          if [ -z "$INSTALLED" ]; then
+            echo "所有 platform 候选都装不上，已有平台："
+            ls -1 "$BASE/platforms" 2>/dev/null || true
+            exit 1
+          fi
+
+          if [ "$INSTALLED" != "android-37" ]; then
+            if [ -d "$BASE/platforms/$INSTALLED" ]; then
+              rm -rf "$BASE/platforms/android-37"
+              ln -sfn "$BASE/platforms/$INSTALLED" "$BASE/platforms/android-37"
+              echo "已把 $INSTALLED 链接为 android-37"
+            fi
+          fi
+
+          echo "=== platforms ==="
+          ls -1 "$BASE/platforms" || true
+          echo "=== build-tools ==="
+          ls -1 "$BASE/build-tools" || true
+
+          # 传给后续步骤
+          echo "ANDROID_SDK_ROOT=$BASE" >> "$GITHUB_ENV"
+
+      # ---------- 4. local.properties + 签名 ----------
+      # app/build.gradle 用 rootProject.file('local.properties').withInputStream { ... } 无条件读取，
+      # 文件缺失会在配置阶段抛 FileNotFoundException。必须给两棵树都写。
+      # 签名字段名严格对齐 app/build.gradle：storeFile / keyAlias / storePassword（keyPassword 复用同一值）。
+      - name: 生成 local.properties 与签名
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          KS="$(pwd)/ci.jks"
+
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > ci.jks
+            PASS="${KEYSTORE_PASSWORD}"
+            ALIAS="${KEYSTORE_ALIAS:-ci}"
+            echo "使用仓库 Secrets 提供的签名（alias=$ALIAS）"
+          else
+            PASS="ci123456"
+            ALIAS="ci"
+            keytool -genkeypair -v \
+              -keystore ci.jks -storepass "$PASS" -keypass "$PASS" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 36500 \
+              -dname "CN=CI, OU=CI, O=CI, L=CI, S=CI, C=CN" > /dev/null 2>&1
+            echo "用临时自签 CI 签名（每次构建都不同，覆盖安装会失败，仅保证包可安装）"
+          fi
+
+          for d in build-clean build-patched; do
+            {
+              echo "sdk.dir=$SDK_DIR"
+              echo "storeFile=$KS"
+              echo "keyAlias=$ALIAS"
+              echo "storePassword=$PASS"
+            } > "$d/local.properties"
+            echo "--- $d/local.properties ---"
+            sed 's/\(storePassword=\).*/\1***/' "$d/local.properties"
+          done
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+
+      # ---------- 5/6. 编译 ----------
+      # splits.abi 里 universalApk=false，一次 assemble<Flavor><Type> 会同时产出
+      # arm64-v8a 与 armeabi-v7a 两个 APK（由 AbiApkPackaging 重命名为 <device>-<abi>.apk）。
+      #
+      # 两点注意（都踩过）：
+      # 1) 不要用 -Dorg.gradle.jvmargs 覆盖。上游 gradle.properties 里的 jvmargs 带
+      #    --add-exports jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED，覆盖会丢掉它，
+      #    buildSrc 的 Groovy 编译会因模块访问限制失败。这里改成只调大 Xmx、保留原参数。
+      # 2) 关闭 configuration cache 要用命令行开关 --no-configuration-cache，
+      #    -Dorg.gradle.configuration-cache=false 不是有效写法。
+      - name: 编译 clean（不打补丁）
+        run: |
+          set -euo pipefail
+          FLAVORS="${{ inputs.flavors || 'leanback,mobile' }}"
+          TYPE="${{ inputs.build_type || 'release' }}"
+          cd build-clean
+          chmod +x gradlew
+
+          # 只把 -Xmx 调到 4g，其余参数（含 --add-exports）原样保留
+          sed -i 's/^-Xmx[0-9]*[mMgG]/-Xmx4g/' gradle.properties
+          sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
+          grep '^org.gradle.jvmargs' gradle.properties
+
+          TASKS=""
+          IFS=',' read -ra FLIST <<< "$FLAVORS"
+          for fl in "${FLIST[@]}"; do
+            fl=$(echo "$fl" | xargs)
+            [ -z "$fl" ] && continue
+            # leanback -> Leanback ; mobile -> Mobile
+            CAP="$(echo "${fl:0:1}" | tr '[:lower:]' '[:upper:]')${fl:1}"
+            TASKS="$TASKS assemble${CAP}${TYPE^}"
+          done
+          echo ">>> ./gradlew$TASKS"
+          ./gradlew $TASKS \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
+      - name: 编译 patched（已打 Android 4 补丁）
+        run: |
+          set -euo pipefail
+          FLAVORS="${{ inputs.flavors || 'leanback,mobile' }}"
+          TYPE="${{ inputs.build_type || 'release' }}"
+          cd build-patched
+          chmod +x gradlew
+
+          sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
+          grep '^org.gradle.jvmargs' gradle.properties
+
+          TASKS=""
+          IFS=',' read -ra FLIST <<< "$FLAVORS"
+          for fl in "${FLIST[@]}"; do
+            fl=$(echo "$fl" | xargs)
+            [ -z "$fl" ] && continue
+            CAP="$(echo "${fl:0:1}" | tr '[:lower:]' '[:upper:]')${fl:1}"
+            TASKS="$TASKS assemble${CAP}${TYPE^}"
+          done
+          echo ">>> ./gradlew$TASKS"
+          ./gradlew $TASKS \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
+      # ---------- 7. 收集产物 ----------
+      # 产物按 flavor 分目录：app/build/outputs/apk/<flavor>/<type>/*.apk
+      # 文件名由 AbiApkPackaging 定为 <device>-<abi>.apk（如 leanback-arm64_v8a.apk），
+      # clean 与 patched 会重名，所以必须加前缀区分。
+      - name: 收集 APK
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          for pair in "clean:build-clean" "patched:build-patched"; do
+            tag="${pair%%:*}"
+            dir="${pair##*:}"
+            [ -d "$dir/app/build/outputs/apk" ] || continue
+            find "$dir/app/build/outputs/apk" -name '*.apk' -type f -print0 \
+              | while IFS= read -r -d '' f; do
+                  cp "$f" "artifacts/${tag}-$(basename "$f")"
+                  echo "收集 ${tag}-$(basename "$f")  ($(du -h "$f" | cut -f1))"
+                done
+            # buildSrc 的 export 任务额外把产物复制到 Release/apk
+            if [ -d "$dir/Release/apk" ]; then
+              find "$dir/Release/apk" -name '*.apk' -type f -print0 \
+                | while IFS= read -r -d '' f; do
+                    cp -n "$f" "artifacts/${tag}-$(basename "$f")" 2>/dev/null || true
+                  done
+            fi
+          done
+          echo "=== artifacts ==="
+          ls -la artifacts || true
+
+      - name: 上传 clean 产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-clean-${{ github.run_number }}
+          path: artifacts/clean-*.apk
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: 上传 patched 产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-patched-${{ github.run_number }}
+          path: artifacts/patched-*.apk
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_number }}
+          path: |
+            build-clean/**/build/reports/**
+            build-patched/**/build/reports/**
+            **/*.log
+          if-no-files-found: ignore
+          retention-days: 7

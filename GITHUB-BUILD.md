@@ -1,352 +1,283 @@
-# 在 GitHub 上编译 OK影视（含 Android 4 补丁）完整步骤
+# 在 GitHub 上同时构建「不打补丁」和「打补丁」两份 OK影视
 
-本文两条路线：
+一次 workflow 跑完，产出两份 APK：
 
-- **路线 A（推荐）**：建一个自己的补丁仓库，只放补丁和任务流，CI 自动检出**上游 release 分支**源码 → 打补丁 → 出 APK
-- **路线 B**：不想用 Actions，在本地/自己的机器上编译
+| 产物 | 来源 | minSdk | Java | 用途 |
+|---|---|---|---|---|
+| `clean-*.apk` | 上游纯净源码，**不打补丁** | 24 | 21 | 对照组 / Android 5+ 正常版 |
+| `patched-*.apk` | 同一份源码 + Android 4.4 补丁 | 19 | 17 | Android 4.4 可用版 |
 
-> **最重要的一件事，先说清楚**
->
-> 补丁的基线是 `FongMi/TV` 的 **`release` 分支**（版本 5.9.4 / `versionCode 594`）。
-> **不是** `fongmi` 分支。`fongmi` 分支是 5.9.5 / `versionCode 595`，文件结构和依赖表都不一样。
->
-> 用错分支的表现是：`0001` 在第一个文件 `app/build.gradle:20` 处就 `patch does not apply`，
-> 后面跟着 8 条 `No such file or directory`（`TimeshiftSession.java` / `TimeshiftTimeline.java` 找不到）。
->
-> 本文的工作流已经**显式写死** `repository: FongMi/TV` + `ref: release`，不会再踩这个坑。
+两份同构建、同签名、同 flavor、同 ABI，方便直接对比差异。
 
 ---
 
-## 前置：交付物里有什么
+## 一、交付包里有什么
 
 ```
-ok-tv-android4-kitkat-fixed.zip
-├── .github/workflows/android.yml                    # 工作流（直接放仓库即可）
+ok-tv-build-both.zip
+├── .github/workflows/build-both.yml        # 双构建工作流（13 步）
 ├── patches/
-│   ├── 0001-android4-kitkat-full-support.patch      # 41 文件 +819 −151
-│   └── 0002-landscape-row-clipping.patch            #  6 文件 +177  −17
-└── GITHUB-BUILD.md
+│   ├── 0001-android4-kitkat-full-support.patch    # 41 文件 +819 −151
+│   └── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
+├── GITHUB-BUILD.md                          # 本文件
+├── src-clean/                               # 精简源码树（1240 文件，11M）
+└── src-patched/                             # 已打好补丁的同一棵树（1242 文件，11M）
 ```
 
-41 + 6 = **47 个文件**，与 `git diff --name-only` 的结果完全吻合。
+两棵树只差 **47 个文件**，正好等于两个补丁涉及的文件数（41 + 6，无重叠）。
 
-**关键约束（踩了就失败）**：
+### 精简包里删了什么、为什么安全
 
-| 项 | 要求 | 原因 |
-|---|---|---|
-| 源码分支 | `FongMi/TV` 的 **`release`** | 补丁基线的 `versionCode 594`，`fongmi` 是 595 |
-| JDK | **17** | `sourceCompatibility VERSION_17`，脱糖依赖 JDK 17 的 javac |
-| compileSdk / targetSdk | **37** | `gradle/libs.versions.toml` 里写死 |
-| buildTools | **37.0.0** | 同上 |
-| `local.properties` | **必须存在** | `app/build.gradle` 用 `withInputStream` 强制读取，缺文件配置阶段就抛异常 |
-| 签名 | 必须有 keystore | `debug` 和 `release` 两个 buildType 都指向 `signingConfigs.release` |
-| 补丁顺序 | 0001 → 0002 | 0002 修改的是 0001 之后的文件内容 |
-| 补丁工具 | `git apply`（**不是** `patch`） | 需要零 fuzz、零 `.rej` |
+参与构建的只有这 6 个：
+
+```
+app/  catvod/  hook/  tvbus/  buildSrc/  gradle/  + 根级 settings.gradle / build.gradle / gradle.properties / gradlew*
+```
+
+删掉的（体积 130M → 11M）：`nodejs/`(88M)、`other/`(14M)、`thunder/`(12M)、`quickjs/`、`runtime/`、`website/`、`newpipe/`、`.git/`。
+
+删掉不影响构建，依据是 `settings.gradle` 里只有 4 个 include：
+
+```gradle
+include ':app'
+include ':catvod'
+include ':hook'      # 仅 patched 树有
+include ':tvbus'     # 仅 patched 树有
+```
+
+`nodejs` 等模块的引用全部是**运行时动态加载**（`RuntimeModule.java`、`ModuleViewModel.java`），不是编译期依赖，所以 `assembleRelease` 不会触碰它们。
+
+`app/src` 里一个 `.so` 都没有，原生库全部来自依赖 AAR，也用不到 NDK。
+
+> 保留 `chaquo/build.gradle`、`nodejs/build.gradle`、`quickjs/build.gradle`、`runtime/build.gradle`、`thunder/build.gradle` 这 5 个**单文件**（不是整个目录）—— 因为补丁 0001 要改它们。删了会让 `git apply` 报 `No such file or directory`。已实测：补齐后两个补丁 `--check` 与 `apply` 全部 exit 0。
 
 ---
 
-## 路线 A：GitHub Actions 自动编译
+## 二、硬约束表（踩了必挂）
 
-### 步骤 1：建一个**空仓库**，不要去 Fork 上游
+| 项 | 要求 | 依据 |
+|---|---|---|
+| 源码分支 | `FongMi/TV` 的 **`release`** | 补丁基线 `versionCode 594` / `5.9.4`；`fongmi` 分支是 595 / 5.9.5，结构不同 |
+| **JDK** | **21** | clean 树 `sourceCompatibility VERSION_21` + `gradle-daemon-jvm.properties: toolchainVersion=21`；patched 树被补丁降到 17。用 21 能同时满足两边 |
+| compileSdk / targetSdk | **37** | `gradle/libs.versions.toml` |
+| buildTools | **37.0.0** | 同上，stable 通道 |
+| `material` | **1.14.0** | `libs.versions.toml` 现值（旧文档写的 1.11.0 已过时） |
+| Gradle wrapper | **9.9.4** | `gradle-wrapper.properties` |
+| AGP | **9.5.3** | `libs.versions.toml` |
+| `local.properties` | **必须存在** | `app/build.gradle:10` 用 `rootProject.file(...).withInputStream` 无条件读，缺文件在配置阶段抛 `FileNotFoundException` |
+| 签名 | 必须有 keystore | `debug` 和 `release` 都指向 `signingConfigs.release`；字段名是 `storeFile`/`keyAlias`/`storePassword` |
+| 补丁顺序 | 0001 → 0002 | 0002 改的是 0001 之后的内容 |
+| 补丁工具 | `git apply` | 要零 fuzz、零 `.rej`。实测在**非 git 仓库**目录下也能正常用 |
 
-补丁仓库和源码仓库是分开的 —— CI 会自己下载上游源码。
+### Android SDK 的两个坑（上一份日志就死在这）
 
-1. 打开 `https://github.com/new`
-2. 仓库名随意，例如 `ok-fm-kitkat`
-3. **不要**勾选 "Add a README"、不要选模板，保持全空
-4. 创建
+**坑 1：`tools` 包不存在**
 
-> 为什么不用 Fork：上游 `fongmi` 分支本身是**不自洽**的（136 个 Java 文件 `import androidx.media3`，
-> 但整个分支没有任何 media3 依赖声明），而 `release` 分支只存在于上游、你 Fork 过来也不会自动带过来。
-> 与其纠结 Fork 哪个分支，不如建个干净仓库、只放补丁。
+`android-actions/setup-android@v3` 默认装 `tools platform-tools`，而 `tools` 在新版仓库（`repository2-3.xml`）里**已经没有了**，报：
 
-### 步骤 2：把补丁和工作流推进去
+```
+Warning: Failed to find package 'tools'
+Error: ... failed with exit code 1
+```
 
-把 `ok-tv-android4-kitkat-fixed.zip` 解压到本地任意目录，然后：
+本工作流**不用这个 action**，直接用 runner 自带的 `sdkmanager`。
+
+**坑 2：`platforms;android-37` 不存在**
+
+仓库里 API 37 的目录名是 `android-37.0` / `android-37.1` / `android-37.2` / `android-37.2-beta1~3` / `android-37.2-ext25`，**没有裸 `android-37`**。
+
+工作流按 `android-37` → `android-37.0` → `android-37.1` → `android-37.2` 顺序尝试，装到哪个就把哪个软链成 `android-37`：
 
 ```bash
-# 换成你自己的仓库地址
+ln -sfn "$BASE/platforms/$INSTALLED" "$BASE/platforms/android-37"
+```
+
+AGP 9 认数字形式的目录名（`SdkUtilsKt` 的报错文案里 `android-36.2` 这类就是合法格式），所以软链后能正常解析 `compileSdk 37`。
+
+---
+
+## 三、怎么用
+
+### 步骤 1：建空仓库
+
+1. 打开 `https://github.com/new`
+2. 名字随意，例如 `ok-tv-both`
+3. **不要**勾 README、不要选模板，保持全空
+4. 创建
+
+不要 Fork 上游：`release` 分支不会跟着 Fork 过来，`fongmi` 分支自身也不自洽。
+
+### 步骤 2：把包推上去
+
+解压 `ok-tv-build-both.zip`，在该目录执行：
+
+```bash
 cd /path/to/解压出来的目录
 
 git init
-git add .github patches GITHUB-BUILD.md
-git commit -m "Add Android 4.4 support patches and CI build"
-
+git add .github patches src-clean src-patched GITHUB-BUILD.md
+git commit -m "Build both clean and patched variants"
 git branch -M main
-git remote add origin https://github.com/<你的用户名>/ok-fm-kitkat.git
+git remote add origin https://github.com/<你的用户名>/ok-tv-both.git
 git push -u origin main
 ```
 
-推上去之后目录结构必须是：
+> `.github` 是点开头目录，Windows 资源管理器默认隐藏。用 `git add .github` 显式加，别 `git add .` 就以为加上了。
 
-```
-你的仓库/
-├── .github/workflows/android.yml
-├── patches/0001-android4-kitkat-full-support.patch
-├── patches/0002-landscape-row-clipping.patch
-└── GITHUB-BUILD.md
-```
+**只想放补丁、不带源码？** 也行，只 add `.github patches GITHUB-BUILD.md` 即可。工作流发现没有 `src-clean/` 会自动 `git clone` 上游 `release`，再现场打补丁 —— 这条路我已经验证过补丁能干净落地，只是每次都要下载，慢。
 
-> **注意**：`.github` 是点开头的目录，Windows 资源管理器默认隐藏。
-> 用 `git add .github` 显式添加，别用 `git add .` 之后以为加上了。
+### 步骤 3：配签名（可选）
 
-### 步骤 3：配置签名（可选但强烈建议）
+不配也能出包：现场生成 `ci123456` 密码的自签 keystore。缺点是两个包签名都是随机的，**覆盖安装旧版会失败**（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 
-不配也能出包：工作流会现场生成一个 `ci123456` 密码的自签 keystore。
-但这样每次编译签名都变，**覆盖安装旧版本会失败**（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
+配真签名：`Settings` → `Secrets and variables` → `Actions` → `New repository secret`
 
-配置真实签名：
+| Secret | 值 |
+|---|---|
+| `KEYSTORE_BASE64` | `my.jks` 的 base64（**不要换行**） |
+| `KEYSTORE_PASSWORD` | storePassword |
+| `KEYSTORE_ALIAS` | 可选，默认 `ci` |
 
-**1）本地准备 keystore**（已有就跳过）。注意 `-alias` **必须是 `ci`**，工作流里写死的是这个：
+转 base64：
 
 ```bash
-keytool -genkeypair -v \
-  -keystore my.jks -storepass 你的密码 -keypass 你的密码 \
-  -alias ci -keyalg RSA -keysize 2048 -validity 36500 \
-  -dname "CN=YourName, OU=Dev, O=YourOrg, L=City, S=Province, C=CN"
-```
-
-**2）转 base64**：
-
-```bash
-# macOS / Linux
-base64 -i my.jks | tr -d '\n' > my.jks.b64
+# Linux / macOS
+base64 -w0 my.jks > my.jks.b64
 
 # Windows PowerShell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("my.jks")) | Set-Content my.jks.b64
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("my.jks")) | Set-Content -NoNewline my.jks.b64
 ```
 
-**3）加 Secrets**：仓库页 → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
+### 步骤 4：触发
 
-| Secret 名 | 值 |
-|---|---|
-| `KEYSTORE_BASE64` | `my.jks.b64` 的全部内容（一长串，**不要换行**） |
-| `KEYSTORE_PASSWORD` | keystore 的 storePassword |
+仓库页 → **Actions** → 左侧 **Build Both Variants (clean + patched)** → **Run workflow**
 
-### 步骤 4：触发编译
+- `flavors`：`leanback,mobile`（默认，电视+手机都出）
+- `build_type`：`release`（默认）或 `debug`
 
-三种方式任选：
+push 到 `main` 也会自动触发。
 
-- **手动（推荐首次用这个）**：仓库页 → **Actions** → 左侧 **Build Android APK** → 右侧 **Run workflow**
-  - `flavors` 填 `leanback,mobile`（电视版 + 手机版），或只填一个
-  - `build_type` 填 `release` 或 `debug`
-- **自动**：往 `main` 分支 push，或开 Pull Request
-- **定时**：本文未加 `schedule`，需要的话在工作流 `on:` 下自行补
+### 步骤 5：看日志确认两个关键点
 
-手动触发的第一次运行最能看清日志，出问题也最好定位。
-
-### 步骤 5：看日志确认补丁真的打上了
-
-进 **Actions** → 点这次运行 → 展开 **应用补丁** 这一步，正常输出长这样：
+**① 「核对两份源码版本」应打出：**
 
 ```
-补丁目录 patches，共 2 个
-===============================================
->>> git apply patches/0001-android4-kitkat-full-support.patch
-===============================================
->>> git apply patches/0002-landscape-row-clipping.patch
+===== build-clean =====
+versionCode 594
+versionName "5.9.4"
+minSdk = "24"
+compileSdk = "37"
+sourceCompatibility JavaVersion.VERSION_21
+===== build-patched =====
+minSdk = "19"
+sourceCompatibility JavaVersion.VERSION_17
+===== 两树差异文件数 =====
+47
+clean.minSdk=24  patched.minSdk=19
+```
+
+打出 `595` / `5.9.5` 说明分支错了，立刻停。
+差异数不是 47 说明补丁没打全或打重了。
+这一步有硬校验，`minSdk` 不是 24/19 会直接 `exit 1`。
+
+**② 若走「不带源码、现场打补丁」路线，「准备 patched 源码并打补丁」应打出：**
+
+```
+补丁目录 ../patches，共 2 个
+>>> git apply --check 0001-android4-kitkat-full-support.patch
+>>> git apply 0001-android4-kitkat-full-support.patch
+>>> git apply --check 0002-landscape-row-clipping.patch
+>>> git apply 0002-landscape-row-clipping.patch
 === 检查残留 ===
 全部补丁应用完成，无残留
 ```
 
-同时 **补齐工作目录** 那一步会打印基线版本，用来二次确认分支没搞错：
+### 步骤 6：下载
 
-```
-versionCode 594
-versionName 5.9.4
-```
+**Actions** → 本次运行 → 页面底部 **Artifacts**，两个独立包：
 
-如果这里打出的是 `595` / `5.9.5`，说明检出的是 `fongmi` 分支，补丁必挂。
-
-### 步骤 6：下载 APK
-
-编译完成后：**Actions** → 点这次运行 → 页面底部 **Artifacts** → 下载 `apk-<运行号>.zip`，解压得到：
-
-| 文件名 | 对应 |
+| Artifact | 内容 |
 |---|---|
-| `leanback-arm64_v8a.apk` | 电视版 / ARM 64 位 |
-| `leanback-armeabi_v7a.apk` | 电视版 / ARM 32 位 |
-| `mobile-arm64_v8a.apk` | 手机版 / ARM 64 位 |
-| `mobile-armeabi_v7a.apk` | 手机版 / ARM 32 位 |
+| `apk-clean-<运行号>` | `clean-leanback-arm64_v8a.apk`、`clean-leanback-armeabi_v7a.apk`、`clean-mobile-arm64_v8a.apk`、`clean-mobile-armeabi_v7a.apk` |
+| `apk-patched-<运行号>` | 同上，前缀为 `patched-` |
 
-命名规则来自 `buildSrc/.../AbiApkPackaging.groovy` 的 `hostFileName()`：
-release 是 `<device>-<abi>.apk`（下划线形式），debug 是 `app-<device>-<abi>-debug.apk`。
+文件名规则来自 `buildSrc/.../AbiApkPackaging.groovy` 的 `hostFileName()`：
+
+```groovy
+release -> "${device}-${abi.replace('-', '_')}.apk"    // leanback-arm64_v8a.apk
+debug   -> "app-${device}-${abi}-${buildType}.apk"
+```
+
+`splits.abi` 里 `universalApk = false`，一次 `assemble<Flavor><Type>` 会同时出 arm64-v8a 和 armeabi-v7a 两个包，不用按 ABI 分别调用。
 
 ---
 
-## 路线 B：本地编译
+## 四、失败对照表
 
-### 步骤 1：准备环境
-
-```bash
-# JDK 17（必须，不是 11 也不是 21）
-java -version    # 应显示 17.x
-
-# Android SDK：需要 platform 37 + build-tools 37.0.0
-sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
-```
-
-### 步骤 2：拿**正确的**源码分支
-
-```bash
-# 关键：-b release，不是默认分支
-git clone -b release https://github.com/FongMi/TV.git
-cd TV
-
-# 确认版本是 594 / 5.9.4
-grep -n 'versionCode\|versionName' app/build.gradle | head -3
-```
-
-**如果这行打出 595 / 5.9.5，立刻停下** —— 分支错了，后面全白做。
-
-### 步骤 3：应用补丁
-
-```bash
-# 先预检，两个都必须输出 exit 0
-git apply --check /path/to/patches/0001-android4-kitkat-full-support.patch
-git apply --check /path/to/patches/0002-landscape-row-clipping.patch
-
-# 预检都过了再真打
-git apply -v /path/to/patches/0001-android4-kitkat-full-support.patch
-git apply -v /path/to/patches/0002-landscape-row-clipping.patch
-
-# 必须无残留
-find . -name '*.rej' -o -name '*.orig'
-```
-
-`git apply -v` 的正常输出每个文件一行 `Applied patch ... cleanly`。
-出现任何 `Hunk #N FAILED` 就停下看 `.rej`。
-
-### 步骤 4：创建 `local.properties`
-
-这一步不能省：
-
-```properties
-# 路径换成你自己的 SDK 位置
-sdk.dir=/Users/you/Library/Android/sdk
-# Windows: sdk.dir=C\:\\Users\\you\\AppData\\Local\\Android\\Sdk
-
-# 签名（三行都必须有，缺一不可）
-storeFile=/absolute/path/to/my.jks
-keyAlias=ci
-storePassword=你的密码
-```
-
-> `app/build.gradle` 用的是 `rootProject.file('local.properties').withInputStream { ... }`，
-> 文件不存在会直接抛 `FileNotFoundException`，Gradle 连配置阶段都过不去。
-
-### 步骤 5：编译
-
-```bash
-chmod +x gradlew
-
-# 电视版 + 手机版（release）
-./gradlew assembleLeanbackRelease assembleMobileRelease
-
-# 只要手机版
-./gradlew assembleMobileRelease
-```
-
-首次编译会下载 Gradle 与全部依赖，比较久。`splits.abi` 里 `universalApk=false`，
-所以一次 `assemble<Flavor><Type>` 会同时产出 `arm64-v8a` 和 `armeabi-v7a` 两个 APK。
-
-### 步骤 6：取产物
-
-```
-app/build/outputs/apk/mobile/release/mobile-arm64_v8a.apk
-app/build/outputs/apk/mobile/release/mobile-armeabi_v7a.apk
-app/build/outputs/apk/leanback/release/leanback-arm64_v8a.apk
-app/build/outputs/apk/leanback/release/leanback-armeabi_v7a.apk
-```
-
-仓库还注册了 `export<Variant>ReleaseApks` 任务，会把 APK 额外复制到 `Release/apk/`。
-
----
-
-## 常见失败与处理
-
-| 报错 | 原因 | 处理 |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `patch does not apply` @ `app/build.gradle:20` | **检出的是 `fongmi` 分支（595）** | 换 `release` 分支（594） |
-| `No such file or directory` @ `TimeshiftSession.java` | 同上，`fongmi` 分支没这个文件 | 同上 |
-| `FileNotFoundException: local.properties` | 没建这个文件 | 按路线 B 步骤 4 创建 |
-| `Key store file ... not found` | `storeFile` 路径不对 | 用**绝对**路径 |
-| `Failed to find target with hash string 'android-37'` | SDK 平台没装 | `sdkmanager --install "platforms;android-37"` |
-| `Unsupported class file major version` | JDK 版本不对 | 换 JDK 17 |
-| `SDK location not found` | `sdk.dir` 缺失 | `local.properties` 里补 `sdk.dir` |
-| 补丁产生 `.rej` | 有冲突（通常是分支错） | 先改分支；真冲突就看 `.rej` 手工合并 |
-| `cannot find symbol: setDropDownBackgroundTint` | material 版本低 | 补丁已升到 **1.11.0**，确认 `libs.versions.toml` 生效 |
+| `Failed to find package 'tools'` | 用了 `android-actions/setup-android` | 本工作流已换掉，若你改回去会重现 |
+| `Failed to find package 'platforms;android-37'` | 裸 `android-37` 不存在 | 已做 4 级 fallback + 软链 |
+| `patch does not apply` @ `app/build.gradle:20` | 检出成 `fongmi` 分支 | 强制 `ref: release` |
+| `No such file or directory` × 6（`chaquo/build.gradle` 等） | 精简包删了补丁要改的文件 | 已保留那 5 个单文件；若你自己再精简，别删它们 |
+| `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异文件数 47」校验 |
+| `FileNotFoundException: local.properties` | 没生成 `local.properties` | 工作流第 7 步无条件给两棵树都写 |
+| `Unsupported class file major version 65` / `VERSION_21` 报错 | JDK 用了 17 | 改 JDK **21** |
+| `module jdk.compiler does not export ...` | 覆盖了 `org.gradle.jvmargs` 丢掉 `--add-exports` | 本工作流只改 `-Xmx`，保留原参数 |
+| `Missing or unsupported ABI for ...` | `splits.abi` 被关掉 | `AbiApkPackaging.configureOutput()` 强制要求每个 output 有 ABI filter |
+| `storeFile` 为空 / `Keystore was tampered` | 签名字段名不对 | 必须是 `storeFile` / `keyAlias` / `storePassword` |
+| 两个 artifact 都空 | `find` 路径不对 | 产物在 `app/build/outputs/apk/<flavor>/<type>/` |
 
 ---
 
-## 两个补丁分别做什么
-
-### 0001-android4-kitkat-full-support.patch（41 文件，+819 −151）
-
-让 5.9.4 完整支持 Android 4.4（API 19）：
-
-- `minSdk 24 → 19`，`multiDexEnabled true` + `MultiDex.install()`（API 19 必须手工装副 dex）
-- 依赖全线降到支持 API 19 的版本：
-  media3 `1.11.1 → 1.4.1`、okhttp `5.5.1 → 3.12.13`、room `2.8.5 → 2.6.1`、
-  glide `5.0.10 → 4.16.0`、material `1.14.0 → 1.11.0`
-- 新增 `androidx/media3/common/ForwardingSimpleBasePlayer.java` 兼容层
-  （media3 1.4.1 没有 1.5+ 的 `State.Builder#setPlaylist(Timeline, Tracks, MediaMetadata)`）
-- 把 `TimeshiftPlayback.java` / `TimeshiftSession.java` / `TimeshiftTimeline.java`
-  从 `com.fongmi.android.tv.player` 移入 `androidx.media3.common` 包（rename，内容不变）
-- 开 `coreLibraryDesugaring`（`desugar_jdk_libs_nio:2.1.5`），
-  把 `List.of` / `Stream.toList` / `java.time` / `java.nio.file` 等降到 API 19 可用
-- `splashscreen` 库（底线 API 21）换成平台原生 `windowSplashScreen*`
-- 预编译 AAR（声明 minSdk 24）换成仓库自带源码模块：
-  `implementation files('libs/hook-release.aar','libs/tvbus-release.aar')` → `project(':hook')` / `project(':tvbus')`，
-  `settings.gradle` 相应补 `include ':hook'` / `include ':tvbus'`
-- `media3-datasource-okhttp:1.4.1`（minSdk 21）用
-  `<uses-sdk tools:overrideLibrary="androidx.media3.datasource.okhttp" />` 精确覆盖
-
-**关于 material 为什么是 1.11.0 而不是 1.9.0**：
-`SpiderDialog.java:337` 调用了 `setDropDownBackgroundTint`，这个方法 **1.9.0 没有、1.10.0 才加入**。
-1.11.0 是「仍声明 minSdk 14」且具备该方法的版本，17 个传递依赖 minSdk 全部 ≤19。
-
-### 0002-landscape-row-clipping.patch（6 文件，+177 −17）
-
-修横屏列表"一行后一条横杠 / 像屏幕分界线"：
-
-- **根因**：横屏可用高度 564px，单行高 527px，剩下 37px 成了第二行的残条；
-  `getScreenWidth()` 在 API 30+ 用 `getBounds()`（含导航栏），API 28/29 用 `getMetrics()`（已扣导航栏），
-  横屏差 126px，导致安卓 9/10 露出 37px（明显横条），安卓 11+ 只露 4px（看不见）
-- **修复**：`TypeFragment.clipToFullRows()` 把列表高度裁到整行倍数；`Product.getContentWidth()` 统一宽度口径；
-  顺手修 `getCutout()` 的 `left | right` 位或 bug（应为相加）
-- 同时打通分辨率变化后的重算链路（`onConfigurationChanged` 同时比较 `orientation` 与 `smallestScreenWidthDp`）
-
-涉及文件：`mobile/Product.java`、`mobile/ui/activity/HomeActivity.java`、
-`mobile/ui/adapter/VodAdapter.java`、`mobile/ui/fragment/{FolderFragment,TypeFragment,VodFragment}.java`
-
----
-
-## 验证记录
-
-两个补丁在**纯净上游 `FongMi/TV` release 分支（5.9.4 / versionCode 594）**上实测：
+## 五、工作流的 13 步
 
 ```
-git apply --check 0001  → exit 0
-git apply --check 0002  → exit 0
-git apply -v 0001       → Applied patch ... cleanly（逐文件）
-git apply -v 0002       → Applied patch ... cleanly（逐文件）
-.rej / .orig 残留        → 0
-变更文件数               → 47
+ 1  检出本仓库
+ 2  准备 clean 源码          （有 src-clean/ 就复制，没有就 clone 上游 release）
+ 3  准备 patched 源码并打补丁 （有 src-patched/ 就复制，否则复制 clean 后逐条 git apply）
+ 4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 47）
+ 5  设置 JDK 21
+ 6  安装 Android SDK 组件     （不用 setup-android，platform 4 级 fallback + 软链）
+ 7  生成 local.properties 与签名（两棵树都写）
+ 8  编译 clean
+ 9  编译 patched
+10  收集 APK                  （加 clean-/patched- 前缀防重名）
+11  上传 clean 产物            → artifact apk-clean-<run>
+12  上传 patched 产物          → artifact apk-patched-<run>
+13  失败时上传日志
 ```
 
-两棵独立验证树（`_relbranch/verify`、`_e2e`，后者从 zip 解压并执行工作流抽出的脚本）
-与工作树逐文件哈希比对：`identical 1409 / differ 0`、`identical 1404 / differ 0`。
+第 8/9 步用 `--no-daemon --no-configuration-cache --stacktrace`。
 
-基线正确性核验：`_relbranch/relrepo`（上游 release `9d41f2e`）与原基线 `_src/TV-release`
-逐文件比对 `1407 files / identical 1407 / differ 0`。
+两个容易写错的地方（已修正）：
+
+- 关 configuration cache 要命令行开关 `--no-configuration-cache`，写 `-Dorg.gradle.configuration-cache=false` 无效
+- 不要用 `-Dorg.gradle.jvmargs` 整体覆盖，上游 `gradle.properties` 里带 `--add-exports jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED`，覆盖掉 buildSrc 会编不过。只 sed 改 `-Xmx`
 
 ---
 
-## 一句话总结
+## 六、删分支
 
-**路线 A**：建空仓库 → 推 `.github/workflows/android.yml` + `patches/` → Actions 里 Run workflow → 下 APK。
-（工作流自己检出 `FongMi/TV@release`，不用 Fork、不用管上游分支。）
+```bash
+# 删本地分支
+git branch -d 分支名        # 已合并
+git branch -D 分支名        # 强删
 
-**路线 B**：`git clone -b release FongMi/TV` → 确认 `versionCode 594` → `git apply` 两个补丁 →
-建 `local.properties`（含 `sdk.dir` 和签名三行）→ `./gradlew assembleLeanbackRelease assembleMobileRelease`。
+# 删远程分支
+git push origin --delete 分支名
+
+# 远端引用已删但本地还看得见时
+git fetch --prune
+```
+
+GitHub 网页端：仓库 → **Branches** → 目标分支右侧 🗑。
+
+若该分支是默认分支，先到 **Settings** → **Default branch** 改成别的，再删。
+
+查看全部分支：
+
+```bash
+git branch -a
+git ls-remote --heads origin
+```

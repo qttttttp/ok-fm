@@ -189,15 +189,16 @@ jobs:
             grep -nE 'sourceCompatibility|targetCompatibility' "$d/app/build.gradle" | head -2 || true
             grep -nE '^include ' "$d/settings.gradle" || true
           done
-          # 两树差异文件数应为 50。
-          # 为什么不是 41+6+3+5=55：补丁 0003 改的 3 个文件、0004 改的 5 个 build.gradle
-          # 在 0001 里都已经被改过，同一个文件只算一次差异。
+          # 两树差异文件数应为 54。
+          # 0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) 里有重叠：
+          #   0003 改的 3 个文件、0004 改的 5 个 build.gradle、0005 改的 OkHttp.java
+          #   都已被 0001 改过，同一个文件只算一次差异；0005 另外 4 个 Java 文件是新增差异。
           # 这里只做提示不 exit：补丁漏应用的硬性拦截由前面 `git apply` 的 set -e 负责，
           # 再叠一层 exit 反而会在上游 release 分支有无关改动时误伤。
           DIFFN=$(diff -rq build-clean build-patched 2>/dev/null | wc -l || echo 0)
-          echo "===== 两树差异文件数 = $DIFFN（期望 50）====="
-          if [ "$DIFFN" != "50" ]; then
-            echo "##[warning] 差异文件数为 $DIFFN，与期望的 50 不符，请核对补丁是否全部应用"
+          echo "===== 两树差异文件数 = $DIFFN（期望 54）====="
+          if [ "$DIFFN" != "54" ]; then
+            echo "##[warning] 差异文件数为 $DIFFN，与期望的 54 不符，请核对补丁是否全部应用"
           fi
 
           # 硬校验：minSdk 必须是 24 / 19，防呆

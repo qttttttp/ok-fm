@@ -1,11 +1,12 @@
-# 两次构建为什么失败（build_log_1 / build_log_2 逐条复盘）
+# 三次构建为什么失败（build_log_1 / 2 / 3 逐条复盘）
 
 ## 一句话
 
 - **第一次**：第 6 步「核对两份源码版本」退出码 1，**一次 gradle 都没编译**（仓库里 `src-clean/` 是残树）。
 - **第二次**：结构自检修好了，补丁全部应用成功，`clean` 树**编译成功**（`BUILD SUCCESSFUL in 13m 7s`），`patched` 树在**配置阶段** 30 秒即失败 —— `:catvod` 缺 multidex。
+- **第三次**：multidex 修好了，配置阶段通过、**真的进了编译**（47s / 34 task），但报 8 个 `cannot find symbol` —— 补丁 0001 降级依赖后源码没跟着改。
 
-第二次的失败点是本次要修的。
+第三次的失败点是本次要修的（补丁 0005）。
 
 ---
 
@@ -180,6 +181,84 @@ multidex 是本次唯一的阻塞点，修完就能进编译。
 
 ---
 
+# 第三轮：build_log_3 —— 进了编译，栽在依赖降级
+
+## 进展证据
+
+```
+4_准备 patched 源码并打补丁.txt
+  补丁目录 ../patches，共 4 个
+  >>> git apply 0001 / 0002 / 0003 / 0004   —— 全部 OK
+  === 检查残留 === 无
+
+5_核对两份源码版本.txt
+  clean.minSdk=24  patched.minSdk=19
+  两树差异文件数 = 50        ← 0004 的 5 个 build.gradle 已被 0001 改过，不新增差异
+
+9_编译 clean（不打补丁）.txt
+  BUILD SUCCESSFUL           ← clean 仍然成功
+
+10_编译 patched（已打 Android 4 补丁）.txt
+  > Task :catvod:compileReleaseJavaWithJavac
+  FAILURE: Build failed with an exception.
+  BUILD FAILED in 47s
+  34 actionable tasks
+```
+
+**关键变化**：这次不再是 30 秒的配置期失败，而是**真正开始编译 Java**。multidex 补丁（0004）生效了，第一、二轮的问题彻底闭环。
+
+## 8 个错误，一个根因
+
+```
+Json.java:10          cannot find symbol: class Strictness          (package com.google.gson)
+Json.java:23          cannot find symbol: variable Strictness        (class Json)
+Net.java:834          cannot find symbol: webSocketCloseTimeout(int,TimeUnit)   (class Builder)
+ProxyRedirectInterceptor.java:37   cannot find symbol: withProxySelector(Policy)   (Chain)
+ProxyRedirectInterceptor.java:44   cannot find symbol: getFollowSslRedirects()    (Chain)
+ProxyRedirectInterceptor.java:50   cannot find symbol: variable EMPTY             (ResponseBody)
+ProxyRedirectInterceptor.java:57   cannot find symbol: getProxy()                 (Chain)
+ProxyRedirectInterceptor.java:57   cannot find symbol: getProxySelector()         (Chain)
+```
+
+**根因**：补丁 0001 为了兼容 API 19，把依赖降级了：
+
+```
+okhttp  5.5.1  → 3.12.13     （5.x 依赖 kotlin-stdlib，API 19 不兼容）
+gson    2.15.0 → 2.10.1      （Strictness 是 2.11 才引入的）
+```
+
+但这 3 个源文件是上游按**新版 API** 写的，降级后 API 就没了。clean 树同环境、同 JDK、同 SDK 编译成功 —— 责任钉死在补丁的降级上。
+
+字节码实测版本边界：
+
+```
+gson   2.10.1  Strictness: 无      2.11.0+: 有
+okhttp 3.12.13  webSocketCloseTimeout/withProxySelector/ResponseBody.EMPTY: 全无
+okhttp 5.5.1    上述 API + Chain 的 getProxy/getProxySelector/getFollowSslRedirects: 全有
+```
+
+## 为什么不能升回 okhttp 5
+
+okhttp 5.5.1 是 Kotlin multiplatform 项目，实测依赖 `kotlin-stdlib 2.1.21`（1.72MB）+ `okio-jvm 3.18.1`（392KB），classfile 版本更高。API 19 的 Dalvik 对 Kotlin 运行时有已知兼容问题，且体积 +2.1MB。**为了几个 API 把整个运行时拖垮不值当** —— 正确做法是把这 8 处调用改写成旧版等价实现。
+
+## 修法：补丁 0005
+
+| 原（新版 API） | 替代（降级后可用） | 等价性 |
+|---|---|---|
+| `GsonBuilder.setStrictness(STRICT)` | `JsonReader.setLenient(false)` + `JsonParser.parseReader` + `peek()==END_DOCUMENT` | 严格解析等价，拒绝非法语法与尾随内容 |
+| `webSocketCloseTimeout(t, unit)` | 删除 | 回退到引擎默认 10s 关闭超时，不影响解析/播放 |
+| `chain.withProxySelector(policy)` | OkProxySelector 的 ThreadLocal override，`select()` 里优先取 | 同线程内 proceed→select 等价 |
+| `chain.getFollowSslRedirects()` | 构造时传入（本场景恒为 true） | 等价 |
+| `ResponseBody.EMPTY` | `ResponseBody.create(null, new byte[0])` | 空 body 等价 |
+| `chain.getProxy()` / `getProxySelector()` | 条件恒真，直接算 policy | 该 client 统一装配 selector，等价 |
+
+**覆盖 5 个文件**：`Json.java`、`Net.java`、`OkHttp.java`、`OkProxySelector.java`、`ProxyRedirectInterceptor.java`。其中 `OkHttp.java` 已被 0003 改过，其余 4 个是新增差异文件 —— 所以两树差异数由 50 变为 **54**。
+
+### 验证
+
+干净 `src-clean` 上顺序应用 `0001 → 0002 → 0003 → 0004 → 0005`，五个补丁全部 `OK`，结果与包内 `src-patched/` **`diff -rq` 差异 0 行**。另外做了括号平衡、残留 API 扫描、import 使用检查，确认没有遗留新版 API 调用。
+
+---
 
 # 修好了什么
 
@@ -285,11 +364,12 @@ git update-index --chmod=+x src-clean/gradlew src-patched/gradlew
 `ok_tv-build-both.zip` 已更新：
 
 - 新增 `patches/0004-enable-multidex-for-desugared-libs.patch`（5 个模块补 `multiDexEnabled true`）
-- `GITHUB-BUILD.md` 的失败对照表新增「`:catvod` 缺 multidex」条目，差异文件数由 47 修正为 50
-- 工作流第 4 步的差异文件数提示由 47 改为 50，并加了软校验告警（不 exit，避免误伤）
-- 本文档按两轮日志重写成完整复盘
+- 新增 `patches/0005-downgraded-dependency-api-fixes.patch`（5 文件，修 8 个降级依赖导致的编译错）
+- `GITHUB-BUILD.md` 的失败对照表新增「`:catvod` 缺 multidex」与「降级依赖 API 错配」两条，差异文件数最终为 **54**
+- 工作流第 4 步的差异文件数提示改为 54，保留软校验告警（不 exit，避免误伤）
+- 本文档按三轮日志重写成完整复盘
 
-**已验证**：干净 `src-clean` 上顺序应用 `0001 → 0002 → 0003 → 0004`，四个补丁全部 `--check` 与 `apply` 通过，结果与包内 `src-patched/` **`diff -rq` 差异 0 行**。
+**已验证**：干净 `src-clean` 上顺序应用 `0001 → 0002 → 0003 → 0004 → 0005`，五个补丁全部 `--check` 与 `apply` 通过，结果与包内 `src-patched/` **`diff -rq` 差异 0 行**。
 
 ---
 

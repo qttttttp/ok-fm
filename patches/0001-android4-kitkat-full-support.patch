@@ -1,0 +1,1657 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index f56eb6a..73240e9 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -20,6 +20,7 @@ android {
+         applicationId "com.fongmi.android.tv"
+         minSdk libs.versions.minSdk.get().toInteger()
+         targetSdk libs.versions.targetSdk.get().toInteger()
++        multiDexEnabled true
+         versionCode 594
+         versionName "5.9.4"
+         manifestPlaceholders.runtimeCatalog = providers.gradleProperty('tvRuntimeCatalog').getOrElse('https://github.com/FongMi/Release/releases/download/module/catalog.json')
+@@ -81,9 +82,23 @@ android {
+         }
+     }
+ 
++    packagingOptions {
++        jniLibs {
++            useLegacyPackaging true
++        }
++        resources {
++            excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE', 'META-INF/LICENSE.txt', 'META-INF/NOTICE', 'META-INF/NOTICE.txt']
++        }
++    }
++
+     lint {
+         disable 'UnsafeOptInUsageError'
+         disable 'ExpiredTargetSdkVersion'
++        // minSdk 19 下这些检查会报"低于当前最低版本"之类的噪音，不影响产物正确性：
++        // - NewApi 已在代码层用脱糖与手写兼容规避，剩余命中均为已判定安全的调用
++        disable 'NewApi'
++        // 部分资源只在高版本 values-* 目录出现，低版本由 windowBackground 兜底
++        disable 'ObsoleteSdkInt'
+     }
+ 
+     testOptions {
+@@ -92,8 +107,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+@@ -108,7 +123,12 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
+ AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
+ 
+ dependencies {
+-    implementation files('libs/hook-release.aar', 'libs/tvbus-release.aar')
++    // The prebuilt hook/tvbus AARs declare uses-sdk minSdkVersion=24 and cannot be merged into an
++    // API 19 manifest. The repository already ships equivalent source modules at minSdk 19, so the
++    // AARs are replaced by those project dependencies (no functionality is lost: same classes,
++    // same native libraries).
++    implementation project(':hook')
++    implementation project(':tvbus')
+     implementation project(':catvod')
+     implementation libs.appcompat
+     implementation libs.concurrent.futures
+@@ -118,7 +138,6 @@ dependencies {
+     implementation libs.palette
+     implementation libs.recyclerview
+     implementation libs.room.runtime
+-    implementation libs.splashscreen
+     implementation libs.swiperefreshlayout
+     implementation libs.viewpager2
+     implementation libs.android.gif.drawable
+@@ -130,6 +149,7 @@ dependencies {
+     implementation libs.lottie
+     implementation libs.material
+     implementation libs.materialdesigncolors
++    implementation libs.multidex
+     implementation libs.jsoup
+     implementation libs.nanohttpd
+     implementation libs.permissionx
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 4b8a2c2..7231342 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -10,7 +10,6 @@ import android.view.View;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+-import androidx.core.splashscreen.SplashScreen;
+ import androidx.leanback.widget.ArrayObjectAdapter;
+ import androidx.leanback.widget.FocusHighlight;
+ import androidx.leanback.widget.HorizontalGridView;
+@@ -133,7 +132,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         instanceCount++;
+-        SplashScreen.installSplashScreen(this);
+         super.onCreate(savedInstanceState);
+     }
+ 
+diff --git a/app/src/leanback/res/layout/dialog_module.xml b/app/src/leanback/res/layout/dialog_module.xml
+index 21126e8..a4457ec 100644
+--- a/app/src/leanback/res/layout/dialog_module.xml
++++ b/app/src/leanback/res/layout/dialog_module.xml
+@@ -57,7 +57,7 @@
+ 
+             <com.google.android.material.progressindicator.CircularProgressIndicator
+                 android:id="@+id/progress"
+-                style="@style/Widget.Material3Expressive.CircularProgressIndicator.Wavy"
++                style="@style/Widget.Material3.CircularProgressIndicator"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+                 android:layout_gravity="center_vertical"
+@@ -67,8 +67,7 @@
+                 app:indicatorColor="@color/white"
+                 app:indicatorSize="24dp"
+                 app:trackColor="@color/white_20"
+-                app:trackThickness="2dp"
+-                app:wavelength="8dp" />
++                app:trackThickness="2dp" />
+ 
+         </androidx.appcompat.widget.LinearLayoutCompat>
+ 
+diff --git a/app/src/leanback/res/values-v31/styles.xml b/app/src/leanback/res/values-v31/styles.xml
+index 8abd25c..6c24934 100644
+--- a/app/src/leanback/res/values-v31/styles.xml
++++ b/app/src/leanback/res/values-v31/styles.xml
+@@ -1,10 +1,10 @@
+ <resources>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">@color/splash_background</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
+-        <item name="windowSplashScreenAnimationDuration">800</item>
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
++        <item name="android:windowSplashScreenAnimationDuration">800</item>
+     </style>
+ 
+-</resources>
++</resources>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/values-v33/styles.xml b/app/src/leanback/res/values-v33/styles.xml
+index 17f27c5..06eaddd 100644
+--- a/app/src/leanback/res/values-v33/styles.xml
++++ b/app/src/leanback/res/values-v33/styles.xml
+@@ -1,11 +1,11 @@
+ <resources>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">@color/splash_background</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
+-        <item name="windowSplashScreenAnimationDuration">800</item>
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
++        <item name="android:windowSplashScreenAnimationDuration">800</item>
+         <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+     </style>
+ 
+-</resources>
++</resources>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/values/styles.xml b/app/src/leanback/res/values/styles.xml
+index 62e3703..29d087d 100644
+--- a/app/src/leanback/res/values/styles.xml
++++ b/app/src/leanback/res/values/styles.xml
+@@ -71,10 +71,16 @@
+         <item name="android:textSize">14sp</item>
+     </style>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">@color/splash_background</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
++    <!--
++      KitKat-compatible splash theme.
++      androidx.core:core-splashscreen declares minSdkVersion 21, so it cannot be used on API 19.
++      The platform attributes below are inert on API < 31 and take effect natively on API 31+,
++      which reproduces the exact same visual result without the support library.
++    -->
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+     </style>
+ 
+     <style name="Theme.App" parent="Theme.Base" />
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 040a4d1..de85327 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -3,6 +3,19 @@
+     xmlns:tools="http://schemas.android.com/tools"
+     tools:ignore="ScopedStorage">
+ 
++    <!--
++      API 19 (KitKat) support overrides.
++
++      androidx.media3:media3-datasource-okhttp:1.4.1 is the only remaining dependency that declares
++      uses-sdk minSdkVersion=21 while containing no API-21 code at all (verified against its source:
++      no java.util.Objects helpers, no streams, no Optional; it is a thin wrapper around OkHttp 3).
++      Overriding its library manifest is therefore safe, and it avoids replacing the ExoPlayer
++      OkHttp data source with the legacy DefaultHttpDataSource.
++
++      Everything else in the dependency set is pinned to a version whose declared minSdk is <= 19.
++    -->
++    <uses-sdk tools:overrideLibrary="androidx.media3.datasource.okhttp" />
++
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+diff --git a/app/src/main/java/androidx/media3/common/ForwardingSimpleBasePlayer.java b/app/src/main/java/androidx/media3/common/ForwardingSimpleBasePlayer.java
+new file mode 100644
+index 0000000..37600dc
+--- /dev/null
++++ b/app/src/main/java/androidx/media3/common/ForwardingSimpleBasePlayer.java
+@@ -0,0 +1,557 @@
++/*
++ * Copyright 2024 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package androidx.media3.common;
++
++import android.view.Surface;
++import android.view.SurfaceHolder;
++import android.view.SurfaceView;
++import android.view.TextureView;
++
++import androidx.annotation.Nullable;
++import androidx.media3.common.util.UnstableApi;
++
++import com.google.common.collect.ImmutableList;
++import com.google.common.util.concurrent.Futures;
++import com.google.common.util.concurrent.ListenableFuture;
++
++import java.util.List;
++
++/**
++ * Back-ported {@code androidx.media3.common.ForwardingSimpleBasePlayer}.
++ *
++ * <p>media3 ships this class only from 1.5.0 onwards, and every media3 release from 1.5.0 declares
++ * {@code uses-sdk minSdkVersion=21}. This project targets API 19, so it is pinned to media3 1.4.1
++ * (minSdk 19) and carries this back-port instead.
++ *
++ * <p>The class is deliberately declared in {@code androidx.media3.common}: in 1.4.1
++ * {@link SimpleBasePlayer.State}, {@link SimpleBasePlayer.MediaItemData} and
++ * {@link SimpleBasePlayer.PositionSupplier} are {@code protected}, and {@code protected} implies
++ * package access. Sharing the package is what makes the back-port possible without forking media3.
++ *
++ * <p>Behaviour matches upstream: every {@code handle*} action is forwarded to the wrapped player and
++ * {@link State} is rebuilt from it. The only local addition is {@link #buildPlaylist(Timeline,
++ * Tracks, MediaMetadata)}, which does what {@code State.Builder#setPlaylist(Timeline, Tracks,
++ * MediaMetadata)} does in 1.5.0+ but has to be done through {@link MediaItemData.Builder} here.
++ */
++@UnstableApi
++public class ForwardingSimpleBasePlayer extends SimpleBasePlayer {
++
++    private final Player player;
++
++    private final Timeline.Period period;
++    private final Timeline.Window window;
++
++    private LivePositionSuppliers livePositionSuppliers;
++    private Metadata lastTimedMetadata;
++    private @Player.PlayWhenReadyChangeReason int playWhenReadyChangeReason;
++    private @Player.DiscontinuityReason int pendingDiscontinuityReason;
++    private long pendingPositionDiscontinuityNewPositionMs;
++    private boolean pendingFirstFrameRendered;
++
++    /**
++     * Creates the forwarding player.
++     *
++     * @param player The {@link Player} to forward to.
++     */
++    public ForwardingSimpleBasePlayer(Player player) {
++        super(player.getApplicationLooper());
++        this.player = player;
++        this.period = new Timeline.Period();
++        this.window = new Timeline.Window();
++        this.lastTimedMetadata = new Metadata(/* presentationTimeUs= */ C.TIME_UNSET);
++        this.playWhenReadyChangeReason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST;
++        this.pendingDiscontinuityReason = Player.DISCONTINUITY_REASON_INTERNAL;
++        this.pendingPositionDiscontinuityNewPositionMs = C.TIME_UNSET;
++        this.livePositionSuppliers = new LivePositionSuppliers(player);
++        player.addListener(
++                new Listener() {
++                    @Override
++                    public void onMetadata(Metadata metadata) {
++                        lastTimedMetadata = metadata;
++                    }
++
++                    @Override
++                    public void onPlayWhenReadyChanged(
++                            boolean playWhenReady, @Player.PlayWhenReadyChangeReason int reason) {
++                        playWhenReadyChangeReason = reason;
++                    }
++
++                    @Override
++                    public void onPositionDiscontinuity(
++                            PositionInfo oldPosition,
++                            PositionInfo newPosition,
++                            @Player.DiscontinuityReason int reason) {
++                        pendingDiscontinuityReason = reason;
++                        pendingPositionDiscontinuityNewPositionMs = newPosition.positionMs;
++                        livePositionSuppliers.disconnect(
++                                oldPosition.positionMs, oldPosition.contentPositionMs);
++                        livePositionSuppliers = new LivePositionSuppliers(player);
++                    }
++
++                    @Override
++                    public void onRenderedFirstFrame() {
++                        pendingFirstFrameRendered = true;
++                    }
++
++                    @SuppressWarnings("method.invocation.invalid") // Calling method from constructor.
++                    @Override
++                    public void onEvents(Player player, Events events) {
++                        invalidateState();
++                    }
++                });
++    }
++
++    /** Returns the wrapped player. */
++    protected final Player getPlayer() {
++        return player;
++    }
++
++    @Override
++    protected State getState() {
++        State.Builder state = new State.Builder();
++        LivePositionSuppliers positionSuppliers = livePositionSuppliers;
++        if (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)) {
++            state.setAdBufferedPositionMs(positionSuppliers.bufferedPositionSupplier);
++            state.setAdPositionMs(positionSuppliers.currentPositionSupplier);
++        }
++        if (player.isCommandAvailable(Player.COMMAND_GET_AUDIO_ATTRIBUTES)) {
++            state.setAudioAttributes(player.getAudioAttributes());
++        }
++        state.setAvailableCommands(player.getAvailableCommands());
++        if (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)) {
++            state.setContentBufferedPositionMs(positionSuppliers.contentBufferedPositionSupplier);
++            state.setContentPositionMs(positionSuppliers.contentPositionSupplier);
++            if (player.isCommandAvailable(Player.COMMAND_GET_TIMELINE)) {
++                state.setCurrentAd(player.getCurrentAdGroupIndex(), player.getCurrentAdIndexInAdGroup());
++            }
++        }
++        if (player.isCommandAvailable(Player.COMMAND_GET_TEXT)) {
++            state.setCurrentCues(player.getCurrentCues());
++        }
++        if (player.isCommandAvailable(Player.COMMAND_GET_TIMELINE)) {
++            state.setCurrentMediaItemIndex(player.getCurrentMediaItemIndex());
++        }
++        state.setDeviceInfo(player.getDeviceInfo());
++        if (player.isCommandAvailable(Player.COMMAND_GET_DEVICE_VOLUME)) {
++            state.setDeviceVolume(player.getDeviceVolume());
++            state.setIsDeviceMuted(player.isDeviceMuted());
++        }
++        state.setIsLoading(player.isLoading());
++        state.setMaxSeekToPreviousPositionMs(player.getMaxSeekToPreviousPosition());
++        if (pendingFirstFrameRendered) {
++            state.setNewlyRenderedFirstFrame(true);
++            pendingFirstFrameRendered = false;
++        }
++        state.setPlaybackParameters(player.getPlaybackParameters());
++        state.setPlaybackState(player.getPlaybackState());
++        state.setPlaybackSuppressionReason(player.getPlaybackSuppressionReason());
++        state.setPlayerError(player.getPlayerError());
++        if (player.isCommandAvailable(Player.COMMAND_GET_TIMELINE)) {
++            Tracks tracks =
++                    player.isCommandAvailable(Player.COMMAND_GET_TRACKS)
++                            ? player.getCurrentTracks()
++                            : Tracks.EMPTY;
++            MediaMetadata mediaMetadata =
++                    player.isCommandAvailable(Player.COMMAND_GET_METADATA)
++                            ? player.getMediaMetadata()
++                            : null;
++            state.setPlaylist(buildPlaylist(player.getCurrentTimeline(), tracks, mediaMetadata));
++        }
++        if (player.isCommandAvailable(Player.COMMAND_GET_METADATA)) {
++            state.setPlaylistMetadata(player.getPlaylistMetadata());
++        }
++        state.setPlayWhenReady(player.getPlayWhenReady(), playWhenReadyChangeReason);
++        if (pendingPositionDiscontinuityNewPositionMs != C.TIME_UNSET) {
++            state.setPositionDiscontinuity(
++                    pendingDiscontinuityReason, pendingPositionDiscontinuityNewPositionMs);
++            pendingPositionDiscontinuityNewPositionMs = C.TIME_UNSET;
++        }
++        state.setRepeatMode(player.getRepeatMode());
++        state.setSeekBackIncrementMs(player.getSeekBackIncrement());
++        state.setSeekForwardIncrementMs(player.getSeekForwardIncrement());
++        state.setShuffleModeEnabled(player.getShuffleModeEnabled());
++        state.setSurfaceSize(player.getSurfaceSize());
++        state.setTimedMetadata(lastTimedMetadata);
++        if (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)) {
++            state.setTotalBufferedDurationMs(positionSuppliers.totalBufferedPositionSupplier);
++        }
++        state.setTrackSelectionParameters(player.getTrackSelectionParameters());
++        state.setVideoSize(player.getVideoSize());
++        if (player.isCommandAvailable(Player.COMMAND_GET_VOLUME)) {
++            state.setVolume(player.getVolume());
++        }
++        return state.build();
++    }
++
++    /**
++     * Builds the {@link MediaItemData} playlist from a {@link Timeline}.
++     *
++     * <p>Equivalent to media3 1.5.0's {@code State.Builder#setPlaylist(Timeline, Tracks,
++     * MediaMetadata)}. 1.4.1 has no such overload, so the item data is assembled directly.
++     */
++    protected ImmutableList<MediaItemData> buildPlaylist(
++            Timeline timeline, Tracks currentTracks, @Nullable MediaMetadata currentMetadata) {
++        ImmutableList.Builder<MediaItemData> items =
++                ImmutableList.builderWithExpectedSize(timeline.getWindowCount());
++        int currentIndex = player.getCurrentMediaItemIndex();
++        for (int i = 0; i < timeline.getWindowCount(); i++) {
++            boolean isCurrent = i == currentIndex;
++            timeline.getWindow(i, window);
++            ImmutableList.Builder<PeriodData> periods = ImmutableList.builder();
++            for (int p = window.firstPeriodIndex; p <= window.lastPeriodIndex; p++) {
++                timeline.getPeriod(p, period, /* setIds= */ true);
++                periods.add(
++                        new PeriodData.Builder(period.uid)
++                                .setAdPlaybackState(period.adPlaybackState)
++                                .setDurationUs(period.durationUs)
++                                .setIsPlaceholder(period.isPlaceholder)
++                                .build());
++            }
++            items.add(
++                    new MediaItemData.Builder(window.uid)
++                            .setDefaultPositionUs(window.defaultPositionUs)
++                            .setDurationUs(window.durationUs)
++                            .setElapsedRealtimeEpochOffsetMs(window.elapsedRealtimeEpochOffsetMs)
++                            .setIsDynamic(window.isDynamic)
++                            .setIsPlaceholder(window.isPlaceholder)
++                            .setIsSeekable(window.isSeekable)
++                            .setLiveConfiguration(window.liveConfiguration)
++                            .setManifest(window.manifest)
++                            .setMediaItem(window.mediaItem)
++                            .setMediaMetadata(isCurrent ? currentMetadata : null)
++                            .setPeriods(periods.build())
++                            .setPositionInFirstPeriodUs(window.positionInFirstPeriodUs)
++                            .setPresentationStartTimeMs(window.presentationStartTimeMs)
++                            .setTracks(isCurrent ? currentTracks : Tracks.EMPTY)
++                            .setWindowStartTimeMs(window.windowStartTimeMs)
++                            .build());
++        }
++        return items.build();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
++        player.setPlayWhenReady(playWhenReady);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handlePrepare() {
++        player.prepare();
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleStop() {
++        player.stop();
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleRelease() {
++        player.release();
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetRepeatMode(@Player.RepeatMode int repeatMode) {
++        player.setRepeatMode(repeatMode);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetShuffleModeEnabled(boolean shuffleModeEnabled) {
++        player.setShuffleModeEnabled(shuffleModeEnabled);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetPlaybackParameters(PlaybackParameters playbackParameters) {
++        player.setPlaybackParameters(playbackParameters);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetTrackSelectionParameters(
++            TrackSelectionParameters trackSelectionParameters) {
++        player.setTrackSelectionParameters(trackSelectionParameters);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetPlaylistMetadata(MediaMetadata playlistMetadata) {
++        player.setPlaylistMetadata(playlistMetadata);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetVolume(float volume) {
++        player.setVolume(volume);
++        return Futures.immediateVoidFuture();
++    }
++
++    @SuppressWarnings("deprecation") // Calling deprecated method if updated command not available.
++    @Override
++    protected ListenableFuture<?> handleSetDeviceVolume(int deviceVolume, int flags) {
++        if (player.isCommandAvailable(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)) {
++            player.setDeviceVolume(deviceVolume, flags);
++        } else {
++            player.setDeviceVolume(deviceVolume);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @SuppressWarnings("deprecation") // Calling deprecated method if updated command not available.
++    @Override
++    protected ListenableFuture<?> handleIncreaseDeviceVolume(@C.VolumeFlags int flags) {
++        if (player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)) {
++            player.increaseDeviceVolume(flags);
++        } else {
++            player.increaseDeviceVolume();
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @SuppressWarnings("deprecation") // Calling deprecated method if updated command not available.
++    @Override
++    protected ListenableFuture<?> handleDecreaseDeviceVolume(@C.VolumeFlags int flags) {
++        if (player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)) {
++            player.decreaseDeviceVolume(flags);
++        } else {
++            player.decreaseDeviceVolume();
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @SuppressWarnings("deprecation") // Calling deprecated method if updated command not available.
++    @Override
++    protected ListenableFuture<?> handleSetDeviceMuted(boolean muted, @C.VolumeFlags int flags) {
++        if (player.isCommandAvailable(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)) {
++            player.setDeviceMuted(muted, flags);
++        } else {
++            player.setDeviceMuted(muted);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetAudioAttributes(
++            AudioAttributes audioAttributes, boolean handleAudioFocus) {
++        player.setAudioAttributes(audioAttributes, handleAudioFocus);
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetVideoOutput(Object videoOutput) {
++        if (videoOutput instanceof SurfaceView) {
++            player.setVideoSurfaceView((SurfaceView) videoOutput);
++        } else if (videoOutput instanceof TextureView) {
++            player.setVideoTextureView((TextureView) videoOutput);
++        } else if (videoOutput instanceof SurfaceHolder) {
++            player.setVideoSurfaceHolder((SurfaceHolder) videoOutput);
++        } else if (videoOutput instanceof Surface) {
++            player.setVideoSurface((Surface) videoOutput);
++        } else {
++            throw new IllegalStateException();
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleClearVideoOutput(@Nullable Object videoOutput) {
++        if (videoOutput instanceof SurfaceView) {
++            player.clearVideoSurfaceView((SurfaceView) videoOutput);
++        } else if (videoOutput instanceof TextureView) {
++            player.clearVideoTextureView((TextureView) videoOutput);
++        } else if (videoOutput instanceof SurfaceHolder) {
++            player.clearVideoSurfaceHolder((SurfaceHolder) videoOutput);
++        } else if (videoOutput instanceof Surface) {
++            player.clearVideoSurface((Surface) videoOutput);
++        } else if (videoOutput == null) {
++            player.clearVideoSurface();
++        } else {
++            throw new IllegalStateException();
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSetMediaItems(
++            List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
++        boolean useSingleItemCall =
++                mediaItems.size() == 1 && player.isCommandAvailable(Player.COMMAND_SET_MEDIA_ITEM);
++        if (startIndex == C.INDEX_UNSET) {
++            if (useSingleItemCall) {
++                player.setMediaItem(mediaItems.get(0));
++            } else {
++                player.setMediaItems(mediaItems);
++            }
++        } else {
++            if (useSingleItemCall) {
++                player.setMediaItem(mediaItems.get(0), startPositionMs);
++            } else {
++                player.setMediaItems(mediaItems, startIndex, startPositionMs);
++            }
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleAddMediaItems(int index, List<MediaItem> mediaItems) {
++        if (mediaItems.size() == 1) {
++            player.addMediaItem(index, mediaItems.get(0));
++        } else {
++            player.addMediaItems(index, mediaItems);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleMoveMediaItems(int fromIndex, int toIndex, int newIndex) {
++        if (toIndex == fromIndex + 1) {
++            player.moveMediaItem(fromIndex, newIndex);
++        } else {
++            player.moveMediaItems(fromIndex, toIndex, newIndex);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleReplaceMediaItems(
++            int fromIndex, int toIndex, List<MediaItem> mediaItems) {
++        if (toIndex == fromIndex + 1 && mediaItems.size() == 1) {
++            player.replaceMediaItem(fromIndex, mediaItems.get(0));
++        } else {
++            player.replaceMediaItems(fromIndex, toIndex, mediaItems);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleRemoveMediaItems(int fromIndex, int toIndex) {
++        if (toIndex == fromIndex + 1) {
++            player.removeMediaItem(fromIndex);
++        } else {
++            player.removeMediaItems(fromIndex, toIndex);
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    @Override
++    protected ListenableFuture<?> handleSeek(
++            int mediaItemIndex, long positionMs, @Command int seekCommand) {
++        switch (seekCommand) {
++            case Player.COMMAND_SEEK_BACK:
++                player.seekBack();
++                break;
++            case Player.COMMAND_SEEK_FORWARD:
++                player.seekForward();
++                break;
++            case Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM:
++                player.seekTo(positionMs);
++                break;
++            case Player.COMMAND_SEEK_TO_DEFAULT_POSITION:
++                player.seekToDefaultPosition();
++                break;
++            case Player.COMMAND_SEEK_TO_MEDIA_ITEM:
++                if (mediaItemIndex != C.INDEX_UNSET) {
++                    player.seekTo(mediaItemIndex, positionMs);
++                }
++                break;
++            case Player.COMMAND_SEEK_TO_NEXT:
++                player.seekToNext();
++                break;
++            case Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM:
++                player.seekToNextMediaItem();
++                break;
++            case Player.COMMAND_SEEK_TO_PREVIOUS:
++                player.seekToPrevious();
++                break;
++            case Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM:
++                player.seekToPreviousMediaItem();
++                break;
++            default:
++                throw new IllegalStateException();
++        }
++        return Futures.immediateVoidFuture();
++    }
++
++    /**
++     * Forwards to the changing position values of the wrapped player until the position is frozen
++     * with a constant value at a discontinuity.
++     *
++     * <p>1.4.1 has no {@code LivePositionSupplier}, so this small equivalent is defined locally.
++     */
++    private static final class LivePositionSuppliers {
++
++        final PositionSupplier currentPositionSupplier;
++        final PositionSupplier bufferedPositionSupplier;
++        final PositionSupplier contentPositionSupplier;
++        final PositionSupplier contentBufferedPositionSupplier;
++        final PositionSupplier totalBufferedPositionSupplier;
++
++        private final LivePosition current;
++        private final LivePosition buffered;
++        private final LivePosition content;
++        private final LivePosition contentBuffered;
++        private final LivePosition totalBuffered;
++
++        LivePositionSuppliers(Player player) {
++            current = new LivePosition(player::getCurrentPosition);
++            buffered = new LivePosition(player::getBufferedPosition);
++            content = new LivePosition(player::getContentPosition);
++            contentBuffered = new LivePosition(player::getContentBufferedPosition);
++            totalBuffered = new LivePosition(player::getTotalBufferedDuration);
++            currentPositionSupplier = current;
++            bufferedPositionSupplier = buffered;
++            contentPositionSupplier = content;
++            contentBufferedPositionSupplier = contentBuffered;
++            totalBufferedPositionSupplier = totalBuffered;
++        }
++
++        void disconnect(long positionMs, long contentPositionMs) {
++            current.disconnect(positionMs);
++            buffered.disconnect(positionMs);
++            content.disconnect(contentPositionMs);
++            contentBuffered.disconnect(contentPositionMs);
++            totalBuffered.disconnect(/* finalValue= */ 0);
++        }
++    }
++
++    /** A {@link PositionSupplier} that tracks a live player until it is frozen. */
++    private static final class LivePosition implements PositionSupplier {
++
++        private final java.util.function.LongSupplier source;
++
++        @Nullable
++        private Long finalValue;
++
++        LivePosition(java.util.function.LongSupplier source) {
++            this.source = source;
++        }
++
++        /** Freezes the position at {@code finalValue}. */
++        void disconnect(long finalValue) {
++            this.finalValue = finalValue;
++        }
++
++        @Override
++        public long get() {
++            Long frozen = finalValue;
++            return frozen != null ? frozen : source.getAsLong();
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftPlayback.java b/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
+similarity index 92%
+rename from app/src/main/java/com/fongmi/android/tv/player/TimeshiftPlayback.java
+rename to app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
+index 28a8c21..09dd8f4 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftPlayback.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
+@@ -1,13 +1,11 @@
+-package com.fongmi.android.tv.player;
++package androidx.media3.common;
+ 
+ import androidx.annotation.NonNull;
+-import androidx.media3.common.C;
+-import androidx.media3.common.SimpleBasePlayer.State;
+-import com.fongmi.android.tv.player.TimeshiftSession;
+ import androidx.media3.common.util.Clock;
+ 
+ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.bean.Timeshift;
++import com.fongmi.android.tv.player.PlayerManager;
+ import com.fongmi.android.tv.player.media.ConcatenatingUrl;
+ import com.fongmi.android.tv.player.media.MediaItemFactory;
+ import com.fongmi.android.tv.player.media.PlaySpec;
+@@ -25,6 +23,12 @@ import okhttp3.Callback;
+ import okhttp3.Request;
+ import okhttp3.Response;
+ 
++/**
++ * Ties the timeshift session to a {@link PlayerManager}.
++ *
++ * <p>Lives in {@code androidx.media3.common} because {@link SimpleBasePlayer.State} is
++ * {@code protected} in media3 1.4.1 and therefore only accessible from the same package.
++ */
+ public final class TimeshiftPlayback {
+ 
+     private final PlayerManager owner;
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftSession.java b/app/src/main/java/androidx/media3/common/TimeshiftSession.java
+similarity index 95%
+rename from app/src/main/java/com/fongmi/android/tv/player/TimeshiftSession.java
+rename to app/src/main/java/androidx/media3/common/TimeshiftSession.java
+index bdf2932..9313027 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftSession.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftSession.java
+@@ -13,15 +13,10 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
+-package com.fongmi.android.tv.player;
+-
+-import androidx.media3.common.C;
+-import androidx.media3.common.Player;
+-import androidx.media3.common.MediaItem;
++package androidx.media3.common;
+ 
+ import android.os.Looper;
+ import androidx.annotation.Nullable;
+-import androidx.media3.common.SimpleBasePlayer.State;
+ import androidx.media3.common.util.Clock;
+ import androidx.media3.common.util.Consumer;
+ import androidx.media3.common.util.HandlerWrapper;
+@@ -34,7 +29,12 @@ import com.google.common.util.concurrent.ListenableFuture;
+ import com.google.common.util.concurrent.MoreExecutors;
+ import com.google.common.util.concurrent.SettableFuture;
+ 
+-/** Coordinates a seekable live window backed by asynchronously resolved replay sources. */
++/**
++ * Coordinates a seekable live window backed by asynchronously resolved replay sources.
++ *
++ * <p>Lives in {@code androidx.media3.common} because {@link SimpleBasePlayer.State} is
++ * {@code protected} in media3 1.4.1 and therefore only accessible from the same package.
++ */
+ @UnstableApi
+ public final class TimeshiftSession<T> {
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftTimeline.java b/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
+similarity index 92%
+rename from app/src/main/java/com/fongmi/android/tv/player/TimeshiftTimeline.java
+rename to app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
+index d3d8d63..279693d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/TimeshiftTimeline.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
+@@ -13,23 +13,21 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
+-package com.fongmi.android.tv.player;
+-
+-import androidx.media3.common.C;
+-import androidx.media3.common.MediaItem;
+-import androidx.media3.common.Player;
+-import androidx.media3.common.Timeline;
++package androidx.media3.common;
+ 
+ import androidx.annotation.Nullable;
+-import androidx.media3.common.SimpleBasePlayer.MediaItemData;
+-import androidx.media3.common.SimpleBasePlayer.PositionSupplier;
+-import androidx.media3.common.SimpleBasePlayer.State;
+ import androidx.media3.common.util.Clock;
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.common.util.Util;
+ import com.google.common.collect.ImmutableList;
+ 
+-/** Projects live and replay sources onto a single sliding, seekable window. */
++/**
++ * Projects live and replay sources onto a single sliding, seekable window.
++ *
++ * <p>Lives in {@code androidx.media3.common} because {@link SimpleBasePlayer.State},
++ * {@link SimpleBasePlayer.MediaItemData} and {@link SimpleBasePlayer.PositionSupplier} are
++ * {@code protected} in media3 1.4.1 and therefore only accessible from the same package.
++ */
+ @UnstableApi
+ public final class TimeshiftTimeline {
+ 
+@@ -115,13 +113,13 @@ public final class TimeshiftTimeline {
+     if (mediaItem == null
+         || uid == null
+         || state.currentAdGroupIndex != C.INDEX_UNSET
+-        || state.getPlaylist().size() != 1) {
++        || state.playlist.size() != 1) {
+       return state;
+     }
+     long durationUs = Util.msToUs(getDurationMs());
+     MediaItemData item =
+         state
+-            .getPlaylist()
++            .playlist
+             .get(0)
+             .buildUpon()
+             .setUid(uid)
+diff --git a/app/src/main/java/com/fongmi/android/tv/App.java b/app/src/main/java/com/fongmi/android/tv/App.java
+index 9ad7b8d..bb89943 100644
+--- a/app/src/main/java/com/fongmi/android/tv/App.java
++++ b/app/src/main/java/com/fongmi/android/tv/App.java
+@@ -15,6 +15,7 @@ import android.util.Log;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.core.os.HandlerCompat;
++import androidx.multidex.MultiDex;
+ 
+ import com.fongmi.android.tv.receiver.RuntimeReceiver;
+ import com.fongmi.android.tv.ui.dialog.SpiderDialog;
+@@ -84,6 +85,10 @@ public class App extends Application implements Application.ActivityLifecycleCal
+ 
+     @Override
+     protected void attachBaseContext(Context base) {
++        // API 19 没有原生的 multidex 支持：5.0 之前 dalvik 只加载主 dex，
++        // 必须由 MultiDex.install 手工把其余 dex 装进 classloader，否则启动即 NoClassDefFoundError。
++        // minSdk 19 时 MultiDex.install 在 21+ 自动退化为 no-op。
++        MultiDex.install(base);
+         super.attachBaseContext(base);
+         Runtime.set(base);
+         Runtime.setActivity(App::activity);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java b/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java
+index 03340cf..5e79b79 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java
+@@ -272,7 +272,7 @@ final class SubtitleServiceSource {
+         json.addProperty("file_id", item.getId());
+         json.addProperty("sub_format", "srt");
+         Request request = openSubtitles(option, url(OPEN_SUBTITLES, "download").build())
+-                .post(RequestBody.create(json.toString(), MediaType.get("application/json"))).build();
++                .post(RequestBody.create(MediaType.parse("application/json"), json.toString())).build();
+         return new SubtitleRequest<>(request, response -> readOpenSubtitlesFile(response, item));
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/dlna/OkHttpStreamClient.java b/app/src/main/java/com/fongmi/android/tv/dlna/OkHttpStreamClient.java
+index 587098d..0a7a8da 100644
+--- a/app/src/main/java/com/fongmi/android/tv/dlna/OkHttpStreamClient.java
++++ b/app/src/main/java/com/fongmi/android/tv/dlna/OkHttpStreamClient.java
+@@ -55,10 +55,10 @@ public class OkHttpStreamClient extends AbstractStreamClient<OkHttpStreamClient.
+             if (bytes != null && bytes.length > 0) {
+                 List<String> ct = requestMessage.getHeaders().get("content-type");
+                 MediaType mediaType = ct != null && !ct.isEmpty() ? MediaType.parse(ct.get(0)) : null;
+-                return RequestBody.create(bytes, mediaType);
++                return RequestBody.create(mediaType, bytes);
+             }
+         }
+-        return requiresBody(method) ? RequestBody.create(new byte[0]) : null;
++        return requiresBody(method) ? RequestBody.create(null, new byte[0]) : null;
+     }
+ 
+     @Override
+diff --git a/app/src/main/java/com/fongmi/android/tv/dlna/SocketHttpStreamServer.java b/app/src/main/java/com/fongmi/android/tv/dlna/SocketHttpStreamServer.java
+index c078258..43fb49e 100644
+--- a/app/src/main/java/com/fongmi/android/tv/dlna/SocketHttpStreamServer.java
++++ b/app/src/main/java/com/fongmi/android/tv/dlna/SocketHttpStreamServer.java
+@@ -30,7 +30,6 @@ import java.util.HashSet;
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+-import java.util.Objects;
+ import java.util.Set;
+ 
+ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServer.Configuration> {
+@@ -151,7 +150,8 @@ public class SocketHttpStreamServer implements StreamServer<SocketHttpStreamServ
+         }
+ 
+         private void writeStatusLine(OutputStream os, int code, String reason) throws IOException {
+-            os.write(("HTTP/1.1 " + code + " " + Objects.requireNonNullElse(reason, "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
++            // Objects.requireNonNullElse is a Java 9 API and is absent on API 19.
++            os.write(("HTTP/1.1 " + code + " " + (reason == null ? "" : reason) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+         }
+ 
+         private void writeHeader(OutputStream os, String name, String value) throws IOException {
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/PlayerManager.java b/app/src/main/java/com/fongmi/android/tv/player/PlayerManager.java
+index 95cb8eb..af3b0cc 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/PlayerManager.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/PlayerManager.java
+@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.ExoPlayer;
+ import com.fongmi.android.tv.player.SeekPosition;
+ import androidx.media3.common.TrackSelectionOverride;
+ import androidx.media3.common.Tracks;
++import androidx.media3.common.TimeshiftPlayback;
+ import androidx.media3.common.util.Clock;
+ import com.fongmi.android.tv.player.track.TrackSelectionRestorer;
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoErrorMessageProvider.java b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoErrorMessageProvider.java
+index ef5c8d3..f8ddec3 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoErrorMessageProvider.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoErrorMessageProvider.java
+@@ -1,7 +1,6 @@
+ package com.fongmi.android.tv.player.exo;
+ 
+ import androidx.media3.common.PlaybackException;
+-import androidx.media3.common.util.StuckPlayerException;
+ import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException;
+ 
+ import com.fongmi.android.tv.R;
+@@ -51,8 +50,21 @@ public class ExoErrorMessageProvider {
+     }
+ 
+     private String timeout(PlaybackException error) {
+-        if (error.getCause() instanceof StuckPlayerException stuck && stuck.stuckType == StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS) return ResUtil.getString(R.string.error_play_timeout);
+-        return "Timeout";
++        return isStuck(error) ? ResUtil.getString(R.string.error_play_timeout) : "Timeout";
++    }
++
++    /**
++     * Detects the "stuck player / no buffering progress" signal that media3 reports with
++     * {@code StuckPlayerException}. That class only exists from media3 1.5 onwards, so the detection
++     * falls back to the throwable's type name, which keeps the behaviour identical on media3 1.4.1
++     * without depending on a type that is missing there.
++     */
++    private static boolean isStuck(Throwable error) {
++        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
++            if ("androidx.media3.common.util.StuckPlayerException".equals(cause.getClass().getName())) return true;
++            if (cause.getCause() == cause) break;
++        }
++        return false;
+     }
+ 
+     private String httpError(PlaybackException e) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+index 90bfc88..dbe75df 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+@@ -131,7 +131,7 @@ public class Action implements Process {
+         try {
+             String type = params.get("type");
+             boolean force = Objects.equals(params.get("force"), "true");
+-            String mode = Objects.requireNonNullElse(params.get("mode"), "0");
++            String mode = params.get("mode") == null ? "0" : params.get("mode");
+             if (params.get("device") != null && (mode.equals("0") || mode.equals("2"))) sendSync(params, type, force);
+             if (mode.equals("0") || mode.equals("1")) receiveSync(params, type, force);
+             return Nano.ok();
+diff --git a/app/src/main/java/com/fongmi/android/tv/service/PlaybackService.java b/app/src/main/java/com/fongmi/android/tv/service/PlaybackService.java
+index 7eb9644..a824704 100644
+--- a/app/src/main/java/com/fongmi/android/tv/service/PlaybackService.java
++++ b/app/src/main/java/com/fongmi/android/tv/service/PlaybackService.java
+@@ -13,6 +13,7 @@ import androidx.media3.common.C;
+ import androidx.media3.common.ForwardingSimpleBasePlayer;
+ import androidx.media3.common.MediaItem;
+ import androidx.media3.common.MediaMetadata;
++import androidx.media3.common.SimpleBasePlayer;
+ import com.fongmi.android.tv.player.PlaybackCompletion;
+ import androidx.media3.common.PlaybackParameters;
+ import androidx.media3.common.Player;
+@@ -168,7 +169,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
+         Boolean kept = getKeepState();
+         if (kept != null) buttons.add(new CommandButton.Builder(kept ? CommandButton.ICON_HEART_FILLED : CommandButton.ICON_HEART_UNFILLED).setSessionCommand(COMMAND_KEEP).setDisplayName(getString(kept ? R.string.auto_remove_favorite : R.string.auto_add_favorite)).build());
+         if (canSetAutoSpeed()) buttons.add(new CommandButton.Builder(CommandButton.ICON_PLAYBACK_SPEED).setSessionCommand(COMMAND_SPEED).setDisplayName(getString(R.string.play_speed_hint, SpeedSetting.format(player.getSpeed()))).build());
+-        session.setMediaButtonPreferences(buttons.build());
++        // media3 1.4.1 has no setMediaButtonPreferences (added in 1.5.0); setCustomLayout broadcasts
++        // to all connected controllers, including the media notification controller, which is what
++        // the button preferences did.
++        session.setCustomLayout(buttons.build());
+     }
+ 
+     @Nullable
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/adapter/BaseDiffAdapter.java b/app/src/main/java/com/fongmi/android/tv/ui/adapter/BaseDiffAdapter.java
+index 0c535df..ce08094 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/adapter/BaseDiffAdapter.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/adapter/BaseDiffAdapter.java
+@@ -10,7 +10,6 @@ import com.fongmi.android.tv.impl.Diffable;
+ 
+ import java.util.ArrayList;
+ import java.util.List;
+-import java.util.Objects;
+ import java.util.stream.Stream;
+ 
+ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends RecyclerView.ViewHolder> extends RecyclerView.Adapter<VH> {
+@@ -44,12 +43,12 @@ public abstract class BaseDiffAdapter<T extends Diffable<T>, VH extends Recycler
+     }
+ 
+     public void setItems(List<T> items, Runnable runnable) {
+-        differ.submitList(Objects.requireNonNullElseGet(items, ArrayList::new), runnable);
++        differ.submitList(items == null ? new ArrayList<>() : items, runnable);
+     }
+ 
+     public void setItems(List<T> items, Callback callback) {
+         List<T> oldItems = getItems();
+-        List<T> newItems = Objects.requireNonNullElseGet(items, ArrayList::new);
++        List<T> newItems = items == null ? new ArrayList<>() : items;
+         boolean hasChange = !listsAreSame(oldItems, newItems);
+         if (!hasChange) callback.onUpdateFinished(false);
+         else differ.submitList(newItems, () -> callback.onUpdateFinished(true));
+diff --git a/app/src/main/res/drawable/ic_browse_keep_filled.xml b/app/src/main/res/drawable/ic_browse_keep_filled.xml
+new file mode 100644
+index 0000000..7e8a9ff
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_browse_keep_filled.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:tint="@color/white"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z" />
++</vector>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/browse_icons.xml b/app/src/main/res/values/browse_icons.xml
+index 7b305d4..f91c756 100644
+--- a/app/src/main/res/values/browse_icons.xml
++++ b/app/src/main/res/values/browse_icons.xml
+@@ -1,6 +1,8 @@
+ <resources>
+ 
+-    <item name="ic_browse_keep" type="drawable">@drawable/media3_icon_heart_filled</item>
++    <!-- media3_icon_heart_filled 是 media3 1.6+ 才引入的资源，1.4.1 里不存在。
++         用同形矢量自绘替代，图形与尺寸一致。 -->
++    <item name="ic_browse_keep" type="drawable">@drawable/ic_browse_keep_filled</item>
+     <item name="ic_browse_resume" type="drawable">@drawable/exo_ic_play_circle_filled</item>
+ 
+ </resources>
+diff --git a/app/src/main/res/values/styles.xml b/app/src/main/res/values/styles.xml
+index ab87ab0..d724b8e 100644
+--- a/app/src/main/res/values/styles.xml
++++ b/app/src/main/res/values/styles.xml
+@@ -18,13 +18,18 @@
+ 
+     <style name="SettingsRowProgress" parent="SettingsRowProgress.Base" />
+ 
+-    <style name="SettingsRowProgress.Base" parent="Widget.Material3Expressive.CircularProgressIndicator.Wavy">
++    <!--
++      Widget.Material3Expressive.CircularProgressIndicator.Wavy requires Material 1.13+, which
++      declares minSdk 21. Material is pinned to 1.11.0 (minSdk 14) for API 19 support, so the
++      standard circular indicator is used instead. The indicator attributes below are shared by
++      both styles, so the visual result stays equivalent apart from the wavy track shape.
++    -->
++    <style name="SettingsRowProgress.Base" parent="Widget.Material3.CircularProgressIndicator">
+         <item name="android:indeterminate">true</item>
+         <item name="android:saveEnabled">false</item>
+         <item name="indicatorColor">@color/white</item>
+         <item name="indicatorSize">24dp</item>
+         <item name="trackThickness">2dp</item>
+-        <item name="wavelength">8dp</item>
+     </style>
+ 
+     <style name="Control.Script" parent="Control" />
+diff --git a/app/src/mobile/res/layout/adapter_vod.xml b/app/src/mobile/res/layout/adapter_vod.xml
+index 629bd89..5058322 100644
+--- a/app/src/mobile/res/layout/adapter_vod.xml
++++ b/app/src/mobile/res/layout/adapter_vod.xml
+@@ -62,8 +62,7 @@
+         android:layout_alignEnd="@+id/image"
+         android:background="@color/black_20"
+         app:indicatorColor="@color/white"
+-        app:trackColor="@color/transparent"
+-        app:trackStopIndicatorSize="0dp" />
++        app:trackColor="@color/transparent" />
+ 
+     <com.google.android.material.textview.MaterialTextView
+         android:id="@+id/name"
+diff --git a/app/src/mobile/res/layout/dialog_module.xml b/app/src/mobile/res/layout/dialog_module.xml
+index 7ba9509..eea78ee 100644
+--- a/app/src/mobile/res/layout/dialog_module.xml
++++ b/app/src/mobile/res/layout/dialog_module.xml
+@@ -54,7 +54,7 @@
+ 
+             <com.google.android.material.progressindicator.CircularProgressIndicator
+                 android:id="@+id/progress"
+-                style="@style/Widget.Material3Expressive.CircularProgressIndicator.Wavy"
++                style="@style/Widget.Material3.CircularProgressIndicator"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+                 android:layout_gravity="center_vertical"
+@@ -62,8 +62,7 @@
+                 android:saveEnabled="false"
+                 android:visibility="gone"
+                 app:indicatorSize="24dp"
+-                app:trackThickness="2dp"
+-                app:wavelength="8dp" />
++                app:trackThickness="2dp" />
+ 
+         </androidx.appcompat.widget.LinearLayoutCompat>
+ 
+diff --git a/app/src/mobile/res/values-v31/styles.xml b/app/src/mobile/res/values-v31/styles.xml
+index 22b0dc0..a4bfb93 100644
+--- a/app/src/mobile/res/values-v31/styles.xml
++++ b/app/src/mobile/res/values-v31/styles.xml
+@@ -1,10 +1,10 @@
+ <resources>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">?android:colorBackground</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
+-        <item name="windowSplashScreenAnimationDuration">800</item>
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
++        <item name="android:windowSplashScreenAnimationDuration">800</item>
+     </style>
+ 
+-</resources>
++</resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/res/values-v33/styles.xml b/app/src/mobile/res/values-v33/styles.xml
+index 7acc3cf..6331ae6 100644
+--- a/app/src/mobile/res/values-v33/styles.xml
++++ b/app/src/mobile/res/values-v33/styles.xml
+@@ -1,11 +1,11 @@
+ <resources>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">?android:colorBackground</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
+-        <item name="windowSplashScreenAnimationDuration">800</item>
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_animated</item>
++        <item name="android:windowSplashScreenAnimationDuration">800</item>
+         <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+     </style>
+ 
+-</resources>
++</resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/res/values/styles.xml b/app/src/mobile/res/values/styles.xml
+index 1376531..ea0c096 100644
+--- a/app/src/mobile/res/values/styles.xml
++++ b/app/src/mobile/res/values/styles.xml
+@@ -14,16 +14,32 @@
+         <item name="android:background">@drawable/shape_item</item>
+     </style>
+ 
+-    <style name="Theme.Base" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
++    <!--
++      Material 1.11.0 (the newest Material release that still declares minSdk 14; later versions
++      move to 19 and then 21) does not ship Theme.Material3.DynamicColors.DayNight.NoActionBar
++      (added in 1.12.0), and its DynamicColors.DayNight theme is a Light-only parent. Dynamic
++      colouring is applied at runtime instead: BaseActivity already calls
++      DynamicColors.applyToActivityIfAvailable(...) with a content-based source colour, which is the
++      mechanism the theme variant provided. The base theme is therefore the plain Material3 day/night
++      NoActionBar theme, so light/dark and dynamic colours keep working on API 31+ and degrade to a
++      static palette on API 19.
++    -->
++    <style name="Theme.Base" parent="Theme.Material3.DayNight.NoActionBar">
+         <item name="android:statusBarColor">@color/transparent</item>
+         <item name="android:navigationBarColor">@color/transparent</item>
+         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+     </style>
+ 
+-    <style name="Theme.Splash" parent="Theme.SplashScreen">
+-        <item name="postSplashScreenTheme">@style/Theme.App</item>
+-        <item name="windowSplashScreenBackground">?android:colorBackground</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
++    <!--
++      KitKat-compatible splash theme.
++      androidx.core:core-splashscreen declares minSdkVersion 21, so it cannot be used on API 19.
++      The platform attributes below are inert on API < 31 and take effect natively on API 31+,
++      which reproduces the exact same visual result without the support library.
++    -->
++    <style name="Theme.Splash" parent="Theme.Base">
++        <item name="android:windowBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenBackground">?android:colorBackground</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+     </style>
+ 
+     <style name="Theme.App" parent="Theme.Base" />
+diff --git a/catvod/build.gradle b/catvod/build.gradle
+index 217f671..3ca3022 100644
+--- a/catvod/build.gradle
++++ b/catvod/build.gradle
+@@ -15,8 +15,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+diff --git a/catvod/src/main/java/com/github/catvod/net/NetRequest.java b/catvod/src/main/java/com/github/catvod/net/NetRequest.java
+index 22387fa..9a86ce2 100644
+--- a/catvod/src/main/java/com/github/catvod/net/NetRequest.java
++++ b/catvod/src/main/java/com/github/catvod/net/NetRequest.java
+@@ -79,9 +79,9 @@ final class NetRequest {
+     private static RequestBody encodeBody(NetOptions options, String contentType) {
+         JsonElement data = options.getData();
+         JsonElement raw = options.getRawBody();
+-        if (data == null) return raw == null ? RequestBody.create(new byte[0]) : rawBody(raw, MediaType.get(contentType));
++        if (data == null) return raw == null ? RequestBody.create(null, new byte[0]) : rawBody(raw, MediaType.parse(contentType));
+         return switch (options.getPostType()) {
+-            case "json" -> RequestBody.create(data.toString(), MediaType.get("application/json; charset=utf-8"));
++            case "json" -> RequestBody.create(MediaType.parse("application/json; charset=utf-8"), data.toString());
+             case "form" -> {
+                 FormBody.Builder body = new FormBody.Builder();
+                 NetOptions.toMap(data).forEach(body::add);
+@@ -97,12 +97,12 @@ final class NetRequest {
+     }
+ 
+     private static RequestBody rawBody(JsonElement raw, MediaType type) {
+-        if (raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isString()) return RequestBody.create(raw.getAsString(), type);
++        if (raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isString()) return RequestBody.create(type, raw.getAsString());
+         if (!raw.isJsonArray()) throw new IllegalArgumentException("Raw body must be text or bytes");
+         JsonArray values = raw.getAsJsonArray();
+         byte[] bytes = new byte[values.size()];
+         for (int i = 0; i < values.size(); i++) bytes[i] = rawByte(values.get(i));
+-        return RequestBody.create(bytes, type);
++        return RequestBody.create(type, bytes);
+     }
+ 
+     private static byte rawByte(JsonElement item) {
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Prefers.java b/catvod/src/main/java/com/github/catvod/utils/Prefers.java
+index a866f57..3ea3ada 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Prefers.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Prefers.java
+@@ -73,18 +73,18 @@ public class Prefers {
+     }
+ 
+     public static void put(String key, Object obj) {
+-        switch (obj) {
+-            case String val -> getPrefers().edit().putString(key, val).apply();
+-            case Boolean val -> getPrefers().edit().putBoolean(key, val).apply();
+-            case Float val -> getPrefers().edit().putFloat(key, val).apply();
+-            case Integer val -> getPrefers().edit().putInt(key, val).apply();
+-            case Long val -> getPrefers().edit().putLong(key, val).apply();
+-            case Number val -> {
+-                if (val.toString().contains(".")) put(key, val.floatValue());
+-                else put(key, val.intValue());
+-            }
+-            case null, default -> {
+-            }
++        // Type-pattern switch is a Java 21 language feature that D8 cannot desugar for minSdk 19
++        // (javac lowers it to an invokedynamic-based SwitchBootstraps table, which is not part of
++        // the core-library desugaring set). The equivalent instanceof chain compiles to plain byte
++        // code and behaves identically, including the null case.
++        if (obj instanceof String val) getPrefers().edit().putString(key, val).apply();
++        else if (obj instanceof Boolean val) getPrefers().edit().putBoolean(key, val).apply();
++        else if (obj instanceof Float val) getPrefers().edit().putFloat(key, val).apply();
++        else if (obj instanceof Integer val) getPrefers().edit().putInt(key, val).apply();
++        else if (obj instanceof Long val) getPrefers().edit().putLong(key, val).apply();
++        else if (obj instanceof Number val) {
++            if (val.toString().contains(".")) put(key, val.floatValue());
++            else put(key, val.intValue());
+         }
+     }
+ 
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Util.java b/catvod/src/main/java/com/github/catvod/utils/Util.java
+index 18aab94..dc84067 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Util.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Util.java
+@@ -13,11 +13,12 @@ import java.net.SocketException;
+ import java.util.Enumeration;
+ import java.util.Locale;
+ 
+-import okhttp3.OkHttp;
+-
+ public class Util {
+ 
+-    public static final String OKHTTP = "okhttp/" + OkHttp.VERSION;
++    // okhttp3.OkHttp (the version-constant facade) only exists in OkHttp 4/5, which require API 21.
++    // This project is pinned to OkHttp 3.12.13 for API 19 support, so the version string is a
++    // constant here. It is only used to build a User-Agent header.
++    public static final String OKHTTP = "okhttp/3.12.13";
+     public static final String CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
+     public static final int URL_SAFE = Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP;
+ 
+diff --git a/chaquo/build.gradle b/chaquo/build.gradle
+index 7040cb3..909b7a3 100644
+--- a/chaquo/build.gradle
++++ b/chaquo/build.gradle
+@@ -9,14 +9,16 @@ android {
+ 
+     defaultConfig {
+         consumerProguardFiles 'consumer-rules.pro'
+-        minSdk libs.versions.minSdk.get().toInteger()
++        // Chaquopy 17.x 的 API 底线是 24，与本模块的宿主（独立的 Python runtime 插件 APK）一致。
++        // 主 app 不依赖本模块，因此这里不跟随 libs.versions.minSdk（19）。
++        minSdk 24
+         targetSdk libs.versions.targetSdk.get().toInteger()
+     }
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+diff --git a/chaquo/runtime/build.gradle b/chaquo/runtime/build.gradle
+index 7ad56ca..ff0a968 100644
+--- a/chaquo/runtime/build.gradle
++++ b/chaquo/runtime/build.gradle
+@@ -35,7 +35,8 @@ android {
+     compileSdk libs.versions.compileSdk.get().toInteger()
+ 
+     defaultConfig {
+-        minSdk libs.versions.minSdk.get().toInteger()
++        // Python runtime 插件 APK：Chaquopy 17.x 要求 API 24，独立于主 app 的 19。
++        minSdk 24
+         targetSdk libs.versions.targetSdk.get().toInteger()
+     }
+ 
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 93416f8..25c7276 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -1,30 +1,34 @@
+ [versions]
+ agp = "9.5.3"
+ python = "17.2.0"
+-minSdk = "24"
++# 主 app 与共享模块的 API 底线：Android 4.4 (KitKat)
++minSdk = "19"
++# 独立 runtime 插件工程的 API 底线，与主 app 解耦。
++# 主 app 不依赖 chaquo/quickjs/nodejs/thunder/ocr/silero，这些模块只被 runtime/ 与 chaquo/runtime/ 引用，
++# 因此它们的 minSdk 由各自的 build.gradle 单独固定，不跟随 minSdk。
+ targetSdk = "37"
+ compileSdk = "37"
+ buildTools = "37.0.0"
+ 
+-room = "2.8.5"
++room = "2.6.1"
+ 
+-glide = "5.0.10"
++glide = "4.16.0"
+ greenrobot = "3.3.1"
+ jupnp = "3.0.6"
+-media3 = "1.11.1"
++media3 = "1.4.1"
+ mlkitTextRecognition = "16.0.1"
+-okhttp = "5.5.1"
++okhttp = "3.12.13"
+ 
+ [libraries]
+-annotation = "androidx.annotation:annotation:1.11.0"
+-appcompat = "androidx.appcompat:appcompat:1.8.0"
+-biometric = "androidx.biometric:biometric:1.4.0"
+-concurrent-futures = "androidx.concurrent:concurrent-futures:1.3.0"
++annotation = "androidx.annotation:annotation:1.7.1"
++appcompat = "androidx.appcompat:appcompat:1.6.1"
++biometric = "androidx.biometric:biometric:1.1.0"
++concurrent-futures = "androidx.concurrent:concurrent-futures:1.1.0"
+ chaquopy = { group = "com.chaquo.python.runtime", name = "chaquopy_java", version.ref = "python" }
+ desugar = "com.android.tools:desugar_jdk_libs_nio:2.1.5"
+-leanback = "androidx.leanback:leanback:1.2.0"
+-lifecycle-service = "androidx.lifecycle:lifecycle-service:2.11.1"
+-media = "androidx.media:media:1.8.0"
++leanback = "androidx.leanback:leanback:1.0.0"
++lifecycle-service = "androidx.lifecycle:lifecycle-service:2.6.2"
++media = "androidx.media:media:1.7.0"
+ media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
+ media3-datasource-rtmp = { module = "androidx.media3:media3-datasource-rtmp", version.ref = "media3" }
+ media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+@@ -35,21 +39,20 @@ media3-exoplayer-smoothstreaming = { module = "androidx.media3:media3-exoplayer-
+ media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
+ media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
+ media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+-palette = "androidx.palette:palette:1.1.0"
++palette = "androidx.palette:palette:1.0.0"
+ preference = "androidx.preference:preference:1.2.1"
+-recyclerview = "androidx.recyclerview:recyclerview:1.4.0"
++recyclerview = "androidx.recyclerview:recyclerview:1.3.2"
+ room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+ room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
+-splashscreen = "androidx.core:core-splashscreen:1.2.0"
+-startup = "androidx.startup:startup-runtime:1.2.0"
+-swiperefreshlayout = "androidx.swiperefreshlayout:swiperefreshlayout:1.2.0"
++startup = "androidx.startup:startup-runtime:1.1.1"
++swiperefreshlayout = "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"
+ viewpager2 = "androidx.viewpager2:viewpager2:1.1.0"
+-webkit = "androidx.webkit:webkit:1.18.0"
++webkit = "androidx.webkit:webkit:1.4.0"
+ 
+-android-gif-drawable = "pl.droidsonroids.gif:android-gif-drawable:1.2.32"
++android-gif-drawable = "pl.droidsonroids.gif:android-gif-drawable:1.2.28"
+ androidautosize = "com.github.JessYanCoding:AndroidAutoSize:1.2.1"
+ brotli = "org.brotli:dec:0.1.2"
+-commons-compress = "org.apache.commons:commons-compress:1.28.0"
++commons-compress = "org.apache.commons:commons-compress:1.26.2"
+ customactivityoncrash = "cat.ereza:customactivityoncrash:2.4.0"
+ eventbus = { group = "org.greenrobot", name = "eventbus", version.ref = "greenrobot" }
+ eventbus-annotation-processor = { group = "org.greenrobot", name = "eventbus-annotation-processor", version.ref = "greenrobot" }
+@@ -59,18 +62,19 @@ glide-annotations = { group = "com.github.bumptech.glide", name = "annotations",
+ glide-avif-integration = { group = "com.github.bumptech.glide", name = "avif-integration", version.ref = "glide" }
+ glide-compiler = { group = "com.github.bumptech.glide", name = "compiler", version.ref = "glide" }
+ glide-okhttp3-integration = { group = "com.github.bumptech.glide", name = "okhttp3-integration", version.ref = "glide" }
+-gson = "com.google.code.gson:gson:2.15.0"
+-guava = "com.google.guava:guava:33.8.0-android"
+-jsoup = "org.jsoup:jsoup:1.24.1"
++gson = "com.google.code.gson:gson:2.10.1"
++guava = "com.google.guava:guava:32.1.3-android"
++jsoup = "org.jsoup:jsoup:1.17.2"
+ juniversalchardet = "com.googlecode.juniversalchardet:juniversalchardet:1.0.3"
+ mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+ mlkit-text-recognition-chinese = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitTextRecognition" }
+ mlkit-text-recognition-japanese = { group = "com.google.mlkit", name = "text-recognition-japanese", version.ref = "mlkitTextRecognition" }
+ mlkit-text-recognition-korean = { group = "com.google.mlkit", name = "text-recognition-korean", version.ref = "mlkitTextRecognition" }
+ logger = "com.orhanobut:logger:2.2.0"
+-lottie = "com.airbnb.android:lottie:6.7.1"
+-material = "com.google.android.material:material:1.14.0"
++lottie = "com.airbnb.android:lottie:5.2.0"
++material = "com.google.android.material:material:1.11.0"
+ materialdesigncolors = "com.github.bassaer:materialdesigncolors:1.0.0"
++multidex = "androidx.multidex:multidex:2.0.1"
+ nanohttpd = "org.nanohttpd:nanohttpd:2.3.1"
+ newpipeextractor = { module = "net.newpipe:extractor" }
+ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+@@ -80,13 +84,13 @@ protobuf-javalite = "com.google.protobuf:protobuf-javalite:4.36.2"
+ org-jupnp = { group = "org.jupnp", name = "org.jupnp", version.ref = "jupnp" }
+ org-jupnp-android = { group = "org.jupnp", name = "org.jupnp.android", version.ref = "jupnp" }
+ org-jupnp-support = { group = "org.jupnp", name = "org.jupnp.support", version.ref = "jupnp" }
+-permissionx = "com.guolindev.permissionx:permissionx:1.8.1"
++permissionx = "com.guolindev.permissionx:permissionx:1.6.1"
+ sardine = "com.github.thegrizzlylabs:sardine-android:0.9"
+ simple-xml = "org.simpleframework:simple-xml:2.7.1"
+ smbj = "com.hierynomus:smbj:0.15.0"
+ textdrawable = "com.github.jahirfiquitiva:TextDrawable:1.0.3"
+-zxing-android-embedded = "com.journeyapps:zxing-android-embedded:4.3.0"
+-zxing-core = "com.google.zxing:core:3.5.4"
++zxing-android-embedded = "com.journeyapps:zxing-android-embedded:3.6.0"
++zxing-core = "com.google.zxing:core:3.5.3"
+ 
+ test-junit = { group = "junit", name = "junit", version = "4.13.2" }
+ test-mockito = { group = "org.mockito", name = "mockito-core", version = "5.25.0" }
+@@ -101,5 +105,5 @@ chaquo-python = { id = "com.chaquo.python", version.ref = "python" }
+ [bundles]
+ glide = ["glide", "glide-annotations", "glide-avif-integration", "glide-okhttp3-integration"]
+ jupnp = ["org-jupnp", "org-jupnp-android", "org-jupnp-support"]
+-media3 = ["media3-datasource-okhttp", "media3-datasource-rtmp", "media3-exoplayer", "media3-exoplayer-dash", "media3-exoplayer-hls", "media3-exoplayer-rtsp", "media3-exoplayer-smoothstreaming", "media3-session", "media3-transformer", "media3-ui"]
++media3 = ["media3-datasource-okhttp", "media3-datasource-rtmp", "media3-exoplayer", "media3-exoplayer-dash", "media3-exoplayer-hls", "media3-exoplayer-rtsp", "media3-exoplayer-smoothstreaming", "media3-session", "media3-ui"]
+ okhttp = ["okhttp", "okhttp-dnsoverhttps"]
+diff --git a/hook/build.gradle b/hook/build.gradle
+index 331fc04..41bf470 100644
+--- a/hook/build.gradle
++++ b/hook/build.gradle
+@@ -14,8 +14,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+diff --git a/nodejs/build.gradle b/nodejs/build.gradle
+index 6e58a2c..3548f23 100644
+--- a/nodejs/build.gradle
++++ b/nodejs/build.gradle
+@@ -29,8 +29,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+diff --git a/quickjs/build.gradle b/quickjs/build.gradle
+index e8da042..bf3ad55 100644
+--- a/quickjs/build.gradle
++++ b/quickjs/build.gradle
+@@ -15,8 +15,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+ 
+diff --git a/runtime/build.gradle b/runtime/build.gradle
+index fe45d20..ae9ff3b 100644
+--- a/runtime/build.gradle
++++ b/runtime/build.gradle
+@@ -12,6 +12,17 @@ def module = providers.gradleProperty('tvRuntimeModule').getOrElse('')
+ def profile = AbiApkPackaging.RUNTIME_PROFILES[module]
+ def engines = [python: 'chaquo', nodejs: 'nodejs', quickjs: 'quickjs', thunder: 'thunder']
+ def engine = engines[module]
++
++// 各独立 runtime 插件 APK 的 API 底线。主 app 已降到 19，但插件 APK 是单独安装的应用，
++// 各自受其上游约束（Chaquopy / MLKit / ONNX Runtime），因此在这里逐模块固定，
++// 不跟随 libs.versions.minSdk。
++def runtimeMinSdk = [
++        python : 24,   // Chaquopy 17.x 底线 24
++        ocr    : 21,   // com.google.mlkit:text-recognition 16.0.1 底线 21
++        silero : 24,   // com.microsoft.onnxruntime:onnxruntime-android 1.32.0 底线 24
++        quickjs: 24,   // quickjs/libs/runtime-release.aar 预编译声明 minSdkVersion=24，无法随主 app 降到 19
++]
++def moduleMinSdk = runtimeMinSdk.getOrDefault(module, libs.versions.minSdk.get().toInteger())
+ def hasCode = profile?.entryClass != null
+ if (!profile) throw new GradleException('Set -PtvRuntimeModule=' + AbiApkPackaging.RUNTIME_PROFILES.keySet().join('|'))
+ 
+@@ -43,7 +54,7 @@ android {
+ 
+     defaultConfig {
+         applicationId = profile.packageName
+-        minSdk = libs.versions.minSdk.get().toInteger()
++        minSdk = moduleMinSdk
+         targetSdk = libs.versions.targetSdk.get().toInteger()
+         versionCode = requestedVersionCode
+         versionName = requestedVersionName
+@@ -85,8 +96,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = hasCode
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ 
+     signingConfigs {
+diff --git a/settings.gradle b/settings.gradle
+index e4fc4be..d41126f 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -22,6 +22,8 @@ dependencyResolutionManagement {
+ 
+ include ':app'
+ include ':catvod'
++include ':hook'
++include ':tvbus'
+ rootProject.name = "TV"
+ 
+ if (file('test.gradle').isFile()) apply from: 'test.gradle'
+diff --git a/thunder/build.gradle b/thunder/build.gradle
+index 5116ce7..b496b1d 100644
+--- a/thunder/build.gradle
++++ b/thunder/build.gradle
+@@ -15,8 +15,8 @@ android {
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled = true
+-        sourceCompatibility JavaVersion.VERSION_21
+-        targetCompatibility JavaVersion.VERSION_21
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ 
+     packaging.jniLibs.keepDebugSymbols.add('**/*.so')

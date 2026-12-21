@@ -15,7 +15,7 @@
 
 ```
 ok-tv-build-both.zip
-├── .github/workflows/build-both.yml        # 双构建工作流（13 步）
+├── .github/workflows/build-both.yml        # 双构建 + 发布工作流（build 13 步 + release 4 步）
 ├── patches/
 │   ├── 0001-android4-kitkat-full-support.patch    # 41 文件 +819 −151
 │   ├── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
@@ -137,9 +137,9 @@ git push -u origin main
 
 **只想放补丁、不带源码？** 也行，只 add `.github patches GITHUB-BUILD.md` 即可。工作流发现没有完整的 `src-clean/` 会按**固定快照提交** `9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50` 拉上游（先 `git fetch --depth 1 origin <sha>`，失败再走 codeload tarball），再现场打补丁 —— 不能拉 `release` HEAD，上游 2026-12-21 已前进到 `633bc82a`（多了 newpipe/other/scripts/website、改了 `app/build.gradle`/`OkHttpStreamClient`/`SocketHttpStreamServer`/`libs.versions.toml`），0001 会 4 个 hunk 全部 apply failed。
 
-### 步骤 3：配签名（可选）
+### 步骤 3：配签名（公开分发时必配，仅自用可选）
 
-不配也能出包：现场生成 `ci123456` 密码的自签 keystore。缺点是两个包签名都是随机的，**覆盖安装旧版会失败**（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
+不配也能出包：现场生成 `ci123456` 密码的自签 keystore。缺点是包签名每次构建都随机，**覆盖安装旧版会失败**（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。如果要发布给别人下载，必须配固定 keystore。
 
 配真签名：`Settings` → `Secrets and variables` → `Actions` → `New repository secret`
 
@@ -165,8 +165,9 @@ base64 -w0 my.jks > my.jks.b64
 
 - `flavors`：`leanback,mobile`（默认，电视+手机都出）
 - `build_type`：`release`（默认）或 `debug`
+- `release_tag`：要发 Release 时填 `v1.0.0` 这类标签（留空只构建不发布）
 
-push 到 `main` 也会自动触发。
+push 到 `main` 会自动触发（只构建不发布）；推送 `v*` 标签（`git push origin v1.0.0`）或 `release_tag` 非空时会额外发布 Release。
 
 ### 步骤 5：看日志确认两个关键点
 
@@ -238,6 +239,39 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 
 `splits.abi` 里 `universalApk = false`，一次 `assemble<Flavor><Type>` 会同时出 arm64-v8a 和 armeabi-v7a 两个包，不用按 ABI 分别调用。
 
+### 步骤 7（可选）：发布到 GitHub Releases，公开下载
+
+Artifacts 要登录 GitHub 才能下、30 天过期。要让别人直接点链接下载，工作流自带发布 job：
+
+**两种触发方式（任一）**
+
+1. **推标签**（推荐，规范版本号）：
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+2. **手动**：Actions → Run workflow → `build_type` 选 `release` → `release_tag` 填 `v1.0.0`（不填就只构建不发布）。
+
+构建成功（clean + patched 都过）后，`release` job 自动：
+- 下载本次全部 APK（`patched-*.apk` ×4 与 `clean-*.apk` ×4）；
+- 生成 Release 说明（两个包的适用范围、文件大小、SHA-256、签名证书 SHA-256、GPLv3 源码说明、当前运行链接）；
+- 创建 Release `v1.0.0` 并挂上所有 APK；**同名 Release 已存在时改为覆盖上传产物并更新说明**（可安全重跑）。
+
+之后任何人访问 `https://github.com/<用户名>/<仓库>/releases` 即可免登录直接下载。
+
+**发布前必须做的两件事**
+
+| 项 | 要求 |
+|---|---|
+| 仓库可见性 | 仓库需为 **Public**，Release 才对所有人可见可下。私有仓库的 Release 只有有权限的人能看 |
+| 固定签名 | 配好 `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEYSTORE_ALIAS` 三个 Secrets。不配也能发，但每次构建都是随机自签，**签名不同用户无法覆盖安装**，Release 说明里也会打警告 |
+
+**GPLv3 义务**：上游源码 `LICENSE.md` 是 GPLv3，发布修改版 APK 属于分发，必须同时提供对应完整源码。本仓库里的 `src-patched/` + `patches/`（连同固定上游提交 `9d41f2e0…`）就是对应源码，Release 说明里已自动写明这一点——别把源码树从仓库删掉只留 APK。
+
+**权限**：构建 job 仍是 `contents: read`，只有 `release` job 申请 `contents: write`。若 Actions 里报 `403 Resource not accessible by integration`，到仓库 **Settings → Actions → General → Workflow permissions** 勾上 **Read and write permissions** 再重跑。
+
+**只构建不发布的情况**：push `main`、pull_request、`build_type=debug`、`release_tag` 留空、或任一构建 job 失败——`release` job 都不会运行。
+
 ---
 
 ## 四、失败对照表
@@ -254,6 +288,9 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 | `Can't process attribute android:strokeColor="@color/black": references to other resources are not supported by build-time PNG generation`（`:app:mergeMobileReleaseResources` 失败，build_log_7 第二轮；leanback 无 `strokeColor` 引用所以未报） | minSdk 降到 19 后 AGP 在构建期把 vector drawable 预渲染成 PNG，其解析器 `VdPath`（sdk-common）对 `strokeColor` 等属性里的 `@xxx` 资源引用直接抛 `ResourcesNotSupportedException`；`fillColor` 的 `@xxx` 则被**静默改写为 `#000000`**（黑块），`android:tint` 只有 `#RRGGBB` 字面量才生效 | 补丁 **0009**：app/src/{main,mobile,leanback}/res 下 111 个 vector drawable 里 `fillColor="@android:color/white"` → `#FFFFFF`、`@android:color/transparent` → `#00000000`、`strokeColor="@color/black|white"` → `#000000` / `#FFFFFF`、`tint="@color/white"` → `#FFFFFF`。仍保留 24 个 `tint="?attr/colorControlNormal"`（21 个）/`"colorOnSurface"`（2 个） 与 1 个 `tint="@color/amber_300"`（主题/依赖库色，API<21 上忽略 tint，按 fillColor 字面量白色渲染） |
 | **`:app:compileMobileReleaseJavaWithJavac` 报 `ScanActivity is not abstract and does not override abstract method possibleResultPoints(List<ResultPoint>) in BarcodeCallback`（1 error，build_log_10）** | 补丁 0001 为兼容 API 19 把 `com.journeyapps:zxing-android-embedded` 从 4.3.0 降到 3.6.0；3.x 的 `BarcodeCallback` 接口把 `possibleResultPoints(List<ResultPoint>)` 声明为**抽象方法**，4.x 才给了默认空实现。上游 `ScanActivity` 是按 4.x 写的，没实现这个方法 | 补丁 **0010**：`ScanActivity.java` 加 `import com.google.zxing.ResultPoint;` 并补一个空的 `possibleResultPoints` 实现（该回调仅用于扫描框结果点装饰，不影响扫码） |
 | `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异条目数 177」校验 |
+| 发布 job 报 `403 Resource not accessible by integration` 或 `GitHub Releases` 无权限 | 仓库默认 token 权限是只读，`GITHUB_TOKEN` 没拿到 `contents: write` | 仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions** 后重跑 |
+| Release 里没有 `patched-*.apk` / 发布 job 报「没有 patched-*.apk，无法发布」 | patched 构建失败或未产出 APK（发布 job 依赖 build 成功） | 先修构建；发布 job 在 build 失败时本来就不会跑，只有产物缺失才会触发这条硬校验 |
+| 用户反馈新版本装不上、`INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 没配固定 keystore，每次构建随机自签 | 配置 `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEYSTORE_ALIAS` 三个 Secrets 后重发；旧版需先卸载一次 |
 | **编译 app 模块报 7 个 `cannot find symbol`：`SimpleBasePlayer.State`（Timeshift×3 文件各 2 处）与 `RoomWarnings.QUERY_MISMATCH`（ConfigDao）（build_log_4 第二轮）** | 0001 把 Timeshift*.java 从 `com.fongmi.android.tv.player` 移进 `androidx.media3.common` 时删掉了 `import ...SimpleBasePlayer.State/MediaItemData/PositionSupplier`——它们是 `SimpleBasePlayer` 的**嵌套类**，同包也必须用 `SimpleBasePlayer.X` 或显式 import，裸名解析不到；另外 room 从 2.8.5 降到 2.6.1，后者 `RoomWarnings` 没有 `QUERY_MISMATCH` 常量 | 补丁 **0006** 恢复 3 个 Timeshift 文件被误删的 import，并移除 ConfigDao 上降级 room 不支持的 `@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)`。已核对 media3 1.4.1 的 `SimpleBasePlayer$State` 确实存在、room 2.6.1 确实无此常量 |
 
 | `FileNotFoundException: local.properties` | 没生成 `local.properties` | 工作流第 7 步无条件给两棵树都写 |
@@ -265,7 +302,9 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 
 ---
 
-## 五、工作流的 13 步
+## 五、工作流的步骤
+
+`build` job（13 步）：
 
 ```
  1  检出本仓库
@@ -281,6 +320,15 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 11  上传 clean 产物            → artifact apk-clean-<run>
 12  上传 patched 产物          → artifact apk-patched-<run>
 13  失败时上传日志
+```
+
+`release` job（4 步，`needs: build`，仅在 `v*` 标签或 `workflow_dispatch` 填了 `release_tag` 且 `build_type=release` 时运行，`contents: write`）：
+
+```
+ 1  检出本仓库
+ 2  下载构建产物              （pattern: apk-*，合并到 release-assets/）
+ 3  校验产物、签名与生成 Release 说明（至少各有 1 个 patched/clean APK；算 sha256 与签名指纹；GPLv3 声明）
+ 4  创建 / 更新 GitHub Release （gh release create，已存在则 upload --clobber + edit notes）
 ```
 
 第 8/9 步用 `--no-daemon --no-configuration-cache --stacktrace`。

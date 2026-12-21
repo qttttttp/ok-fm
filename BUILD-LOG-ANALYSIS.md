@@ -387,3 +387,113 @@ git update-index --chmod=+x src-clean/gradlew src-patched/gradlew
 **如果你非要 JS 源**，唯一可行方向是**放弃 QuickJS 插件，改用内置 Rhino**（纯 Java，无 native 依赖，能降到 API 19）。仓库里 `newpipe` 模块已经在用 `org.mozilla:rhino:1.8.1`，是现成可参考的。但这是一次架构改动 —— 要把 `JsLoader` 从「加载外部 QuickJS 插件」改成「进程内 Rhino 执行」，还要补一套 `Host` 桥接和 `catvod`/`spider` 运行时 JS（现有那几份用了 ES module 语法）。
 
 **要不要做，你说一句，我评估完给你具体方案。** 先按上面把构建跑通、把 TLS 和 GCM 修好，这一步就能救回大部分不依赖 JS 的源。
+---
+
+# build_log_4（14:25 UTC 重跑版）分析
+
+## 一句话
+
+**0005 已生效：catvod 模块全部通过，错误推进到 app 模块 7 处——全部是 0001 降级依赖时误删 import / 引用了旧版不存在的常量。已新增补丁 0006 修复，补丁链 0001→0006 实测零 fuzz、结果与 `src-patched` 逐字节一致。**
+
+## 日志证据（build_log_4.zip，14:25–14:35 UTC）
+
+```
+4_准备 patched 源码并打补丁.txt
+  补丁目录 ../patches，共 5 个
+  >>> git apply 0001 ... 0005   全部成功，无残留
+
+9_编译 clean           BUILD SUCCESSFUL in 8m 11s
+10_编译 patched        :app:compileLeanbackReleaseJavaWithJavac FAILED（7 errors）
+  TimeshiftPlayback.java:80     cannot find symbol: class State  (×2)
+  TimeshiftSession.java:137     cannot find symbol: class State  (×2)
+  TimeshiftTimeline.java:112    cannot find symbol: class State  (×2)
+  ConfigDao.java:20             cannot find symbol: variable QUERY_MISMATCH (RoomWarnings)
+  → BUILD FAILED in 54s
+```
+
+注意：这轮 catvod 的 8 个错（0005 修的）已全部消失，说明 0005 打上并生效了。这是**进展**，不是倒退。
+
+## 根因（两条，均已实证）
+
+### 1. `SimpleBasePlayer.State` 找不到（6 处）
+
+0001 把 `TimeshiftPlayback/Session/Timeline.java` 从 `com.fongmi.android.tv.player` 移进 `androidx.media3.common` 包，并删掉了这三行 import：
+
+```java
+import androidx.media3.common.SimpleBasePlayer.State;          // 三个文件都删了
+import androidx.media3.common.SimpleBasePlayer.MediaItemData;  // Timeline 删了
+import androidx.media3.common.SimpleBasePlayer.PositionSupplier;// Timeline 删了
+```
+
+0001 的原注释写「同包即可访问 protected 成员」——这对**成员**成立，但 `State`/`MediaItemData`/`PositionSupplier` 是 `SimpleBasePlayer` 的**嵌套类**，不是顶层类：同包下裸名 `State` 依然解析不到，必须 `SimpleBasePlayer.State` 或显式 import。
+
+实证：下载 media3 1.4.1 的 `media3-common` AAR，从 `classes.jar` 的 `SimpleBasePlayer.class` 常量池里确认 `SimpleBasePlayer$State`、`$State$Builder`、`$MediaItemData`、`$PositionSupplier` 全部存在——类在，是 import 丢了。
+
+### 2. `RoomWarnings.QUERY_MISMATCH` 找不到（1 处）
+
+0001 把 room 从 2.8.5 降到 2.6.1。下载两个版本的 `room-common` 对比：`RoomWarnings` 在 2.6.1 的常量池里只有 `CURSOR_MISMATCH`/`RELATION_TYPE_MISMATCH` 等，**没有 `QUERY_MISMATCH`**（2.8.x 才加入）。所以 `@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)` 直接编译不过。
+
+## 0006 补丁内容
+
+| 文件 | 修改 |
+|---|---|
+| `androidx/media3/common/TimeshiftPlayback.java` | 恢复 `import ...SimpleBasePlayer.State` |
+| `androidx/media3/common/TimeshiftSession.java` | 恢复 `import ...SimpleBasePlayer.State` |
+| `androidx/media3/common/TimeshiftTimeline.java` | 恢复 `State` / `MediaItemData` / `PositionSupplier` 三个 import |
+| `com/fongmi/android/tv/db/dao/ConfigDao.java` | 删除 `import androidx.room.RoomWarnings` 与 `@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)`（该注解只是压警告，删掉不影响功能） |
+
+## 已验证
+
+- 6 个补丁在干净 `src-clean` 上按序 `git apply --check` + `apply` 全部 exit 0，零 fuzz、零 `.rej`/`.orig`。
+- 打完 0001–0006 的树与交付包内 `src-patched/`（1243 文件）`diff -qr` 零差异。
+- 两树差异文件数由 54 → **55**（ConfigDao 是新增差异项；3 个 Timeshift 文件 0001 已计过），workflow 与文档的期望值已同步更新。
+
+## 下一步
+
+把 `ok-tv-build-both.zip` 里的 `patches/0006-restore-imports-after-dependency-downgrade.patch` 上传仓库 `patches/` 目录后重跑。理论上这轮 app 模块应能通过；若还有新错，继续发日志。
+
+---
+
+# build_log_5 分析（14:46–15:00 UTC）
+
+## 一句话
+
+**补丁 0006 已生效：catvod 模块全部通过、Timeshift 的 `State` import 错误消失，错误推进到 app 模块 38 个（35 个唯一文件:行，全部在 `:app:compileLeanbackReleaseJavaWithJavac`）。已新增补丁 0007（17 文件，修其中 37 个）与 0008（补 0007 遗漏的 `DataSourceBitmapLoader.Builder`，修最后 1 个）。补丁链 0001→0008 实测零 fuzz、结果与 `src-patched` 逐字节一致。**
+
+## 日志证据
+
+```
+4_准备 patched 源码并打补丁.txt
+  补丁目录 ../patches，共 6 个
+  >>> git apply 0001 ... 0006   全部成功，无残留
+
+9_编译 clean           BUILD SUCCESSFUL in 8m 11s
+10_编译 patched        :app:compileLeanbackReleaseJavaWithJavac FAILED（38 errors）
+```
+
+38 个错误按根因归类：
+
+| 类别 | 错误（文件:行） | 根因 | 修法 |
+|---|---|---|---|
+| Timeshift 跨包可见性 | `PlayerManager.java:82/89/266/292/296/391/400/409/570`（构造函数 / `clear` / `getDuration` / `getPosition` / `start` 不可见）、`TimeshiftPlayback.java:48`（泛型推断失败） | 0001 把 `TimeshiftPlayback` 移进 `androidx.media3.common` 包，但构造函数与方法仍是 package-private；调用方在 `com.fongmi.android.tv.player` 包，跨包不可见；`PlayerManager` 的 `applyTimeshift/onTimeshiftChanged/onTimeshiftError` 同为 package-private，无法作为方法引用传给 `TimeshiftSession<>` 导致类型推断失败 | 0007：`TimeshiftPlayback` 两个构造函数与 `start`/`clear`/`onSourceRestart`/`getDuration`/`getPosition` 改 `public`；`PlayerManager` 三个回调方法改 `public` |
+| media3 HandlerWrapper 无 `removeCallbacks(Runnable)` | `PlaybackRegionObserver.java:120/137`、`PlaybackPreparationTimeout.java:63`、`TimeshiftSession.java:88`、`SeekKeyDispatcher.java:100/118` | 1.4.1 的 `HandlerWrapper` 只提供 `removeCallbacksAndMessages(Object)` | 0007：6 处改为 `removeCallbacksAndMessages(null)` |
+| 用到 media3 1.5.0+ API | `ForwardingSimpleBasePlayer.java:218`（`Period.adPlaybackState` private）、`PlaybackService.java:653`（`SessionPlayer.setPlayer`） | 1.4.1 的 `Period.adPlaybackState` 是 private（1.5.0 才 public）；1.5.0 的 `ForwardingSimpleBasePlayer.setPlayer` 在 1.4.1 不存在 | 0007：删除 `.setAdPlaybackState(...)`（`PeriodData.Builder` 默认即 `AdPlaybackState.NONE`，语义等价）；在项目自带的 `ForwardingSimpleBasePlayer` 补 `protected final void setPlayer(Player)` |
+| media3 1.9.0+ API 缺失 | `ArtworkBitmapLoader.java:36/36/72`（`MediaSession.getBitmapDimensionLimit`、`DataSourceBitmapLoader.Builder`） | `MediaSession.getBitmapDimensionLimit(Context)` 1.9.0 才引入；`DataSourceBitmapLoader.Builder` 与 `setMaximumOutputDimension` 是 1.5.0 才引入，1.4.1 只有 3 个公开构造函数 | 0007：本地复现 `bitmapDimensionLimit(Context)`（读取 `config_mediaMetadataBitmapMaxSize`，API<27 取 320dp 下限）；**0008**：新增 `LimitedBitmapLoader implements BitmapLoader`，用 1.4.1 的 `DataSourceBitmapLoader` 构造函数 + `inSampleSize` 上限解码（等价 1.5.0 行为）。已从 media3-datasource 1.4.1/1.5.0 sources 逐一核对 |
+| 降级依赖 API 缺失 | `VodBrowse.java:56/62`、`LiveBrowse.java:36/97`（`ImmutableList.toImmutableList()` 非 public）；`VerificationWebView.java:76`（`WebMessageCompat.getType/TYPE_STRING`）；`UpdateService.java:63`（`ServiceCompat.startForeground` 4 参）；`ResUtil.java:130`（`ContextCompat.getDisplayOrDefault`）；`TrackDialog.java:172`（`dismissNow()`） | 0001 为 API 19 降级后：guava 32.1.3-android 的 `toImmutableList` 是 package-private（33.8.0 起 public）；webkit 1.4.0 无 `WebMessageCompat.getType()`；core 1.9.0 无 4 参 `startForeground`/`getDisplayOrDefault`（1.12.0 起）；appcompat 传递的 fragment 太旧无 `dismissNow()`（1.6.2 起） | 0007：`gradle/libs.versions.toml` 升 `guava 33.8.0-android` / `webkit 1.12.0`，新增 `core 1.13.1`、`fragment 1.6.2` 并在 `app/build.gradle` 显式 `implementation`。以上版本均满足 minSdk 19 |
+| Material 组件 API 变更 | `ModuleUtil.java:67`（两处符号）、`ModuleActivity.java:79`（以及 `ModuleFragment` 同款） | material 1.11.0 的 `CircularProgressIndicator` 没有 `setWaveSpeed()` | 0007：直接删除该行调用（原作用仅 onDestroy 时关波形），不改用语义不同的 `setIndeterminate` |
+| 其他 API 变更 | `PermissionUtil.java:52/53`（`PermissionX.permission.POST_NOTIFICATIONS`）、`AppDatabase.java:47`（`fallbackToDestructiveMigration(true)`）、`BaseSideSheetDialog.java:64`（`SideSheetDialog.setFitsSystemWindows`）、`CustomWallView.java:157`（`Player.mute()`） | PermissionX 1.6.1 无 `PermissionX.permission` 嵌套类；room 2.6.1 的 `fallbackToDestructiveMigration` 只有无参版；`SideSheetDialog` 无 `setFitsSystemWindows`；media3 1.4.1 无 `Player.mute()`（1.9.0 才加） | 0007：改用 `Manifest.permission.POST_NOTIFICATIONS`；改无参 `fallbackToDestructiveMigration()`；改为 `window.getDecorView().setFitsSystemWindows(false)`；改为 `player.setVolume(0f)` |
+
+## 0008 补充说明
+
+0007 自查时只替换了 `ArtworkBitmapLoader` 中的 `MediaSession.getBitmapDimensionLimit`，遗漏了同一行的 `new DataSourceBitmapLoader.Builder(context)`——1.4.1 的 `DataSourceBitmapLoader` 没有 `Builder` 类（源码实证：只有 `DataSourceBitmapLoader(Context)` 等 3 个构造函数，`DataSourceBitmapLoader$Builder` 在 1.4.1 classes.jar 中不存在，1.5.0 才引入）。0008 用内部类 `LimitedBitmapLoader` 桥接 1.4.1 的 `DataSourceBitmapLoader`/`DefaultDataSource.Factory`/`DataSourceUtil.readToEnd`/`BitmapUtil.decode`，保留「最大输出尺寸 = bitmapDimensionLimit * 2 - 1」的原有语义。补丁只改 `ArtworkBitmapLoader.java`（0001 已计过该文件差异），两树差异条目数仍为 **66**。
+
+## 已验证
+
+- 8 个补丁在干净 `src-clean` 上按序 `git apply --check` + `apply` 全部 exit 0，零 fuzz、零 `.rej`/`.orig`。
+- 打完 0001–0008 的树与 `src-patched/` `diff -qr` **差异 0**。
+- 两树差异条目数（`diff -rq` 口径）稳定为 **66**。
+- 全部 38 条日志错误已逐条映射到 0007/0008 的改动点。
+
+## 下一步
+
+把 `ok-tv-build-both.zip` 里的 `patches/0007-app-module-api-compat-fixes.patch` 与 `patches/0008-artwork-loader-no-builder.patch` 一并上传仓库 `patches/` 目录（若之前已上传 0007 也建议用新版覆盖，确保 0007 含 `bitmapDimensionLimit` 本地复现），再重跑。若还有新错，继续发日志。

@@ -189,16 +189,20 @@ jobs:
             grep -nE 'sourceCompatibility|targetCompatibility' "$d/app/build.gradle" | head -2 || true
             grep -nE '^include ' "$d/settings.gradle" || true
           done
-          # 两树差异文件数应为 54。
-          # 0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) 里有重叠：
-          #   0003 改的 3 个文件、0004 改的 5 个 build.gradle、0005 改的 OkHttp.java
-          #   都已被 0001 改过，同一个文件只算一次差异；0005 另外 4 个 Java 文件是新增差异。
+          # 两树差异条目数应为 66（diff -rq 口径，含 "Only in" 增删文件条目）。
+          # 0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) + 0006(4) + 0007(17) + 0008(1) 有大量重叠：
+          #   0003 的 3 文件、0004 的 5 个 build.gradle、0005 的 OkHttp.java 已被 0001 改过；
+          #   0005 另有 4 个 Java 新差异、0006 的 ConfigDao.java 为新差异（3 个 Timeshift*.java 已被 0001 改过）；
+          #   0007 的 17 文件里 11 个已被前序补丁改过，6 个为新差异
+          #   （AppDatabase / CustomWallView / BaseSideSheetDialog / ModuleUtil / PermissionUtil / ModuleFragment）；
+          #   0008 只改 ArtworkBitmapLoader（已被 0001 改过），不新增；
+          #   另有 0001 搬包产生的 4 条 "Only in"（java: androidx、player: Timeshift*.java ×3）。
           # 这里只做提示不 exit：补丁漏应用的硬性拦截由前面 `git apply` 的 set -e 负责，
           # 再叠一层 exit 反而会在上游 release 分支有无关改动时误伤。
           DIFFN=$(diff -rq build-clean build-patched 2>/dev/null | wc -l || echo 0)
-          echo "===== 两树差异文件数 = $DIFFN（期望 54）====="
-          if [ "$DIFFN" != "54" ]; then
-            echo "##[warning] 差异文件数为 $DIFFN，与期望的 54 不符，请核对补丁是否全部应用"
+          echo "===== 两树差异条目数 = $DIFFN（期望 66）====="
+          if [ "$DIFFN" != "66" ]; then
+            echo "##[warning] 差异条目数为 $DIFFN，与期望的 66 不符，请核对补丁是否全部应用"
           fi
 
           # 硬校验：minSdk 必须是 24 / 19，防呆

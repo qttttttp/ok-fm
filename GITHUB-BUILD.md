@@ -21,7 +21,10 @@ ok-tv-build-both.zip
 │   ├── 0002-landscape-row-clipping.patch          #  6 文件 +177  −17
 │   ├── 0003-api19-parse-and-play-fixes.patch      #  3 文件  TLS 1.2 / GCM 回退 / Glide 内存
 │   ├── 0004-enable-multidex-for-desugared-libs.patch  #  5 文件  库模块补 multiDexEnabled
-│   └── 0005-downgraded-dependency-api-fixes.patch    #  5 文件  降级依赖的 API 等价改写（修 8 个编译错）
+│   ├── 0005-downgraded-dependency-api-fixes.patch    #  5 文件  降级依赖的 API 等价改写（修 8 个编译错）
+│   ├── 0006-restore-imports-after-dependency-downgrade.patch  # 4 文件 恢复误删 import（修 7 个编译错）
+│   ├── 0007-app-module-api-compat-fixes.patch        # 17 文件 app 模块 38 个错误的兼容改写（修 37 个编译错）
+│   └── 0008-artwork-loader-no-builder.patch          #  1 文件 补 0007 遗漏：media3 1.4.1 的 DataSourceBitmapLoader 无 Builder（修 1 个编译错）
 ├── GITHUB-BUILD.md                          # 本文件
 ├── ANDROID4-SUPPORT.md                      # 安卓4 改造总说明
 ├── ANDROID4-FEATURE-IMPACT.md               # 改造对解析能力的影响（哪些源能用/不能用）
@@ -30,11 +33,11 @@ ok-tv-build-both.zip
 └── src-patched/                             # 已打好补丁的同一棵树（1242 文件，11M）
 ```
 
-两棵树只差 **54 个文件**。注意不是 41+6+3+5+5=60 —— 有重叠：补丁 0003（3 文件）、0004（5 个 build.gradle）、0005 的 `OkHttp.java` 都已被 0001 改过，不产生新增差异项；0005 另外 4 个 Java 文件（Json/Net/OkProxySelector/ProxyRedirectInterceptor）是新增差异。同一个文件只计一次。
+两棵树差 **66 个条目**（`diff -rq` 口径，含 `Only in` 的增删条目）。注意不是 41+6+3+5+5+4+17=81 —— 有大量重叠：补丁 0003（3 文件）、0004（5 个 build.gradle）、0005 的 `OkHttp.java`、0006 的 3 个 `Timeshift*.java`、0007 的 `TimeshiftPlayback.java`/`PlaybackRegionObserver.java`/`PlaybackPreparationTimeout.java`/`SeekKeyDispatcher.java`/`TimeshiftSession.java`/`ForwardingSimpleBasePlayer.java`/`ArtworkBitmapLoader.java`/`gradle/libs.versions.toml`/`app/build.gradle` 都已被前序补丁改过，同一个文件只计一次。新增差异来自：0005 另外 4 个 Java 文件（Json/Net/OkProxySelector/ProxyRedirectInterceptor）、0006 的 `ConfigDao.java`、0007 首次触碰的文件（`PermissionUtil.java`/`ModuleUtil.java`/`ModuleActivity.java`/`ModuleFragment.java`/`BaseSideSheetDialog.java`/`CustomWallView.java`/`AppDatabase.java`），以及 0001 把 `Timeshift*.java` 从 `com.fongmi.android.tv.player` 搬进 `androidx.media3.common` 产生的 1 条 `Only in`（`java: androidx`）+ 3 条 `Only in`（`player: TimeshiftXxx.java`）。
 
 ### 精简包里删了什么、为什么安全
 
-参与构建的只有这 6 个：
+参与构建的只有这 8 个：
 
 ```
 app/  catvod/  hook/  tvbus/  buildSrc/  gradle/  + 根级 settings.gradle / build.gradle / gradle.properties / gradlew*
@@ -72,7 +75,7 @@ include ':tvbus'     # 仅 patched 树有
 | AGP | **9.5.3** | `libs.versions.toml` |
 | `local.properties` | **必须存在** | `app/build.gradle:10` 用 `rootProject.file(...).withInputStream` 无条件读，缺文件在配置阶段抛 `FileNotFoundException` |
 | 签名 | 必须有 keystore | `debug` 和 `release` 都指向 `signingConfigs.release`；字段名是 `storeFile`/`keyAlias`/`storePassword` |
-| 补丁顺序 | 0001 → 0002 → 0003 → 0004 | 后一个补丁的上下文依赖前一个改完的结果，顺序错会 `patch does not apply` |
+| 补丁顺序 | 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 | 后一个补丁的上下文依赖前一个改完的结果，顺序错会 `patch does not apply` |
 | 补丁工具 | `git apply` | 要零 fuzz、零 `.rej`。实测在**非 git 仓库**目录下也能正常用 |
 
 ### Android SDK 的两个坑（上一份日志就死在这）
@@ -177,18 +180,18 @@ sourceCompatibility JavaVersion.VERSION_21
 ===== build-patched =====
 minSdk = "19"
 sourceCompatibility JavaVersion.VERSION_17
-===== 两树差异文件数 = 54（期望 54）=====
+===== 两树差异条目数 = 66（期望 66）=====
 clean.minSdk=24  patched.minSdk=19
 ```
 
 打出 `595` / `5.9.5` 说明分支错了，立刻停。
-差异数不是 54 说明补丁没打全或打重了（软告警，补丁漏应用的硬拦截在 `git apply` 那步）。
+差异数不是 66 说明补丁没打全或打重了（软告警，补丁漏应用的硬拦截在 `git apply` 那步）。
 这一步有硬校验，`minSdk` 不是 24/19 会直接 `exit 1`。
 
 **② 若走「不带源码、现场打补丁」路线，「准备 patched 源码并打补丁」应打出：**
 
 ```
-补丁目录 ../patches，共 5 个
+补丁目录 ../patches，共 8 个
 >>> git apply --check 0001-android4-kitkat-full-support.patch
 >>> git apply 0001-android4-kitkat-full-support.patch
 >>> git apply --check 0002-landscape-row-clipping.patch
@@ -199,11 +202,17 @@ clean.minSdk=24  patched.minSdk=19
 >>> git apply 0004-enable-multidex-for-desugared-libs.patch
 >>> git apply --check 0005-downgraded-dependency-api-fixes.patch
 >>> git apply 0005-downgraded-dependency-api-fixes.patch
+>>> git apply --check 0006-restore-imports-after-dependency-downgrade.patch
+>>> git apply 0006-restore-imports-after-dependency-downgrade.patch
+>>> git apply --check 0007-app-module-api-compat-fixes.patch
+>>> git apply 0007-app-module-api-compat-fixes.patch
+>>> git apply --check 0008-artwork-loader-no-builder.patch
+>>> git apply 0008-artwork-loader-no-builder.patch
 === 检查残留 ===
 全部补丁应用完成，无残留
 ```
 
-五个补丁必须按编号顺序应用。0002 改的是 0001 之后的内容；0004 的上下文依赖 0001 已经改过 `catvod/hook/...` 的 `compileOptions` 段，顺序错了会 `patch does not apply`。0005 改的 `Json.java`/`Net.java` 是上游原文件（未被前序补丁触碰），单独应用也能成功，但顺序保持一致最稳妥。
+八个补丁必须按编号顺序应用。0002 改的是 0001 之后的内容；0004 的上下文依赖 0001 已经改过 `catvod/hook/...` 的 `compileOptions` 段，顺序错了会 `patch does not apply`。0005 改的 `Json.java`/`Net.java` 是上游原文件（未被前序补丁触碰），单独应用也能成功，但顺序保持一致最稳妥。
 
 ### 步骤 6：下载
 
@@ -236,7 +245,9 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 | `Failed to find package 'platforms;android-37'` | 裸 `android-37` 不存在 | 已做 4 级 fallback + 软链 |
 | `patch does not apply` @ `app/build.gradle:20` | 检出成 `fongmi` 分支 | 强制 `ref: release` |
 | `No such file or directory` × 6（`chaquo/build.gradle` 等） | 精简包删了补丁要改的文件 | 已保留那 5 个单文件；若你自己再精简，别删它们 |
-| `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异文件数 54」校验 |
+| `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异条目数 66」校验 |
+| **编译 app 模块报 7 个 `cannot find symbol`：`SimpleBasePlayer.State`（Timeshift×3 文件各 2 处）与 `RoomWarnings.QUERY_MISMATCH`（ConfigDao）（build_log_4 第二轮）** | 0001 把 Timeshift*.java 从 `com.fongmi.android.tv.player` 移进 `androidx.media3.common` 时删掉了 `import ...SimpleBasePlayer.State/MediaItemData/PositionSupplier`——它们是 `SimpleBasePlayer` 的**嵌套类**，同包也必须用 `SimpleBasePlayer.X` 或显式 import，裸名解析不到；另外 room 从 2.8.5 降到 2.6.1，后者 `RoomWarnings` 没有 `QUERY_MISMATCH` 常量 | 补丁 **0006** 恢复 3 个 Timeshift 文件被误删的 import，并移除 ConfigDao 上降级 room 不支持的 `@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)`。已核对 media3 1.4.1 的 `SimpleBasePlayer$State` 确实存在、room 2.6.1 确实无此常量 |
+
 | `FileNotFoundException: local.properties` | 没生成 `local.properties` | 工作流第 7 步无条件给两棵树都写 |
 | `Unsupported class file major version 65` / `VERSION_21` 报错 | JDK 用了 17 | 改 JDK **21** |
 | `module jdk.compiler does not export ...` | 覆盖了 `org.gradle.jvmargs` 丢掉 `--add-exports` | 本工作流只改 `-Xmx`，保留原参数 |
@@ -252,7 +263,7 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
  1  检出本仓库
  2  准备 clean 源码          （有 src-clean/ 就复制，没有就 clone 上游 release）
  3  准备 patched 源码并打补丁 （有 src-patched/ 就复制，否则复制 clean 后逐条 git apply）
- 4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 54）
+ 4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 66）
  5  设置 JDK 21
  6  安装 Android SDK 组件     （不用 setup-android，platform 4 级 fallback + 软链）
  7  生成 local.properties 与签名（两棵树都写）

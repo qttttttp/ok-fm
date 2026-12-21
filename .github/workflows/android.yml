@@ -107,18 +107,68 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # 关键修正：不要用 android-actions/setup-android@v3。
+      # 它默认 packages 含 "tools"，而新版 SDK 仓库里已经没有 'tools' 包，
+      # 会报 `Warning: Failed to find package 'tools'` 然后 exit 1（build_log_7 即此因）。
+      # runner 自带 Android SDK 与 sdkmanager，直接用它只装真正需要的包即可。
       - name: 配置 Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          BASE="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "SDK root = $BASE"
+          SDKMANAGER="$BASE/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$BASE" -name sdkmanager -type f 2>/dev/null | head -1)
+          fi
+          if [ -z "${SDKMANAGER:-}" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "找不到 sdkmanager，列出已知 cmdline-tools："
+            ls -1 "$BASE/cmdline-tools" 2>/dev/null || true
+            exit 1
+          fi
+          echo "sdkmanager = $SDKMANAGER"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$BASE" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$BASE" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
-      # targetSdk / compileSdk 都是 37，buildTools 37.0.0，必须显式安装
+      # targetSdk / compileSdk 都是 37，buildTools 37.0.0，必须显式安装。
+      # platform 需容错：仓库里 API 37 的目录名可能是 android-37.0 / 37.1 / 37.2，
+      # 裸 android-37 不一定存在；装到哪个就把哪个软链成 android-37。
       - name: 安装 SDK 平台与构建工具
         run: |
           set -euo pipefail
-          sdkmanager --install \
-            "platforms;android-37" \
-            "build-tools;37.0.0" \
-            "platform-tools"
-          yes | sdkmanager --licenses > /dev/null || true
+          BASE="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="${SDKMANAGER:-$BASE/cmdline-tools/latest/bin/sdkmanager}"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER=$(find "$BASE" -name sdkmanager -type f 2>/dev/null | head -1)
+          echo "sdkmanager = $SDKMANAGER"
+
+          "$SDKMANAGER" --install "build-tools;37.0.0" "platform-tools"
+
+          INSTALLED=""
+          for p in "platforms;android-37" "platforms;android-37.0" "platforms;android-37.1" "platforms;android-37.2"; do
+            echo "----- 尝试 $p -----"
+            if "$SDKMANAGER" --install "$p" > /dev/null 2>&1; then
+              INSTALLED="${p#platforms;}"
+              echo "OK: $p"
+              break
+            fi
+            echo "失败：$p"
+          done
+          if [ -z "$INSTALLED" ]; then
+            echo "所有 platform 候选都装不上，已有平台："
+            ls -1 "$BASE/platforms" 2>/dev/null || true
+            exit 1
+          fi
+          if [ "$INSTALLED" != "android-37" ]; then
+            if [ -d "$BASE/platforms/$INSTALLED" ]; then
+              rm -rf "$BASE/platforms/android-37"
+              ln -sfn "$BASE/platforms/$INSTALLED" "$BASE/platforms/android-37"
+              echo "已把 $INSTALLED 链接为 android-37"
+            fi
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          echo "=== platforms ==="; ls -1 "$BASE/platforms" || true
+          echo "=== build-tools ==="; ls -1 "$BASE/build-tools" || true
 
       # ---------------- 3. local.properties ----------------
       # app/build.gradle 里是 rootProject.file('local.properties').withInputStream { ... }，

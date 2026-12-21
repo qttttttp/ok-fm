@@ -497,3 +497,55 @@ import androidx.media3.common.SimpleBasePlayer.PositionSupplier;// Timeline 删�
 ## 下一步
 
 把 `ok-tv-build-both.zip` 里的 `patches/0007-app-module-api-compat-fixes.patch` 与 `patches/0008-artwork-loader-no-builder.patch` 一并上传仓库 `patches/` 目录（若之前已上传 0007 也建议用新版覆盖，确保 0007 含 `bitmapDimensionLimit` 本地复现），再重跑。若还有新错，继续发日志。
+
+---
+
+# build_log_7 分析（2026-12-21 01:59–02:00 UTC）
+
+## 一句话
+
+**这次不是编译失败：8 个补丁全部 `git apply` 成功（日志明确 `补丁目录 patches，共 8 个`、`全部补丁应用完成，无残留`），失败发生在「配置 Android SDK」步骤——`android-actions/setup-android@v3` 默认执行 `sdkmanager tools platform-tools`，而新版 SDK 仓库已移除 `tools` 包，报 `Warning: Failed to find package 'tools'` 后 exit 1。**
+
+## 日志证据
+
+```
+5_应用补丁.txt
+  补丁目录 patches，共 8 个
+  >>> git apply patches/0001 ... 0008
+  === 检查残留 ===
+  全部补丁应用完成，无残留
+
+6_设置 JDK 17.txt          actions/setup-java@v4 temurin 17 OK
+7_配置 Android SDK.txt
+  Found preinstalled sdkmanager ... Pkg.Revision=20.0
+  Wrong version in preinstalled sdkmanager
+  Downloading commandline tools ...12266719...
+  [command] .../cmdline-tools/16.0/bin/sdkmanager tools
+  Warning: Failed to find package 'tools'
+  Error: The process '.../sdkmanager' failed with exit code 1
+  → ##[error]Process completed with exit code 1
+```
+
+后续的 `安装 SDK 平台与构建工具`、「生成 local.properties」、「编译 APK」因默认 `if: success()` 全部被跳过；`收集 APK` 为空、无 APK artifact。
+
+## 根因与修法
+
+`android.yml` 里：
+
+```yaml
+- name: 配置 Android SDK
+  uses: android-actions/setup-android@v3
+```
+
+该 action 的默认输入 `packages` 是 `tools platform-tools`。Google 新版 SDK 仓库已没有旧版 `tools` 包，所以 `sdkmanager tools` 直接报错。改为不使用该 action，直接用 runner 自带的 `sdkmanager`：
+
+1. 解析 `$SDKMANAGER`（优先 `$BASE/cmdline-tools/latest/bin/sdkmanager`，兜底 `find`）并导出到 `GITHUB_ENV`；
+2. `yes | "$SDKMANAGER" --licenses` 接受许可；
+3. 显式安装 `build-tools;37.0.0`、`platform-tools`；
+4. `platforms;android-37` 依次回退 `android-37.0 / 37.1 / 37.2`，装到后软链成 `android-37`（与 `build-both.yml` 的兜底逻辑一致）。
+
+已更新 `ok_tv_kitkat/ci/android.yml`（用户仓库当前使用的版本）与 `_e2e/.github/workflows/android.yml`。
+
+## 下一步
+
+把 `ok_tv_kitkat/ci/android.yml` 覆盖仓库的 `.github/workflows/android.yml` 后重跑。补丁与源码方面本轮无新增改动（仍为 0001–0008）。

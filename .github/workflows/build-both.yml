@@ -32,6 +32,11 @@ permissions:
 env:
   UPSTREAM_REPO: FongMi/TV
   UPSTREAM_REF: release
+  # 补丁（0001–0009）是针对这个快照提交生成并验证的，回退 clone 必须钉死到它，
+  # 不能用会漂移的 release HEAD：2026-12-21 上游把 release 推到 633bc82a（新增 newpipe/other/scripts/website
+  # 目录、改动了 app/build.gradle / OkHttpStreamClient / SocketHttpStreamServer / libs.versions.toml），
+  # 0001 的 4 个 hunk 全部 apply failed。9d41f2e0 是上一轮 CI 实测 0001–0008 零 fuzz 通过的同一份上游。
+  UPSTREAM_COMMIT: 9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50
   # compileSdk / targetSdk 均为 37，buildTools 37.0.0（两棵树相同）
   SDK_PLATFORM: 'platforms;android-37'
   SDK_BUILD_TOOLS: 'build-tools;37.0.0'
@@ -85,10 +90,31 @@ jobs:
           if [ "$USE_LOCAL" = "1" ]; then
             cp -r src-clean build-clean
           else
-            git clone --depth 1 -b "${UPSTREAM_REF}" \
-              "https://github.com/${UPSTREAM_REPO}.git" build-clean
+            echo "回退拉取：${UPSTREAM_REPO}@${UPSTREAM_COMMIT}（补丁对应的快照提交，不用会漂移的 ${UPSTREAM_REF} HEAD）"
+            rm -rf build-clean
+            mkdir -p build-clean
+            git -C build-clean init -q
+            git -C build-clean remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+            if git -C build-clean fetch -q --depth 1 origin "${UPSTREAM_COMMIT}"; then
+              git -C build-clean checkout -q FETCH_HEAD
+              echo "上游检出完成（git）：$(git -C build-clean log -1 --format='%H %s')"
+            else
+              echo "!! 按提交号 git fetch 失败，改用 codeload tarball"
+              curl -fsSL --retry 3 --retry-delay 5 -o /tmp/upstream.tar.gz \
+                "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${UPSTREAM_COMMIT}"
+              rm -rf build-clean
+              mkdir -p build-clean
+              tar -xzf /tmp/upstream.tar.gz -C build-clean --strip-components=1
+              echo "上游检出完成（tarball）：${UPSTREAM_COMMIT}"
+            fi
             # 兜底：上游若把 minSdk 提到 24 以外，这里不强行改，只报告，由后续版本校验拦截。
-            echo "上游检出完成：$(git -C build-clean log -1 --format='%H %s')"
+          fi
+
+          # 回退路径的结构防呆：拉到的快照必须含这些文件，否则后面会以更误导的方式失败
+          MISS2=$(missing_in build-clean)
+          if [ -n "$MISS2" ]; then
+            echo "!! build-clean 仍缺关键文件:$MISS2"
+            exit 1
           fi
 
           echo "=== 最终 build-clean 顶层 ==="

@@ -628,3 +628,65 @@ if (value.startsWith(SdkConstants.PREFIX_RESOURCE_REF)) {   // PREFIX_RESOURCE_R
 ## 下一步
 
 把 `ok-tv-build-both.zip` 里的 `patches/0009-vector-drawable-literal-colors.patch` 上传仓库 `patches/` 目录后重跑 `build-both.yml`。若资源合并通过后链接阶段还有新错（例如 minSdk 19 下其它资源属性被 aapt2 拒绝），继续发日志。
+
+---
+
+# logs_137128893646 分析（build-both.yml，2026-12-21 07:31 UTC）
+
+## 一句话
+
+**连编译都没进：仓库里的 `src-clean/` 不完整（缺 `gradle/libs.versions.toml` 与 `gradle/wrapper/gradle-wrapper.properties`），工作流回退去 clone 上游 `release` HEAD，而上游已从补丁基线 `9d41f2e0` 前进到 `633bc82a`，0001 的 4 个 hunk 全部 `patch does not apply`。**
+
+## 日志证据
+
+```
+1_准备 clean 源码
+  !! src-clean/ 结构不完整，缺少: gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties
+  !! 自动回退：从 FongMi/TV@release 现场 clone
+  上游检出完成：633bc82a93d427edf70b757cb5c1183e7459c039 Merge fongmi into release
+  === 最终 build-clean 顶层 ===
+  app build.gradle buildSrc catvod chaquo gradle ... newpipe nodejs other ... scripts ... website
+
+2_准备 patched 源码并打补丁
+  仓库无 src-patched/，从 clean 复制一份再逐条打补丁
+  补丁目录 ../patches，共 9 个
+  >>> git apply --check 0001-android4-kitkat-full-support.patch
+  error: patch failed: app/build.gradle:20
+  error: patch failed: app/src/main/java/com/fongmi/android/tv/dlna/OkHttpStreamClient.java:55
+  error: patch failed: app/src/main/java/com/fongmi/android/tv/dlna/SocketHttpStreamServer.java:30
+  error: patch failed: gradle/libs.versions.toml:1
+  ##[error]Process completed with exit code 1
+```
+
+之后编译/收集 APK 全部未发生（无 `BUILD SUCCESSFUL`、无 `*_build.txt`，artifacts 为空）。
+
+## 两个根因
+
+**① 仓库里的 `src-clean/` 缺文件。** 交付树里上游自带的 `src-clean/.gitignore` 含 `*.properties` 规则，实测（`git init && git add -A` 后 `git status --ignored`）会忽略：
+
+```
+s/gradle.properties
+s/gradle/gradle-daemon-jvm.properties
+s/gradle/wrapper/gradle-wrapper.properties
+s/app/src/androidTest/
+```
+
+所以把 `src-clean/` 直接推进 git 时，gradle 相关文件会被静默丢掉，工作流的结构检查判「不完整」并走回退。
+
+**② 回退 clone 用的是会漂移的 `release` HEAD。** 上一轮（04:08 UTC）clone 到的还是 `9d41f2e0 Merge fongmi into release`，0001–0008 零 fuzz；这一轮（07:31 UTC）上游已推到 `633bc82a`，目录多了 `newpipe/other/scripts/website`，并改动了 `app/build.gradle`、`OkHttpStreamClient.java`、`SocketHttpStreamServer.java`、`gradle/libs.versions.toml` —— 正好是 0001 报错的 4 个文件。补丁是针对快照写的，回退不能再跟 HEAD。
+
+## 修法
+
+1. **workflow 回退钉死快照**：`env.UPSTREAM_COMMIT: 9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50`；回退时 `git init` + `git fetch --depth 1 origin $UPSTREAM_COMMIT` + `checkout FETCH_HEAD`，失败再走 `codeload.github.com/.../tar.gz/$UPSTREAM_COMMIT` 解包；拉完再用 `missing_in build-clean` 做一次结构防呆。
+2. **交付树删除嵌套忽略文件**：`src-clean/.gitignore`、`src-patched/.gitignore` 移除（两份同时删，两树差异条目数仍为 176；补丁链不涉及它们）。这样用户重新推送整棵源码树时 `gradle.properties` / `gradle-wrapper.properties` 不会再被 `*.properties` 吞掉。
+3. 仓库现状**不必先修**：就算 `src-clean/` 仍是残缺的、`src-patched/` 仍缺失，新 workflow 也会直接从固定快照 `9d41f2e0` 拉取并现场应用 0001–0009。
+
+## 已验证
+
+- 删除 `.gitignore` 后重新在干净 `src-clean` 上按序 `git apply` 0001→0009：全部 exit 0，零 `.rej`/`.orig`，与 `src-patched` `diff -rq` 差异 0；两树条目数仍为 176。
+- 0009 在上一轮已验证（111 个 vector 字面量化，硬阻塞 0）。
+- workflow YAML 解析通过。
+
+## 下一步
+
+用新版 `ok-tv-build-both.zip` 里的 `.github/workflows/build-both.yml` 覆盖仓库的工作流（`patches/` 已含 0009，无需再动；`src-clean/` 残缺也不影响，会走固定快照回退），重跑即可。更彻底的做法：把 zip 里的 `src-clean/`、`src-patched/` 完整覆盖进仓库（新版已去掉 `.gitignore` 陷阱）。

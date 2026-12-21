@@ -134,7 +134,7 @@ git push -u origin main
 
 > `.github` 是点开头目录，Windows 资源管理器默认隐藏。用 `git add .github` 显式加，别 `git add .` 就以为加上了。
 
-**只想放补丁、不带源码？** 也行，只 add `.github patches GITHUB-BUILD.md` 即可。工作流发现没有 `src-clean/` 会自动 `git clone` 上游 `release`，再现场打补丁 —— 这条路我已经验证过补丁能干净落地，只是每次都要下载，慢。
+**只想放补丁、不带源码？** 也行，只 add `.github patches GITHUB-BUILD.md` 即可。工作流发现没有完整的 `src-clean/` 会按**固定快照提交** `9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50` 拉上游（先 `git fetch --depth 1 origin <sha>`，失败再走 codeload tarball），再现场打补丁 —— 不能拉 `release` HEAD，上游 2026-12-21 已前进到 `633bc82a`（多了 newpipe/other/scripts/website、改了 `app/build.gradle`/`OkHttpStreamClient`/`SocketHttpStreamServer`/`libs.versions.toml`），0001 会 4 个 hunk 全部 apply failed。
 
 ### 步骤 3：配签名（可选）
 
@@ -241,12 +241,12 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| **第 6 步报 `build-clean/gradle/libs.versions.toml: No such file or directory` / `build-clean/settings.gradle: No such file or directory`，一次都没编译** | 仓库里 `src-clean/` **结构不完整**：有 `app/build.gradle` 但没有 `settings.gradle`、`gradle/libs.versions.toml`、`gradle.properties`。旧工作流只判 `-f src-clean/app/build.gradle` 就认定「自带可用」，于是复制了一份残树 | 已改为**结构完整性检查**（7 个关键文件全在才用本地树），缺任意一个就自动回退到从上游 clone。**根因通常是 `.gitignore` 的 `*.properties` 把 `gradle.properties` 漏掉了，且 `gradle/` 目录未被提交** |
+| **第 6 步报 `build-clean/gradle/libs.versions.toml: No such file or directory` / `build-clean/settings.gradle: No such file or directory`，一次都没编译** | 仓库里 `src-clean/` **结构不完整**：有 `app/build.gradle` 但没有 `settings.gradle`、`gradle/libs.versions.toml`、`gradle.properties`。旧工作流只判 `-f src-clean/app/build.gradle` 就认定「自带可用」，于是复制了一份残树 | 已改为**结构完整性检查**（7 个关键文件全在才用本地树），缺任意一个就自动回退到从上游固定快照提交拉取。**根因是上游自带的 `src-clean/.gitignore` 里 `*.properties` 规则会把 `gradle.properties`、`gradle/wrapper/gradle-wrapper.properties`、`gradle/gradle-daemon-jvm.properties` 全部忽略，push 整棵树时直接漏掉**；交付包已把 `src-clean/.gitignore`、`src-patched/.gitignore` 删掉 |
 | **编译阶段报 8 个 `cannot find symbol`：`Strictness`、`webSocketCloseTimeout`、`withProxySelector`、`getFollowSslRedirects`、`ResponseBody.EMPTY`、`getProxy`/`getProxySelector`（build_log_3）** | 补丁 0001 为兼容 API 19 把 okhttp 从 5.5.1 降到 3.12.13、gson 从 2.15.0 降到 2.10.1，但这 3 个源文件是上游按**新版 API** 写的。clean 树同环境编译成功，责任在降级后的 API 错配 | 补丁 **0005** 把这 8 处调用改成旧版等价实现：gson 用 `JsonReader.setLenient(false)`、okhttp 用 `ResponseBody.create(null,new byte[0])` + selector 的 ThreadLocal override 替代 `withProxySelector`、`webSocketCloseTimeout` 删除走默认值。**不能升回 okhttp 5**（带 kotlin-stdlib，API 19 不兼容且 +2.1MB） |
 | **`A problem occurred configuring project ':catvod'. > In order to use core library desugaring, please enable multidex.`，编译 30 秒即失败** | AGP 9.5.3 的 `DexingImpl.isCoreLibraryDesugaringEnabled()` 规定：`coreLibraryDesugaringEnabled = true` 且 `minSdk < 21` 时，**每一个**开了 desugaring 的组件（含 library 的 androidTest variant）都必须开 multidex。补丁 0001 只给 `:app` 加了 `multiDexEnabled true`，而 `:catvod` / `:hook` 同样开了 desugaring 又跟随 `minSdk = 19` | 补丁 **0004** 给 `catvod` / `hook` / `nodejs` / `quickjs` / `thunder` 五个模块的 `defaultConfig` 补上 `multiDexEnabled true`。`chaquo`（minSdk 24）与 `runtime`（逐 module 固定 ≥21）走 native multidex，不需要 |
 | `Failed to find package 'tools'` | 用了 `android-actions/setup-android` | 本工作流已换掉，若你改回去会重现 |
 | `Failed to find package 'platforms;android-37'` | 裸 `android-37` 不存在 | 已做 4 级 fallback + 软链 |
-| `patch does not apply` @ `app/build.gradle:20` | 检出成 `fongmi` 分支 | 强制 `ref: release` |
+| `patch does not apply` @ `app/build.gradle:20`（同时 `OkHttpStreamClient.java:55`、`SocketHttpStreamServer.java:30`、`gradle/libs.versions.toml:1` 一起失败） | 走了上游 clone 回退，而上游 `release` HEAD 已从补丁基线漂移（2026-12-21 前进到 `633bc82a`） | 工作流已把回退钉死到 `UPSTREAM_COMMIT=9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50`（补丁验证过的快照）；若仓库里残留残缺 `src-clean/` 也会自动走这条回退 |
 | `No such file or directory` × 6（`chaquo/build.gradle` 等） | 精简包删了补丁要改的文件 | 已保留那 5 个单文件；若你自己再精简，别删它们 |
 | `Can't process attribute android:strokeColor="@color/black": references to other resources are not supported by build-time PNG generation`（`:app:mergeMobileReleaseResources` 失败，build_log_7 第二轮；leanback 无 `strokeColor` 引用所以未报） | minSdk 降到 19 后 AGP 在构建期把 vector drawable 预渲染成 PNG，其解析器 `VdPath`（sdk-common）对 `strokeColor` 等属性里的 `@xxx` 资源引用直接抛 `ResourcesNotSupportedException`；`fillColor` 的 `@xxx` 则被**静默改写为 `#000000`**（黑块），`android:tint` 只有 `#RRGGBB` 字面量才生效 | 补丁 **0009**：app/src/{main,mobile,leanback}/res 下 111 个 vector drawable 里 `fillColor="@android:color/white"` → `#FFFFFF`、`@android:color/transparent` → `#00000000`、`strokeColor="@color/black|white"` → `#000000` / `#FFFFFF`、`tint="@color/white"` → `#FFFFFF`。仍保留 24 个 `tint="?attr/colorControlNormal"`（21 个）/`"colorOnSurface"`（2 个） 与 1 个 `tint="@color/amber_300"`（主题/依赖库色，API<21 上忽略 tint，按 fillColor 字面量白色渲染） |
 | `.rej` / `.orig` 出现 | 基线不对或补丁顺序错 | 看哪一行，回到「差异条目数 176」校验 |
@@ -265,7 +265,7 @@ debug   -> "app-${device}-${abi}-${buildType}.apk"
 
 ```
  1  检出本仓库
- 2  准备 clean 源码          （有 src-clean/ 就复制，没有就 clone 上游 release）
+ 2  准备 clean 源码          （有完整 src-clean/ 就复制，否则按 UPSTREAM_COMMIT 固定快照拉取）
  3  准备 patched 源码并打补丁 （有 src-patched/ 就复制，否则复制 clean 后逐条 git apply）
  4  核对两份源码版本          （打印 + minSdk 硬校验 + 差异数应为 176）
  5  设置 JDK 21

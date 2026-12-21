@@ -549,3 +549,82 @@ import androidx.media3.common.SimpleBasePlayer.PositionSupplier;// Timeline 删�
 ## 下一步
 
 把 `ok_tv_kitkat/ci/android.yml` 覆盖仓库的 `.github/workflows/android.yml` 后重跑。补丁与源码方面本轮无新增改动（仍为 0001–0008）。
+
+---
+
+# build_log_7 分析（第二轮，双构建 build-both.yml，2026-12-21 04:09–04:21 UTC）
+
+## 一句话
+
+**这次已经走到资源合并阶段：clean 树（minSdk 24）`BUILD SUCCESSFUL in 8m 28s`，两个 flavor 全部产出；patched 树 Java 编译已通过（0007/0008 生效），失败在 `:app:mergeMobileReleaseResources`——minSdk 19 触发 AGP 构建期把 vector drawable 预渲染成 PNG，而 `mobile/res/drawable/ic_seek_chevron.xml` 里 `android:strokeColor="@color/black"` 是资源引用，AGP 的 `VdPath` 解析器不支持。**
+
+## 日志证据
+
+```
+0_build.txt
+  # clean 构建（无补丁）
+  > Task :app:assembleLeanbackRelease
+  > Task :app:assembleMobileRelease
+  BUILD SUCCESSFUL in 8m 28s
+  141 actionable tasks: 135 executed, 6 from cache
+
+  # patched 构建（0001-0008 已应用，日志无 .rej）
+  > Task :app:mergeMobileReleaseResources FAILED
+  Execution failed for task ':app:mergeMobileReleaseResources'
+  > Error while processing .../build-patched/app/src/mobile/res/drawable/ic_seek_chevron.xml :
+      Can't process attribute android:strokeColor="@color/black":
+      references to other resources are not supported by build-time PNG generation.
+    File was preprocessed as vector drawable support was added in Android 5.0 (API level 21)
+  Caused by: com.android.ide.common.vectordrawable.ResourcesNotSupportedException
+    at com.android.build.gradle.tasks.MergeResources$MergeResourcesVectorDrawableRenderer.generateFile
+  161 actionable tasks: 149 executed, 12 from cache
+  BUILD FAILED in 3m 59s
+```
+
+另：`leanback` 的 vector 没有 `strokeColor="@..."`，所以 leanback 的资源合并没有报这个错；只有 `mobile/drawable/ic_seek_chevron.xml` 踩中。`strings.xml` 的 `Ignoring element '{...}g'` 与 `Multiple substitutions specified in non-positional format of string resource` 都只是告警，不阻塞构建。
+
+## 根因（查 AGP 源码确认）
+
+反查本地 AGP 8.1.4 的 `gradle-8.1.4.jar` → `MergeResources$MergeResourcesVectorDrawableRenderer.generateFile`（AGP 9.5.3 同为该路径），异常来自 `sdk-common` 的 `com.android.ide.common.vectordrawable.VdPath.setNameValue`：
+
+```java
+if (value.startsWith(SdkConstants.PREFIX_RESOURCE_REF) && PATH_FILL.equals(name)) {
+    // Ignore the android resource in "android:fillColor" present in the new material icons.
+    value = "#000000";
+}
+if (value.startsWith(SdkConstants.PREFIX_RESOURCE_REF)) {   // PREFIX_RESOURCE_REF = "@"
+    throw new ResourcesNotSupportedException(name, value);
+}
+```
+
+按源码逐条核对全部 vector drawable（main/mobile/leanback 共 124 个）后，受影响的三类：
+
+| 属性 | 现象 | 处理 |
+|---|---|---|
+| `path android:strokeColor="@..."` | **硬失败**：抛 `ResourcesNotSupportedException`（本次 `ic_seek_chevron.xml` 的 `@color/black`、`@color/white`） | 改字面量 `#000000` / `#FFFFFF` |
+| `path android:fillColor="@..."` | **不报错但静默改写成 `#000000`**：110 个图标原本 `@android:color/white`，在 API<21 的生成 PNG 里会变成黑色（深色 TV 界面上直接看不见）；`ic_seek_chevron` 的 `@android:color/transparent` 会被填成实心黑 | 改字面量 `#FFFFFF` / `#00000000` |
+| `vector android:tint="@..."` | `VdTree.parseSize` 只在 `value.startsWith("#")` 时才设置 `mRootTint`，`@color/white`（71 个）在 API<21 的 PNG 上被忽略 | 改字面量 `#FFFFFF` |
+
+另有 24 个 `tint="?attr/colorControlNormal"`（21）/`?attr/colorOnSurface`（2）/`@color/amber_300`（1，定义不在这棵树里，来自依赖 AAR）保持原样：`?attr` 依赖主题无法静态求值；`amber_300` 无法离线拿到确切值。它们在 API<21 上只是 tint 被忽略，按 fillColor 字面量（白色）渲染，不影响构建、不影响 API≥21。
+
+> 为什么不用 `vectorDrawables.useSupportLibrary = true` 绕开 PNG 生成：本项目大量图标用在 `RemoteViews`（桌面小部件 `ic_widget_*`）、通知 `ic_notification` 等不走 AppCompat 的地方，API 19 上没有 PNG 会直接崩/空白。
+
+## 修法：补丁 0009-vector-drawable-literal-colors.patch
+
+- 修改 `app/src/{main,mobile,leanback}/res/**` 下 **111 个 vector drawable**（main 26、mobile 53、leanback 32），仅替换上述 4 类属性值，不动结构和 `pathData`：
+  - `fillColor="@android:color/white"` → `#FFFFFF`
+  - `fillColor="@android:color/transparent"` → `#00000000`
+  - `strokeColor="@color/black"` → `#000000`，`strokeColor="@color/white"` → `#FFFFFF`
+  - `tint="@color/white"` → `#FFFFFF`
+- 修改后复核：所有 vector 中已无 `strokeColor="@..."`、`fillColor="@..."`、gradient `<item android:color="@...">`（硬阻塞 0）。
+- 补丁 0009 大小 108 KB；与 0001–0008 无文件交集（`ic_browse_keep_filled.xml` 是 0001 新增文件，0009 只是继续改它）。
+
+## 已验证
+
+- `_tools/verify0009`：在干净 `src-clean` 上按序 `git -c core.autocrlf=false apply` 0001→0009 全部 exit 0，零 fuzz、零 `.rej`/`.orig`；与 `src-patched` `diff -rq` 差异 0。
+- 两树差异条目数（`diff -rq` 口径）= **176**（`Files differ` 171 + `Only in` 5），workflow 期望值已同步 66→176。
+- 按 `VdPath`/`VdTree` 规则重扫全部 vector：硬阻塞 0；剩余 24 个非字面量 tint 已记录在案。
+
+## 下一步
+
+把 `ok-tv-build-both.zip` 里的 `patches/0009-vector-drawable-literal-colors.patch` 上传仓库 `patches/` 目录后重跑 `build-both.yml`。若资源合并通过后链接阶段还有新错（例如 minSdk 19 下其它资源属性被 aapt2 拒绝），继续发日志。

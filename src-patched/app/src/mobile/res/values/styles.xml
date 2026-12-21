@@ -1,0 +1,65 @@
+<resources>
+
+    <dimen name="settings_list_inset">16dp</dimen>
+
+    <style name="TranslationServiceToolbar">
+        <item name="android:layout_height">?attr/actionBarSize</item>
+    </style>
+
+    <style name="TranslationServiceText">
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="TranslationServiceItem">
+        <item name="android:background">@drawable/shape_item</item>
+    </style>
+
+    <!--
+      Material 1.11.0 (the newest Material release that still declares minSdk 14; later versions
+      move to 19 and then 21) does not ship Theme.Material3.DynamicColors.DayNight.NoActionBar
+      (added in 1.12.0), and its DynamicColors.DayNight theme is a Light-only parent. Dynamic
+      colouring is applied at runtime instead: BaseActivity already calls
+      DynamicColors.applyToActivityIfAvailable(...) with a content-based source colour, which is the
+      mechanism the theme variant provided. The base theme is therefore the plain Material3 day/night
+      NoActionBar theme, so light/dark and dynamic colours keep working on API 31+ and degrade to a
+      static palette on API 19.
+    -->
+    <style name="Theme.Base" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/transparent</item>
+        <item name="android:navigationBarColor">@color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+
+    <!--
+      KitKat-compatible splash theme.
+      androidx.core:core-splashscreen declares minSdkVersion 21, so it cannot be used on API 19.
+      The platform attributes below are inert on API < 31 and take effect natively on API 31+,
+      which reproduces the exact same visual result without the support library.
+    -->
+    <style name="Theme.Splash" parent="Theme.Base">
+        <item name="android:windowBackground">?android:colorBackground</item>
+        <item name="android:windowSplashScreenBackground">?android:colorBackground</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    </style>
+
+    <style name="Theme.App" parent="Theme.Base" />
+
+    <style name="Theme.Crash" parent="Theme.Base">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@color/grey_700</item>
+    </style>
+
+    <style name="Control">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:textColor">@color/yellow</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:padding">8dp</item>
+    </style>
+
+    <style name="MpvScriptItem">
+        <item name="android:background">@drawable/shape_accent</item>
+    </style>
+
+</resources>

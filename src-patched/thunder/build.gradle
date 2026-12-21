@@ -1,0 +1,34 @@
+plugins {
+    alias libs.plugins.android.library
+}
+
+android {
+    namespace = 'com.ghost.thunder'
+
+    compileSdk libs.versions.compileSdk.get().toInteger()
+
+    defaultConfig {
+        // AGP 9 的硬性规则：coreLibraryDesugaringEnabled=true 且 minSdk<21 时，
+        // 任何开了 desugaring 的组件都必须开 multidex，否则配置阶段直接
+        // 抛 EvalIssueException: In order to use core library desugaring, please enable multidex.
+        // 注意这条判定对所有 variant（含 androidTest）都生效，library 模块也不例外，
+        // 所以不能只在 :app 里开。
+        multiDexEnabled true
+        minSdk libs.versions.minSdk.get().toInteger()
+        targetSdk libs.versions.targetSdk.get().toInteger()
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        coreLibraryDesugaringEnabled = true
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging.jniLibs.keepDebugSymbols.add('**/*.so')
+}
+
+dependencies {
+    compileOnly project(':catvod')
+    coreLibraryDesugaring libs.desugar
+}

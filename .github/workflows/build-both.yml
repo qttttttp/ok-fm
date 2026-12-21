@@ -215,8 +215,9 @@ jobs:
             grep -nE 'sourceCompatibility|targetCompatibility' "$d/app/build.gradle" | head -2 || true
             grep -nE '^include ' "$d/settings.gradle" || true
           done
-          # 两树差异条目数应为 176（diff -rq 口径，含 "Only in" 增删文件条目）。
-          # 0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) + 0006(4) + 0007(17) + 0008(1) + 0009(111) 有大量重叠：
+          # 两树差异条目数应为 177（diff -rq 口径，含 "Only in" 增删文件条目；--exclude=.gitignore
+          # 是为了兼容仓库里旧版 src-clean 仍带 .gitignore、新版 src-patched 已删掉的情况，避免误报 +1）。
+          # 0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) + 0006(4) + 0007(17) + 0008(1) + 0009(111) + 0010(1) 有大量重叠：
           #   0003 的 3 文件、0004 的 5 个 build.gradle、0005 的 OkHttp.java 已被 0001 改过；
           #   0005 另有 4 个 Java 新差异、0006 的 ConfigDao.java 为新差异（3 个 Timeshift*.java 已被 0001 改过）；
           #   0007 的 17 文件里 11 个已被前序补丁改过，6 个为新差异
@@ -224,14 +225,15 @@ jobs:
           #   0008 只改 ArtworkBitmapLoader（已被 0001 改过），不新增；
           #   0009 改 app/src/{main,mobile,leanback}/res 下 111 个 vector drawable（其中
           #   ic_browse_keep_filled.xml 已是 0001 新增的 "Only in" 条目，不新增条目，故净增 110 条）；
+          #   0010 改 mobile flavor 的 ScanActivity.java（前序补丁未触碰，新差异 +1）；
           #   另有 5 条 "Only in"：0001 搬包 4 条（java: androidx、player: Timeshift*.java ×3）
           #   + 0001 新增 drawable ic_browse_keep_filled.xml 1 条。
           # 这里只做提示不 exit：补丁漏应用的硬性拦截由前面 `git apply` 的 set -e 负责，
           # 再叠一层 exit 反而会在上游 release 分支有无关改动时误伤。
-          DIFFN=$(diff -rq build-clean build-patched 2>/dev/null | wc -l || echo 0)
-          echo "===== 两树差异条目数 = $DIFFN（期望 176）====="
-          if [ "$DIFFN" != "176" ]; then
-            echo "##[warning] 差异条目数为 $DIFFN，与期望的 176 不符，请核对补丁是否全部应用"
+          DIFFN=$(diff -rq --exclude=.gitignore build-clean build-patched 2>/dev/null | wc -l || echo 0)
+          echo "===== 两树差异条目数 = $DIFFN（期望 177）====="
+          if [ "$DIFFN" != "177" ]; then
+            echo "##[warning] 差异条目数为 $DIFFN，与期望的 177 不符，请核对补丁是否全部应用"
           fi
 
           # 硬校验：minSdk 必须是 24 / 19，防呆

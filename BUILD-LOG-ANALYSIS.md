@@ -690,3 +690,79 @@ s/app/src/androidTest/
 ## 下一步
 
 用新版 `ok-tv-build-both.zip` 里的 `.github/workflows/build-both.yml` 覆盖仓库的工作流（`patches/` 已含 0009，无需再动；`src-clean/` 残缺也不影响，会走固定快照回退），重跑即可。更彻底的做法：把 zip 里的 `src-clean/`、`src-patched/` 完整覆盖进仓库（新版已去掉 `.gitignore` 陷阱）。
+
+---
+
+# build_log_10 分析（build-both.yml，2026-12-21 10:35–10:52 UTC）
+
+## 这一轮走到了哪
+
+| 步骤 | 结果 |
+|---|---|
+| 3 准备 clean 源码 | `src-clean/ 结构完整，使用仓库自带源码树`（不再回退 clone） |
+| 4 准备 patched 源码并打补丁 | `src-patched/ 结构完整，使用仓库自带源码树（已含补丁）` → `自带补丁版本，跳过 git apply` |
+| 5 核对两份源码版本 | `两树差异条目数 = 177`（期望写的是 176 → 软告警）；`clean.minSdk=24  patched.minSdk=19` |
+| 6/7/8 JDK21 + SDK + local.properties | 全部通过 |
+| 9 编译 clean | **`BUILD SUCCESSFUL in 10m 44s`**，`141 actionable tasks: 135 executed, 6 from cache` |
+| 11 收集 APK | 4 个 clean APK：`clean-mobile-armeabi_v7a.apk`(9.7M)、`clean-mobile-arm64_v8a.apk`(9.9M)、`clean-leanback-arm64_v8a.apk`(9.9M)、`clean-leanback-armeabi_v7a.apk`(9.7M) |
+| 12 上传 clean | `apk-clean-10` 上传成功，33056775 bytes，Artifact ID 17430362356 |
+| 10 编译 patched | `:app:mergeMobileReleaseResources` **已通过**（0009 生效，不再报 strokeColor）；停在 `:app:compileMobileReleaseJavaWithJavac FAILED`，**1 error**，`BUILD FAILED in 6m`（169 tasks: 156 executed, 13 from cache） |
+| 13 上传 patched | 无文件，跳过 |
+
+结论：**clean 对照组已经能用**；patched 从「资源合并失败」推进到「Java 编译最后一个错」。
+
+## 唯一报错
+
+```
+app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java:22: error:
+ScanActivity is not abstract and does not override abstract method
+possibleResultPoints(List<ResultPoint>) in BarcodeCallback
+public class ScanActivity extends BaseActivity implements BarcodeCallback {
+1 error  5 warnings
+```
+
+## 根因
+
+补丁 0001 为兼容老设备把 `com.journeyapps:zxing-android-embedded` 从 4.3.0 降到 3.6.0（连带 `com.google.zxing:core` 3.5.4 → 3.5.3，`ANDROID4-SUPPORT.md` 记为 minSdk 24→14）。两个大版本的 `BarcodeCallback` 接口不同：
+
+- 4.x：`possibleResultPoints(List<ResultPoint>)` 有默认空实现，实现类可以不写；
+- 3.x：它是**抽象方法**，`ScanActivity implements BarcodeCallback` 只实现了 `barcodeResult(...)`，于是 javac 报「不是抽象类且未覆盖抽象方法」。
+
+`ScanActivity` 来自 `src/mobile`，而 `leanback` 没有这个源集文件，所以这一轮只报 mobile 的错（leanback 的 Java 编译在 mobile 之后，本轮未走到）。
+
+## 修法：补丁 0010
+
+`patches/0010-scan-activity-barcode-callback.patch`（1 文件，+6 行）：
+
+- 加 `import com.google.zxing.ResultPoint;`
+- 在 `barcodeResult` 之后补空实现：
+
+```java
+@Override
+public void possibleResultPoints(List<ResultPoint> resultPoints) {
+    // zxing-android-embedded 3.x 的 BarcodeCallback 把该回调声明为抽象方法，4.x 才给了默认实现
+}
+```
+
+该回调只用于给扫码取景框画「结果点」装饰，空实现不影响扫码/权限/结果处理。
+
+## 差异条目数与 `.gitignore`
+
+本轮打印 177 但 workflow 期望 176，软告警。多出来的 1 条不是补丁问题，而是**仓库里旧的 `src-clean/.gitignore` 还留着**（新交付树已删掉两边的 `.gitignore`，但 push 不会删除远端旧文件），`diff -rq` 把它算成一条 `Only in src-clean: .gitignore`。
+
+处理：workflow 校验改为 `diff -rq --exclude=.gitignore`，期望值同步为 **177**（176 + 0010 对 `ScanActivity.java` 的 1 条新 `Files differ`）。以后无论仓库里有没有残留 `.gitignore` 都稳定。
+
+## 已验证
+
+- `_pkg/src-clean` 干净树按序 `git apply` 0001→0010（含 `--check`）：全部通过，零 `.rej`/`.orig`，与 `_pkg/src-patched` `diff -rq` = 0。
+- `diff -rq --exclude=.gitignore _pkg/src-clean _pkg/src-patched` = 177。
+- workflow YAML 解析通过；交付包重建并端到端复验通过。
+
+## 重要：只传 patch 不会生效
+
+这一轮工作流走的是 **「仓库自带 src-patched/ → 跳过 git apply」** 分支，所以只把 `0010-*.patch` 传到 `patches/` **不会**被应用，必须二选一：
+
+1. 把新版交付包里的 `src-patched/`（至少 `app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java`）一起推到仓库；或
+2. 删掉仓库里的 `src-patched/` 目录（或用旧版 workflow 走现场打补丁），让工作流改走「复制 clean → 按序 git apply 0001–0010」。
+
+推荐做完第 1 种后再核对一次「两树差异条目数 = 177（期望 177）」，说明带的 patched 树确实是含 0010 的新版。

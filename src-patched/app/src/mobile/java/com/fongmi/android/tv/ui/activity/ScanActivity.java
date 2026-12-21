@@ -12,6 +12,7 @@ import com.fongmi.android.tv.databinding.ActivityScanBinding;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.utils.Util;
 import com.google.zxing.BarcodeFormat;
+import com.google.zxing.ResultPoint;
 import com.journeyapps.barcodescanner.BarcodeCallback;
 import com.journeyapps.barcodescanner.BarcodeResult;
 import com.journeyapps.barcodescanner.CaptureManager;
@@ -50,6 +51,11 @@ public class ScanActivity extends BaseActivity implements BarcodeCallback {
         if (!result.getText().startsWith("http")) return;
         setResult(RESULT_OK, new Intent().putExtra("address", result.getText()));
         finish();
+    }
+
+    @Override
+    public void possibleResultPoints(List<ResultPoint> resultPoints) {
+        // zxing-android-embedded 3.x 的 BarcodeCallback 把该回调声明为抽象方法，4.x 才给了默认实现
     }
 
     @Override

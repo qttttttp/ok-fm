@@ -1,0 +1,54 @@
+diff --git a/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java b/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
+--- a/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftPlayback.java
+@@ -1,6 +1,7 @@
+ package androidx.media3.common;
+ 
+ import androidx.annotation.NonNull;
++import androidx.media3.common.SimpleBasePlayer.State;
+ import androidx.media3.common.util.Clock;
+ 
+ import com.fongmi.android.tv.bean.Result;
+diff --git a/app/src/main/java/androidx/media3/common/TimeshiftSession.java b/app/src/main/java/androidx/media3/common/TimeshiftSession.java
+--- a/app/src/main/java/androidx/media3/common/TimeshiftSession.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftSession.java
+@@ -17,6 +17,7 @@
+ 
+ import android.os.Looper;
+ import androidx.annotation.Nullable;
++import androidx.media3.common.SimpleBasePlayer.State;
+ import androidx.media3.common.util.Clock;
+ import androidx.media3.common.util.Consumer;
+ import androidx.media3.common.util.HandlerWrapper;
+diff --git a/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java b/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
+--- a/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
++++ b/app/src/main/java/androidx/media3/common/TimeshiftTimeline.java
+@@ -16,6 +16,9 @@
+ package androidx.media3.common;
+ 
+ import androidx.annotation.Nullable;
++import androidx.media3.common.SimpleBasePlayer.MediaItemData;
++import androidx.media3.common.SimpleBasePlayer.PositionSupplier;
++import androidx.media3.common.SimpleBasePlayer.State;
+ import androidx.media3.common.util.Clock;
+ import androidx.media3.common.util.UnstableApi;
+ import androidx.media3.common.util.Util;
+diff --git a/app/src/main/java/com/fongmi/android/tv/db/dao/ConfigDao.java b/app/src/main/java/com/fongmi/android/tv/db/dao/ConfigDao.java
+--- a/app/src/main/java/com/fongmi/android/tv/db/dao/ConfigDao.java
++++ b/app/src/main/java/com/fongmi/android/tv/db/dao/ConfigDao.java
+@@ -2,7 +2,6 @@
+ 
+ import androidx.room.Dao;
+ import androidx.room.Query;
+-import androidx.room.RoomWarnings;
+ 
+ import com.fongmi.android.tv.bean.Config;
+ 
+@@ -17,7 +16,6 @@
+     @Query("SELECT * FROM Config WHERE type = :type ORDER BY time DESC")
+     public abstract List<Config> findByType(int type);
+ 
+-    @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
+     @Query("SELECT id, name, url, type, time FROM Config WHERE type = :type ORDER BY time DESC")
+     public abstract List<Config> findUrlByType(int type);
+ 

@@ -1,0 +1,47 @@
+diff --git a/catvod/src/main/java/com/github/catvod/utils/RuntimeModule.java b/catvod/src/main/java/com/github/catvod/utils/RuntimeModule.java
+index 789cae2..fc336bb 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/RuntimeModule.java
++++ b/catvod/src/main/java/com/github/catvod/utils/RuntimeModule.java
+@@ -48,6 +48,10 @@ public enum RuntimeModule {
+ 
+     private static final String OCR_MODEL_PREFIX = "assets/mlkit-google-ocr-models/";
+     private static final List<String> SILERO_ASSETS = List.of("assets/speech/silero.onnx", "assets/speech/LICENSE.txt");
++    // 官方 FongMi 运行时模块（com.fongmi.runtime.*）的签名证书 SHA-256（CN=FongMi，自签）。
++    // 宿主签名与官方模块签名必然不同，原版只认宿主签名会导致官方模块一律报 Invalid runtime signer；
++    // 这里在宿主签名之外额外信任这一枚固定证书指纹，模块元数据/Dex/payload 校验保持原样。
++    private static final String OFFICIAL_MODULE_SIGNER_SHA256 = "7223de1aae9e09110a3007c980af081b1609a3fec5bbbdfa7d9cedb3525110a1";
+ 
+     public final String id;
+     public final String title;
+@@ -502,16 +506,29 @@ public enum RuntimeModule {
+ 
+     private void verifyPackage(PackageInfo info) throws IOException {
+         if (info == null || info.applicationInfo == null || versionCode(info) <= 0 || info.versionName == null || info.versionName.isEmpty() || !getPackageName().equals(info.packageName) || info.splitNames != null && info.splitNames.length != 0) throw new IOException("Invalid runtime package");
++        Signature[] actual = signatures(info);
++        if (actual == null || actual.length == 0) throw new IOException("Invalid runtime signer");
++        if (isOfficialSigner(actual)) return;
+         try {
+             PackageInfo host = Runtime.context().getPackageManager().getPackageInfo(Runtime.context().getPackageName(), signatureFlags());
+             Signature[] expected = signatures(host);
+-            Signature[] actual = signatures(info);
+-            if (expected == null || actual == null || expected.length == 0 || expected.length != actual.length || !Arrays.asList(expected).containsAll(Arrays.asList(actual))) throw new IOException("Invalid runtime signer");
++            if (expected == null || expected.length != actual.length || !Arrays.asList(expected).containsAll(Arrays.asList(actual))) throw new IOException("Invalid runtime signer");
+         } catch (PackageManager.NameNotFoundException e) {
+             throw new IOException("Unable to verify runtime signer", e);
+         }
+     }
+ 
++    private static boolean isOfficialSigner(Signature[] actual) {
++        if (actual.length != 1) return false;
++        try {
++            byte[] certificate = actual[0].toByteArray();
++            if (certificate == null || certificate.length == 0) return false;
++            return OFFICIAL_MODULE_SIGNER_SHA256.equals(hex(MessageDigest.getInstance("SHA-256").digest(certificate)));
++        } catch (java.security.NoSuchAlgorithmException e) {
++            return false;
++        }
++    }
++
+     private void verifyDex(ZipFile apk) throws IOException {
+         var files = new HashSet<String>();
+         for (var entries = apk.entries(); entries.hasMoreElements();) verifyDexEntry(apk, entries.nextElement(), files);

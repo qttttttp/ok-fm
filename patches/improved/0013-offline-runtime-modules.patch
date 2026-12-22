@@ -1,0 +1,563 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 94add94..c4ef34b 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -1,6 +1,7 @@
+ import com.android.build.api.artifact.SingleArtifact
+ import com.fongmi.gradle.AbiApkPackaging
+ import com.fongmi.gradle.GenerateObfuscationDictionaryTask
++import com.fongmi.gradle.PrepareRuntimeAssetsTask
+ 
+ plugins {
+     alias libs.plugins.android.application
+@@ -120,6 +121,28 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
+     variant.proguardFiles.add(dictionary.flatMap { it.outputDirectory.file('dictionary.pro') })
+ }
+ 
++// 离线释放：把 7 个运行时模块 APK 按 catalog 下载校验后放进生成 assets，再合并进主 APK。
++// 默认同时打包两个 ABI；CI 通过 -PtvRuntimeBundleAbi=arm64-v8a / armeabi-v7a 分批构建，
++// 让每个 ABI 的 APK 里只带对应架构的模块（体积减半）。tvRuntimeBundle=false 可关闭预置。
++androidComponents.onVariants(androidComponents.selector().all()) { variant ->
++    def requestedAbis = providers.gradleProperty('tvRuntimeBundleAbi')
++            .getOrElse('arm64-v8a,armeabi-v7a')
++            .split(',')
++            .collect { it.trim() }
++            .findAll { it == 'arm64-v8a' || it == 'armeabi-v7a' }
++            .unique()
++    def abiSlug = requestedAbis.isEmpty() ? 'none' : requestedAbis.join('-')
++    def bundleEnabled = providers.gradleProperty('tvRuntimeBundle').map { it.toBoolean() }.getOrElse(true)
++    def prepareRuntimeAssets = tasks.register("prepare${variant.name.capitalize()}RuntimeAssets", PrepareRuntimeAssetsTask) { task ->
++        task.catalogFile.set(layout.projectDirectory.file('src/main/assets/runtime/catalog.json'))
++        task.abis.set(requestedAbis)
++        task.bundleEnabled.set(bundleEnabled)
++        task.cacheDirectory.set(layout.buildDirectory.dir('runtime-cache'))
++        task.outputDirectory.set(layout.buildDirectory.dir("generated/runtimeAssets/${variant.name}/${abiSlug}"))
++    }
++    variant.sources.assets.addGeneratedSourceDirectory(prepareRuntimeAssets) { it.outputDirectory }
++}
++
+ AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
+ 
+ dependencies {
+diff --git a/app/src/main/assets/runtime/catalog.json b/app/src/main/assets/runtime/catalog.json
+new file mode 100644
+index 0000000..3403d5f
+--- /dev/null
++++ b/app/src/main/assets/runtime/catalog.json
+@@ -0,0 +1,212 @@
++{
++  "schema": 1,
++  "modules": [
++    {
++      "id": "python",
++      "packageName": "com.fongmi.runtime.python",
++      "compatibilityId": "catvod-python-plugin-v4",
++      "versionCode": 115,
++      "versionName": "1.1.5",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 39135305,
++          "sha256": "93c8a08b9fa60448ecd6460d791521f1c4a950562f1e02a7b6a425fe3281e0f5",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-python-1.1.5-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 32902644,
++          "sha256": "edfbc9a98f82e7377aac99b9f5fa5926f67e86268d875548115790042446cc5f",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-python-1.1.5-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "nodejs",
++      "packageName": "com.fongmi.runtime.nodejs",
++      "compatibilityId": "catvod-nodejs-plugin-v3",
++      "versionCode": 109,
++      "versionName": "1.0.9",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 49942521,
++          "sha256": "03788e9188a6e264a4e59ade869ac8e6814704f78bd895db0f8c31ce4c989e9a",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-nodejs-1.0.9-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 43387053,
++          "sha256": "fa021b72f56c4925941cc0d0b87985615139273ae8df97c3ef9746e4bb7be635",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-nodejs-1.0.9-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "quickjs",
++      "packageName": "com.fongmi.runtime.quickjs",
++      "compatibilityId": "fongmi-quickjs-ng-0.17-v13",
++      "versionCode": 116,
++      "versionName": "1.1.6",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 2429061,
++          "sha256": "1e53cf0b48870ff6537b1ab20a3701e7bc3fc8ac50ae5a6f45139f3586050c78",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-quickjs-1.1.6-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 1949413,
++          "sha256": "9cfd0d511b103dee552a10c578e8095c6bc271551abe380287407ee462ae9d9f",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-quickjs-1.1.6-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "thunder",
++      "packageName": "com.fongmi.runtime.thunder",
++      "compatibilityId": "catvod-thunder-plugin-v1",
++      "versionCode": 106,
++      "versionName": "1.0.6",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 7150550,
++          "sha256": "4f6d37eda80f36c92cae4cfada3cda0bbb5ae716cbed4d3d80b3bead48cab9c4",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-thunder-1.0.6-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 4586231,
++          "sha256": "b292bf700567443e76140d7d546d73b2ada12e0217f2b70893d454254e632373",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-thunder-1.0.6-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "bdj",
++      "packageName": "com.fongmi.runtime.bdj",
++      "compatibilityId": "libbluray-1.4.1-openjdk8-zero-v1",
++      "versionCode": 102,
++      "versionName": "1.0.2",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 41292917,
++          "sha256": "fca661800b711724c6827748dc6b972f93d609bcd5756a12edae463bc7776e86",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-bdj-1.0.2-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 40855870,
++          "sha256": "e9ee58c1f072c006318fbc12d3278ffcefd2d0a4fda37f164db3d602557eec4d",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-bdj-1.0.2-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "mpv",
++      "packageName": "com.fongmi.runtime.mpv",
++      "compatibilityId": "mpv-jni-ffmpeg-shared-v1",
++      "versionCode": 121,
++      "versionName": "1.2.1",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 18508154,
++          "sha256": "850f6398e204f11521e6f33ec97abde54499f12d9074e901720edf465b3c68b9",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-mpv-1.2.1-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 15263174,
++          "sha256": "01dc475d25af5a722b684581e6e05017f7b8065ae600da97e0ed5c8904581361",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-mpv-1.2.1-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "ocr",
++      "packageName": "com.fongmi.runtime.ocr",
++      "compatibilityId": "subtitle-ocr-mlkit-v1",
++      "versionCode": 102,
++      "versionName": "1.0.2",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 14892968,
++          "sha256": "a714dc1827583d94b69d73d02e82808f831c6b04037f7f655bc87518c4ed31e4",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-ocr-1.0.2-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 10610357,
++          "sha256": "0c6621928f4fc83bf2d2b431e30ea5795a95c9f565d28659a421188373877283",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-ocr-1.0.2-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "silero",
++      "packageName": "com.fongmi.runtime.silero",
++      "compatibilityId": "speech-silero-v1",
++      "versionCode": 104,
++      "versionName": "1.0.4",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 38561663,
++          "sha256": "cad019722cd99b6661086bd701ebd9495825ca7e9fb6d969fb7155d54ba79e3f",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-silero-1.0.4-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 28010545,
++          "sha256": "8502283709adf74d97a5b8cdbbb8f2d5adfca39fcad183ac44b7ec459f19d6a8",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-silero-1.0.4-armeabi-v7a.apk"
++        }
++      ]
++    },
++    {
++      "id": "newpipe",
++      "packageName": "com.fongmi.runtime.newpipe",
++      "compatibilityId": "youtube-newpipe-v2",
++      "versionCode": 105,
++      "versionName": "1.0.5",
++      "artifacts": [
++        {
++          "abi": "arm64-v8a",
++          "minSdk": 24,
++          "size": 1031741,
++          "sha256": "a7bc4f8a0ac9462f454d5fbbe004f9bf4fda27fa6740894cd8091a372c730e24",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-newpipe-1.0.5-arm64-v8a.apk"
++        },
++        {
++          "abi": "armeabi-v7a",
++          "minSdk": 24,
++          "size": 1031750,
++          "sha256": "493387a36b3772bcd9ccb7041a9dab6feb5fc0d0435f714663cd911284762619",
++          "url": "https://github.com/FongMi/Release/releases/download/module/runtime-newpipe-1.0.5-armeabi-v7a.apk"
++        }
++      ]
++    }
++  ]
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/RuntimeInstaller.java b/app/src/main/java/com/fongmi/android/tv/utils/RuntimeInstaller.java
+index 459b03b..fd1f6e3 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/RuntimeInstaller.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/RuntimeInstaller.java
+@@ -33,9 +33,13 @@ import org.json.JSONArray;
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
++import java.io.ByteArrayOutputStream;
+ import java.io.Closeable;
+ import java.io.File;
++import java.io.FileNotFoundException;
++import java.io.FileOutputStream;
+ import java.io.IOException;
++import java.io.InputStream;
+ import java.util.UUID;
+ 
+ import okhttp3.Call;
+@@ -45,6 +49,7 @@ import okhttp3.Response;
+ public class RuntimeInstaller {
+ 
+     public static final String RESULT = "com.fongmi.android.tv.RUNTIME_INSTALL_RESULT";
++    private static final String BUNDLED_CATALOG = "runtime/catalog.json";
+     private static final String INSTALL_REQUEST = "runtimeInstallRequest";
+     private static final String INSTALL_PACKAGE = "runtimeInstallPackage";
+     private static final String INSTALL_VERSION = "runtimeInstallVersion";
+@@ -67,10 +72,30 @@ public class RuntimeInstaller {
+ 
+     public static JSONObject getCatalog(CancellationSignal signal) throws IOException {
+         signal.throwIfCanceled();
++        JSONObject bundled = getBundledCatalog();
++        if (bundled != null) return bundled;
+         String url = getCatalogUrl();
+         return url.isEmpty() ? null : getCatalog(url, signal);
+     }
+ 
++    private static JSONObject getBundledCatalog() throws IOException {
++        try (InputStream input = App.get().getAssets().open(BUNDLED_CATALOG)) {
++            return new JSONObject(readText(input));
++        } catch (FileNotFoundException e) {
++            return null;
++        } catch (JSONException e) {
++            throw new IOException("Invalid runtime catalog", e);
++        }
++    }
++
++    private static String readText(InputStream input) throws IOException {
++        ByteArrayOutputStream output = new ByteArrayOutputStream();
++        byte[] buffer = new byte[8192];
++        int count;
++        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
++        return output.toString("UTF-8");
++    }
++
+     private static String getCatalogUrl() throws IOException {
+         try {
+             var info = App.get().getBaseContext().getPackageManager().getApplicationInfo(BuildConfig.APPLICATION_ID, PackageManager.GET_META_DATA);
+@@ -150,6 +175,46 @@ public class RuntimeInstaller {
+         return "runtime-" + module.id + "-" + getAbi().replace('-', '_') + ".apk";
+     }
+ 
++    private static String getAssetPath(RuntimeModule module, long version) {
++        return "runtime/" + version + "-" + getFileName(module);
++    }
++
++    private static boolean hasBundledApk(String path) {
++        int slash = path.indexOf('/');
++        if (slash <= 0) return false;
++        try {
++            String[] names = App.get().getAssets().list(path.substring(0, slash));
++            if (names != null) for (String name : names) if (name.equals(path.substring(slash + 1))) return true;
++        } catch (IOException ignored) {
++        }
++        return false;
++    }
++
++    private static void copyBundledApk(String path, File file, JSONObject asset, CancellationSignal signal, Downloader.ProgressListener progress) throws IOException {
++        File temporary = new File(file.getParentFile(), file.getName() + ".tmp");
++        long total = asset.optLong("size", 0);
++        boolean ready = false;
++        try {
++            try (InputStream input = App.get().getAssets().open(path); FileOutputStream output = new FileOutputStream(temporary)) {
++                byte[] buffer = new byte[64 * 1024];
++                long copied = 0;
++                int count;
++                while ((count = input.read(buffer)) != -1) {
++                    signal.throwIfCanceled();
++                    output.write(buffer, 0, count);
++                    copied += count;
++                    if (progress != null && total > 0) progress.onProgress(total, copied, 100f * copied / total);
++                }
++                output.getFD().sync();
++            }
++            if (file.exists() && !file.delete()) throw new IOException("Unable to replace runtime APK");
++            if (!temporary.renameTo(file)) throw new IOException("Unable to prepare runtime APK");
++            ready = true;
++        } finally {
++            if (!ready && temporary.exists()) temporary.delete();
++        }
++    }
++
+     private static File getInstallationFile(RuntimeModule module, long version) {
+         return new File(new File(Path.cache(), ApkCache.MODULE_DIRECTORY), version + "-" + getFileName(module));
+     }
+@@ -177,7 +242,14 @@ public class RuntimeInstaller {
+         boolean complete = false;
+         Throwable failure = null;
+         try {
+-            Download.create(update.url(), file).size(update.size()).get(signal, progress == null ? null : (total, downloaded, percent) -> progress.onProgress(update.size(), downloaded, 100f * downloaded / update.size()));
++            long version = asset.optLong("versionCode");
++            String bundled = getAssetPath(module, version);
++            if (hasBundledApk(bundled)) {
++                // 离线释放：模块 APK 已预置在主 APK 的 assets/runtime/ 中，直接复制到模块缓存后走同一套校验与安装流程
++                copyBundledApk(bundled, file, asset, signal, progress);
++            } else {
++                Download.create(update.url(), file).size(update.size()).get(signal, progress == null ? null : (total, downloaded, percent) -> progress.onProgress(update.size(), downloaded, 100f * downloaded / update.size()));
++            }
+             signal.throwIfCanceled();
+             verifyDownload(module, asset, update, file);
+             signal.throwIfCanceled();
+diff --git a/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy b/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy
+new file mode 100644
+index 0000000..ddcc21e
+--- /dev/null
++++ b/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy
+@@ -0,0 +1,178 @@
++package com.fongmi.gradle
++
++import groovy.json.JsonSlurper
++import org.gradle.api.DefaultTask
++import org.gradle.api.GradleException
++import org.gradle.api.file.DirectoryProperty
++import org.gradle.api.file.RegularFileProperty
++import org.gradle.api.provider.ListProperty
++import org.gradle.api.provider.Property
++import org.gradle.api.tasks.CacheableTask
++import org.gradle.api.tasks.Input
++import org.gradle.api.tasks.InputFile
++import org.gradle.api.tasks.Internal
++import org.gradle.api.tasks.OutputDirectory
++import org.gradle.api.tasks.PathSensitive
++import org.gradle.api.tasks.PathSensitivity
++import org.gradle.api.tasks.TaskAction
++
++import java.net.HttpURLConnection
++import java.net.URL
++import java.nio.file.Files
++import java.nio.file.StandardCopyOption
++import java.security.MessageDigest
++import java.util.HexFormat
++import java.util.UUID
++
++/**
++ * 离线释放：按固定的运行时目录（assets/runtime/catalog.json）下载官方 FongMi 模块 APK，
++ * 校验 sha256 与大小后放入生成的 assets 目录（runtime/<versionCode>-runtime-<id>-<abi>.apk），
++ * 由 AGP 合并进主 APK。构建时可单独排除 newpipe / bdj（见 BUNDLED_MODULES）。
++ * 下载结果先进入项目级共享缓存（cacheDirectory），各 flavor/variant 的生成目录只做复制，
++ * 因此一次构建（两套 flavor × 多个 ABI 分批）只下载一遍。
++ */
++@CacheableTask
++abstract class PrepareRuntimeAssetsTask extends DefaultTask {
++
++    static final List<String> BUNDLED_MODULES = ['python', 'nodejs', 'quickjs', 'thunder', 'mpv', 'ocr', 'silero'].asImmutable()
++    private static final int MAX_REDIRECTS = 5
++    private static final int ATTEMPTS = 3
++
++    @InputFile
++    @PathSensitive(PathSensitivity.NONE)
++    abstract RegularFileProperty getCatalogFile()
++
++    @Input
++    abstract ListProperty<String> getAbis()
++
++    @Input
++    abstract Property<Boolean> getBundleEnabled()
++
++    @Internal
++    abstract DirectoryProperty getCacheDirectory()
++
++    @OutputDirectory
++    abstract DirectoryProperty getOutputDirectory()
++
++    @TaskAction
++    void prepare() {
++        File output = outputDirectory.get().asFile
++        if (output.exists()) output.deleteDir()
++        File runtime = new File(output, 'runtime')
++        if (!runtime.mkdirs() && !runtime.isDirectory()) throw new GradleException("Unable to create ${runtime}")
++        if (!bundleEnabled.get()) {
++            logger.lifecycle('Runtime module bundling disabled (tvRuntimeBundle=false)')
++            return
++        }
++        File cache = cacheDirectory.get().asFile
++        if (!cache.isDirectory() && !cache.mkdirs()) throw new GradleException("Unable to create ${cache}")
++        def catalog = new JsonSlurper().parse(catalogFile.get().asFile)
++        if (!(catalog instanceof Map) || catalog.schema != 1 || !(catalog.modules instanceof List)) throw new GradleException('Unsupported runtime catalog')
++        List<String> abis = abis.get()
++        Set<String> expected = [] as Set
++        BUNDLED_MODULES.each { id -> abis.each { abi -> expected << "${id}@${abi}".toString() } }
++        Set<String> prepared = [] as Set
++        catalog.modules.each { module ->
++            String id = module?.id?.toString()
++            if (id == null || !(id in BUNDLED_MODULES)) return
++            if (!(module.artifacts instanceof List)) throw new GradleException("Invalid runtime catalog module ${id}")
++            long code = (module.versionCode as Number).longValue()
++            module.artifacts.each { artifact ->
++                String abi = artifact?.abi?.toString()
++                if (abi == null || !(abi in abis)) return
++                long size = (artifact.size as Number).longValue()
++                String sha256 = artifact.sha256.toString().toLowerCase()
++                String url = artifact.url.toString()
++                String name = "${code}-runtime-${id}-${abi.replace('-', '_')}.apk"
++                File cached = new File(cache, name)
++                if (!isValid(cached, size, sha256)) download(url, cached, size, sha256)
++                File target = new File(runtime, name)
++                Files.copy(cached.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
++                prepared << "${id}@${abi}".toString()
++                logger.lifecycle("Runtime asset ready: runtime/${name} (${target.length()} bytes)")
++            }
++        }
++        Set<String> missing = expected - prepared
++        if (!missing.isEmpty()) throw new GradleException("Runtime catalog is missing bundled modules: ${missing.join(', ')}")
++        logger.lifecycle("Prepared ${prepared.size()} runtime module APK(s) for ${abis.join(', ')} in ${runtime}")
++    }
++
++    private static boolean isValid(File file, long size, String sha256) {
++        if (!file.isFile() || file.length() != size) return false
++        try {
++            return sha256.equals(digest(file))
++        } catch (IOException ignored) {
++            return false
++        }
++    }
++
++    private static String digest(File file) {
++        MessageDigest digest = MessageDigest.getInstance('SHA-256')
++        file.withInputStream { input ->
++            byte[] buffer = new byte[64 * 1024]
++            int read
++            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read)
++        }
++        return HexFormat.of().formatHex(digest.digest())
++    }
++
++    private void download(String url, File target, long size, String sha256) {
++        File temp = new File(target.parentFile, target.name + '.' + UUID.randomUUID() + '.part')
++        GradleException failure = null
++        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
++            try {
++                if (temp.exists()) temp.delete()
++                logger.lifecycle("Downloading ${url} (attempt ${attempt}/${ATTEMPTS})")
++                HttpURLConnection connection = open(url)
++                try {
++                    int status = connection.responseCode
++                    if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP ${status}")
++                    long total = connection.contentLengthLong
++                    if (total > 0 && total != size) throw new IOException("Unexpected size ${total} (expected ${size})")
++                    InputStream input = connection.inputStream
++                    try {
++                        temp.withOutputStream { output ->
++                            byte[] buffer = new byte[64 * 1024]
++                            int read
++                            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read)
++                        }
++                    } finally {
++                        input.close()
++                    }
++                } finally {
++                    connection.disconnect()
++                }
++                if (!isValid(temp, size, sha256)) throw new IOException("Checksum or size mismatch")
++                if (target.exists() && !target.delete()) throw new IOException("Unable to replace ${target}")
++                if (!temp.renameTo(target)) throw new IOException("Unable to move ${temp} to ${target}")
++                return
++            } catch (IOException e) {
++                failure = new GradleException("Unable to download runtime module ${url}: ${e.message}", e)
++                if (temp.exists()) temp.delete()
++                if (attempt < ATTEMPTS) Thread.sleep(2000L * attempt)
++            }
++        }
++        throw failure
++    }
++
++    private static HttpURLConnection open(String url) {
++        String current = url
++        for (int i = 0; i <= MAX_REDIRECTS; i++) {
++            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection()
++            connection.instanceFollowRedirects = false
++            connection.connectTimeout = 30000
++            connection.readTimeout = 120000
++            connection.setRequestProperty('User-Agent', 'ok-tv-runtime-bundler')
++            int status = connection.responseCode
++            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
++                String location = connection.getHeaderField('Location')
++                connection.disconnect()
++                if (location == null || location.isEmpty()) throw new IOException("Redirect without location for ${current}")
++                current = new URL(new URL(current), location).toString()
++                continue
++            }
++            return connection
++        }
++        throw new IOException("Too many redirects for ${url}")
++    }
++}

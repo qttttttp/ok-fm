@@ -1,0 +1,182 @@
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Json.java b/catvod/src/main/java/com/github/catvod/utils/Json.java
+index fb2c325..e869d65 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Json.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Json.java
+@@ -7,11 +7,15 @@ import com.google.gson.GsonBuilder;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+ import com.google.gson.JsonParser;
+-import com.google.gson.Strictness;
++import com.google.gson.JsonSyntaxException;
++import com.google.gson.stream.JsonReader;
++import com.google.gson.stream.JsonToken;
+ 
+ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
++import java.io.IOException;
++import java.io.StringReader;
+ import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.List;
+@@ -20,11 +24,25 @@ import java.util.Map;
+ public class Json {
+ 
+     private static final Gson OUTPUT = new GsonBuilder().disableHtmlEscaping().create();
+-    private static final Gson STRICT = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+ 
+     public static JsonElement strict(String value) {
+         if (value == null || value.isBlank()) throw new IllegalArgumentException("Value must be JSON");
+-        return STRICT.fromJson(value, JsonElement.class);
++        // gson 2.15 的 Strictness.STRICT 在 API 19 可用的 gson 2.10.1 里不存在。
++        // 用非宽松 JsonReader 复刻其严格校验：拒绝非法语法与尾随内容。
++        JsonReader reader = new JsonReader(new StringReader(value));
++        reader.setLenient(false);
++        try {
++            JsonElement element = JsonParser.parseReader(reader);
++            if (reader.peek() != JsonToken.END_DOCUMENT) throw new JsonSyntaxException("Trailing content");
++            return element;
++        } catch (IOException e) {
++            throw new JsonSyntaxException(e);
++        } finally {
++            try {
++                reader.close();
++            } catch (IOException ignored) {
++            }
++        }
+     }
+ 
+     public static String link(String name, JsonObject target) {
+diff --git a/catvod/src/main/java/com/github/catvod/net/Net.java b/catvod/src/main/java/com/github/catvod/net/Net.java
+index 8ed56ca..a1bea9b 100644
+--- a/catvod/src/main/java/com/github/catvod/net/Net.java
++++ b/catvod/src/main/java/com/github/catvod/net/Net.java
+@@ -827,11 +827,12 @@ public final class Net implements AutoCloseable {
+ 
+     private OkHttpClient.Builder socketBuilder(NetOptions options) {
+         OkHttpClient strict = Strict.CLIENT;
++        // okhttp 3.12.13 没有 Builder.webSocketCloseTimeout()（5.x 新增），
++        // 删除后使用引擎默认的 WebSocket 关闭超时，不影响解析与播放。
+         return OkHttp.noRedirectBuilder(builder(options))
+                 .retryOnConnectionFailure(false)
+                 .sslSocketFactory(strict.sslSocketFactory(), strict.x509TrustManager())
+-                .hostnameVerifier(strict.hostnameVerifier())
+-                .webSocketCloseTimeout(Math.min(options.getTimeout(), 1000), TimeUnit.MILLISECONDS);
++                .hostnameVerifier(strict.hostnameVerifier());
+     }
+ 
+     private void remove(Call call) {
+diff --git a/catvod/src/main/java/com/github/catvod/net/OkHttp.java b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+index 764a4ef..89b9377 100644
+--- a/catvod/src/main/java/com/github/catvod/net/OkHttp.java
++++ b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+@@ -243,7 +243,7 @@ public class OkHttp {
+         return new OkHttpClient.Builder()
+                 .addInterceptor(requestInterceptor())
+                 .addInterceptor(authInterceptor())
+-                .addInterceptor(new ProxyRedirectInterceptor(selector))
++                .addInterceptor(new ProxyRedirectInterceptor(selector, true))
+                 .addInterceptor(response::interceptWebSocket)
+                 .addNetworkInterceptor(response)
+                 .connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
+diff --git a/catvod/src/main/java/com/github/catvod/net/OkProxySelector.java b/catvod/src/main/java/com/github/catvod/net/OkProxySelector.java
+index c2b0322..1faae8e 100644
+--- a/catvod/src/main/java/com/github/catvod/net/OkProxySelector.java
++++ b/catvod/src/main/java/com/github/catvod/net/OkProxySelector.java
+@@ -19,6 +19,10 @@ public class OkProxySelector extends ProxySelector {
+     private final List<Proxy> proxy;
+     private final ProxySelector system;
+     private volatile int generation;
++    // okhttp 5 的 Chain.withProxySelector(policy) 在 3.12.13 里不存在。
++    // 用线程级 override 代替：拦截器的 proceed() 在同一线程内同步调用 select()，
++    // 设置期间由 policy 决定本次连接的代理，结束后立即清除，避免污染后续请求。
++    private final ThreadLocal<ProxySelector> override = new ThreadLocal<>();
+ 
+     public OkProxySelector() {
+         proxy = new CopyOnWriteArrayList<>();
+@@ -26,6 +30,14 @@ public class OkProxySelector extends ProxySelector {
+         Authenticator.setDefault(new ProxyAuthenticator(this));
+     }
+ 
++    void setOverride(ProxySelector value) {
++        override.set(value);
++    }
++
++    void clearOverride() {
++        override.remove();
++    }
++
+     public synchronized void addAll(List<Proxy> items) {
+         if (items.isEmpty()) return;
+         items.forEach(Proxy::init);
+@@ -49,6 +61,8 @@ public class OkProxySelector extends ProxySelector {
+ 
+     @Override
+     public List<java.net.Proxy> select(URI uri) {
++        ProxySelector active = override.get();
++        if (active != null) return active.select(uri);
+         if (proxy.isEmpty() || uri.getHost() == null || "127.0.0.1".equals(uri.getHost())) return fallback(uri);
+         return getProxies(uri, find(uri));
+     }
+diff --git a/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java b/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java
+index 4eed929..534b7b0 100644
+--- a/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java
++++ b/catvod/src/main/java/com/github/catvod/net/ProxyRedirectInterceptor.java
+@@ -19,9 +19,11 @@ final class ProxyRedirectInterceptor implements Interceptor {
+     private static final int MAX_FOLLOW_UPS = 20;
+ 
+     private final OkProxySelector selector;
++    private final boolean followSslRedirects;
+ 
+-    ProxyRedirectInterceptor(OkProxySelector selector) {
++    ProxyRedirectInterceptor(OkProxySelector selector, boolean followSslRedirects) {
+         this.selector = selector;
++        this.followSslRedirects = followSslRedirects;
+     }
+ 
+     @NonNull
+@@ -34,27 +36,39 @@ final class ProxyRedirectInterceptor implements Interceptor {
+         while (true) {
+             OkProxySelector.Policy policy = selectPolicy(chain, request, previousPolicy);
+             request = withPolicy(request, policy, previousPolicy);
+-            Chain routed = policy == null ? chain : chain.withProxySelector(policy);
+-            Response response = routed.proceed(request);
++            // okhttp 5 的 Chain.withProxySelector(policy) 在 API 19 可用的 3.12.13 里不存在。
++            // 改为在 selector 上设置线程级 override：ConnectInterceptor 调用 select() 时
++            // 会优先采用该 policy，效果与覆盖 Chain 的 ProxySelector 等价。
++            if (policy != null) selector.setOverride(policy);
++            Response response;
++            try {
++                response = chain.proceed(request);
++            } finally {
++                if (policy != null) selector.clearOverride();
++            }
+             followUpCount += countFollowUps(response);
+             response = withPriorResponse(response, previousResponse);
+             checkFollowUps(response, followUpCount);
+             NetOptions options = request.tag(NetOptions.class);
+             if (options != null && !options.isRedirect()) return response;
+-            Request followUp = redirect(response, chain.getFollowSslRedirects());
++            Request followUp = redirect(response, followSslRedirects);
+             if (followUp == null) return response;
+             RequestBody body = followUp.body();
+             if (body != null && body.isOneShot()) return response;
+             response.close();
+             if (++followUpCount > MAX_FOLLOW_UPS) throw new ProtocolException("Too many follow-up requests: " + followUpCount);
+-            previousResponse = response.newBuilder().body(ResponseBody.EMPTY).build();
++            previousResponse = response.newBuilder().body(ResponseBody.create(null, new byte[0])).build();
+             previousPolicy = policy;
+             request = followUp;
+         }
+     }
+ 
+     private OkProxySelector.Policy selectPolicy(Chain chain, Request request, OkProxySelector.Policy previous) {
+-        return chain.getProxy() == null && chain.getProxySelector() == selector ? selector.policy(request.url(), previous) : null;
++        // okhttp 5 的 Chain.getProxy()/getProxySelector() 在 3.12.13 里不存在。
++        // 本拦截器的 client 由 getBuilder() 统一装配同一个 selector，且已在
++        // noRedirectBuilder()/loopbackBuilder() 中被移除；走到这里时条件恒为真，
++        // 故直接按 selector 计算 policy。
++        return selector.policy(request.url(), previous);
+     }
+ 
+     private Request withPolicy(Request request, OkProxySelector.Policy policy, OkProxySelector.Policy previous) {

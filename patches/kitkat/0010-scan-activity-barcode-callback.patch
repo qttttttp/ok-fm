@@ -1,0 +1,23 @@
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/ScanActivity.java
+@@ -12,6 +12,7 @@ import com.fongmi.android.tv.databinding.ActivityScanBinding;
+ import com.fongmi.android.tv.ui.base.BaseActivity;
+ import com.fongmi.android.tv.utils.Util;
+ import com.google.zxing.BarcodeFormat;
++import com.google.zxing.ResultPoint;
+ import com.journeyapps.barcodescanner.BarcodeCallback;
+ import com.journeyapps.barcodescanner.BarcodeResult;
+ import com.journeyapps.barcodescanner.CaptureManager;
+@@ -52,6 +53,11 @@ public class ScanActivity extends BaseActivity implements BarcodeCallback {
+         finish();
+     }
+ 
++    @Override
++    public void possibleResultPoints(List<ResultPoint> resultPoints) {
++        // zxing-android-embedded 3.x 的 BarcodeCallback 把该回调声明为抽象方法，4.x 才给了默认实现
++    }
++
+     @Override
+     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+         super.onRequestPermissionsResult(requestCode, permissions, grantResults);

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 94add94..c4ef34b 100644
+index f56eb6a..1fa103e 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,6 +1,7 @@
@@ -10,7 +10,7 @@ index 94add94..c4ef34b 100644
  
  plugins {
      alias libs.plugins.android.application
-@@ -120,6 +121,28 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
+@@ -105,6 +106,28 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
      variant.proguardFiles.add(dictionary.flatMap { it.outputDirectory.file('dictionary.pro') })
  }
  
@@ -379,10 +379,10 @@ index 459b03b..fd1f6e3 100644
              signal.throwIfCanceled();
 diff --git a/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy b/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy
 new file mode 100644
-index 0000000..ddcc21e
+index 0000000..54c8c55
 --- /dev/null
 +++ b/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,181 @@
 +package com.fongmi.gradle
 +
 +import groovy.json.JsonSlurper
@@ -420,8 +420,8 @@ index 0000000..ddcc21e
 +abstract class PrepareRuntimeAssetsTask extends DefaultTask {
 +
 +    static final List<String> BUNDLED_MODULES = ['python', 'nodejs', 'quickjs', 'thunder', 'mpv', 'ocr', 'silero'].asImmutable()
-+    private static final int MAX_REDIRECTS = 5
-+    private static final int ATTEMPTS = 3
++    static final int MAX_REDIRECTS = 5
++    static final int ATTEMPTS = 3
 +
 +    @InputFile
 +    @PathSensitive(PathSensitivity.NONE)
@@ -482,7 +482,10 @@ index 0000000..ddcc21e
 +        logger.lifecycle("Prepared ${prepared.size()} runtime module APK(s) for ${abis.join(', ')} in ${runtime}")
 +    }
 +
-+    private static boolean isValid(File file, long size, String sha256) {
++    // 注意：这些辅助方法必须是 public（不能写 private）。TaskAction 里的闭包调用会走 Gradle
++    // 装饰过的 Task 的动态分派（AbstractDynamicObject），它只解析 public 方法，private 方法会抛
++    // MissingMethodException（build_log_15 里的 "Could not find method isValid()"）。
++    static boolean isValid(File file, long size, String sha256) {
 +        if (!file.isFile() || file.length() != size) return false
 +        try {
 +            return sha256.equals(digest(file))
@@ -491,7 +494,7 @@ index 0000000..ddcc21e
 +        }
 +    }
 +
-+    private static String digest(File file) {
++    static String digest(File file) {
 +        MessageDigest digest = MessageDigest.getInstance('SHA-256')
 +        file.withInputStream { input ->
 +            byte[] buffer = new byte[64 * 1024]
@@ -501,7 +504,7 @@ index 0000000..ddcc21e
 +        return HexFormat.of().formatHex(digest.digest())
 +    }
 +
-+    private void download(String url, File target, long size, String sha256) {
++    void download(String url, File target, long size, String sha256) {
 +        File temp = new File(target.parentFile, target.name + '.' + UUID.randomUUID() + '.part')
 +        GradleException failure = null
 +        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -540,7 +543,7 @@ index 0000000..ddcc21e
 +        throw failure
 +    }
 +
-+    private static HttpURLConnection open(String url) {
++    static HttpURLConnection open(String url) {
 +        String current = url
 +        for (int i = 0; i <= MAX_REDIRECTS; i++) {
 +            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection()

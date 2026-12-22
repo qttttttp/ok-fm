@@ -35,8 +35,8 @@ import java.util.UUID
 abstract class PrepareRuntimeAssetsTask extends DefaultTask {
 
     static final List<String> BUNDLED_MODULES = ['python', 'nodejs', 'quickjs', 'thunder', 'mpv', 'ocr', 'silero'].asImmutable()
-    private static final int MAX_REDIRECTS = 5
-    private static final int ATTEMPTS = 3
+    static final int MAX_REDIRECTS = 5
+    static final int ATTEMPTS = 3
 
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
@@ -97,7 +97,10 @@ abstract class PrepareRuntimeAssetsTask extends DefaultTask {
         logger.lifecycle("Prepared ${prepared.size()} runtime module APK(s) for ${abis.join(', ')} in ${runtime}")
     }
 
-    private static boolean isValid(File file, long size, String sha256) {
+    // 注意：这些辅助方法必须是 public（不能写 private）。TaskAction 里的闭包调用会走 Gradle
+    // 装饰过的 Task 的动态分派（AbstractDynamicObject），它只解析 public 方法，private 方法会抛
+    // MissingMethodException（build_log_15 里的 "Could not find method isValid()"）。
+    static boolean isValid(File file, long size, String sha256) {
         if (!file.isFile() || file.length() != size) return false
         try {
             return sha256.equals(digest(file))
@@ -106,7 +109,7 @@ abstract class PrepareRuntimeAssetsTask extends DefaultTask {
         }
     }
 
-    private static String digest(File file) {
+    static String digest(File file) {
         MessageDigest digest = MessageDigest.getInstance('SHA-256')
         file.withInputStream { input ->
             byte[] buffer = new byte[64 * 1024]
@@ -116,7 +119,7 @@ abstract class PrepareRuntimeAssetsTask extends DefaultTask {
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    private void download(String url, File target, long size, String sha256) {
+    void download(String url, File target, long size, String sha256) {
         File temp = new File(target.parentFile, target.name + '.' + UUID.randomUUID() + '.part')
         GradleException failure = null
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -155,7 +158,7 @@ abstract class PrepareRuntimeAssetsTask extends DefaultTask {
         throw failure
     }
 
-    private static HttpURLConnection open(String url) {
+    static HttpURLConnection open(String url) {
         String current = url
         for (int i = 0; i <= MAX_REDIRECTS; i++) {
             HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection()

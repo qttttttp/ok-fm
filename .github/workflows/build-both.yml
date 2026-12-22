@@ -461,6 +461,47 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
 
+      # ---------- 4.5 Gradle 重试辅助脚本 ----------
+      # build_log_16：干净的 clean 树在 :buildSrc:compileGroovy 解析 commons-compress:1.28.0 时
+      # 被 repo.maven.apache.org 返回 HTTP 429 Too Many Requests（GitHub runner 共享出口 IP 被限流），
+      # 属于网络瞬时错误，与代码/补丁无关。这里生成一个 run_gradle 包装函数：
+      # 只有日志出现下载/依赖解析类网络错误（429/5xx、Could not GET/Resolve、超时、连接重置）才重试，
+      # 最多 3 次、退避 30s/60s；真正的编译/测试失败立刻原样退出，不浪费重试。
+      - name: 写入 Gradle 重试辅助脚本
+        run: |
+          cat > "$GITHUB_WORKSPACE/ci-gradle.sh" <<'SH'
+          #!/usr/bin/env bash
+          # 用法：source ci-gradle.sh; run_gradle <gradlew 参数...>
+          # 当前目录必须是含 gradlew 的源码树根目录。
+          run_gradle() {
+            local max=3 attempt rc log
+            log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gradle-retry-$$.log"
+            for attempt in $(seq 1 "$max"); do
+              : > "$log"
+              set +e
+              ./gradlew "$@" 2>&1 | tee "$log"
+              rc=${PIPESTATUS[0]}
+              set -e
+              if [ "$rc" -eq 0 ]; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max" ]; then
+                echo ">>> gradlew 失败（第 $attempt/$max 次，退出码 $rc），已达重试上限"
+                return "$rc"
+              fi
+              if grep -Eq 'status code (429|5[0-9][0-9])|Could not GET|Could not resolve all files|Could not resolve [a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+:|Read timed out|Connection reset|Remote host terminated|TLS handshake timeout|Premature end of Content-Length' "$log"; then
+                echo ">>> 依赖下载/网络瞬时错误（第 $attempt/$max 次），$((attempt * 30)) 秒后重试"
+                sleep $((attempt * 30))
+              else
+                echo ">>> gradlew 失败（第 $attempt/$max 次，退出码 $rc），非依赖下载类网络错误，不重试"
+                return "$rc"
+              fi
+            done
+          }
+          SH
+          chmod +x "$GITHUB_WORKSPACE/ci-gradle.sh"
+          echo "已写入 $GITHUB_WORKSPACE/ci-gradle.sh"
+
       # ---------- 5/6. 编译 ----------
       # splits.abi 里 universalApk=false，一次 assemble<Flavor><Type> 会同时产出
       # arm64-v8a 与 armeabi-v7a 两个 APK（由 AbiApkPackaging 重命名为 <device>-<abi>.apk）。
@@ -478,6 +519,7 @@ jobs:
           TYPE="${{ inputs.build_type || 'release' }}"
           cd build-clean
           chmod +x gradlew
+          source "$GITHUB_WORKSPACE/ci-gradle.sh"
 
           # 只把 -Xmx 调到 4g，其余参数（含 --add-exports）原样保留
           sed -i 's/^-Xmx[0-9]*[mMgG]/-Xmx4g/' gradle.properties
@@ -494,7 +536,7 @@ jobs:
             TASKS="$TASKS assemble${CAP}${TYPE^}"
           done
           echo ">>> ./gradlew$TASKS"
-          ./gradlew $TASKS \
+          run_gradle $TASKS \
             --no-daemon \
             --no-configuration-cache \
             --stacktrace
@@ -506,6 +548,7 @@ jobs:
           TYPE="${{ inputs.build_type || 'release' }}"
           cd build-improved
           chmod +x gradlew
+          source "$GITHUB_WORKSPACE/ci-gradle.sh"
 
           sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
           grep '^org.gradle.jvmargs' gradle.properties
@@ -529,7 +572,7 @@ jobs:
           mkdir -p "$STAGE"
           for ABI in arm64-v8a armeabi-v7a; do
             echo ">>> ./gradlew$TASKS -PtvRuntimeBundleAbi=$ABI"
-            ./gradlew $TASKS \
+            run_gradle $TASKS \
               -PtvRuntimeBundleAbi="$ABI" \
               --no-daemon \
               --no-configuration-cache \
@@ -561,6 +604,7 @@ jobs:
           TYPE="${{ inputs.build_type || 'release' }}"
           cd build-patched
           chmod +x gradlew
+          source "$GITHUB_WORKSPACE/ci-gradle.sh"
 
           sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
           grep '^org.gradle.jvmargs' gradle.properties
@@ -576,7 +620,7 @@ jobs:
 
           # 4.4 树不含 0013 离线模块，无需按 ABI 分批；一次调用产出两个 ABI 的 split APK，均为有效产物。
           echo ">>> ./gradlew$TASKS"
-          ./gradlew $TASKS \
+          run_gradle $TASKS \
             --no-daemon \
             --no-configuration-cache \
             --stacktrace

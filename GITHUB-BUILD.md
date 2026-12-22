@@ -16,7 +16,7 @@
 
 ```
 ok-tv-build-both.zip
-├── .github/workflows/build-both.yml        # 三构建 + 发布工作流（build 16 步 + release 4 步）
+├── .github/workflows/build-both.yml        # 三构建 + 发布工作流（build 17 步 + release 4 步）
 ├── patches/
 │   ├── kitkat/                              # Android 4.4 兼容补丁（只用于 src-patched）
 │   │   ├── 0001-android4-kitkat-full-support.patch    # 41 文件 +819 −151
@@ -318,6 +318,7 @@ Artifacts 要登录 GitHub 才能下、30 天过期。要让别人直接点链�
 | **push 后 `android.yml` 作业报 `error: patch failed: app/build.gradle:20`（同时 `OkHttpStreamClient.java:55`、`SocketHttpStreamServer.java:30`、`gradle/libs.versions.toml:1`），日志显示 `补丁目录 patches，共 10 个`、`versionCode 598` / `5.9.8`（build_log_14）** | 仓库里还留着旧版单变体工作流 `.github/workflows/android.yml`（不是本包的 `build-both.yml`）：它直接检出 `FongMi/TV` 的 `release` 分支且**没有钉提交**，上游 release 已前进到 5.9.8 / 598（`633bc82a`），而补丁基线是 5.9.4 / 594（`9d41f2e0`），0001 的 4 个 hunk 全部失败；日志里 `patches/` 根目录那 10 个扁平补丁也是旧版结构 | 在仓库里**删除 `.github/workflows/android.yml`**（只保留 `build-both.yml`，它已把上游钉死到 `9d41f2e0` 并优先用自带源码树），同时删掉 `patches/` 根下的旧扁平 `*.patch`（新结构只有 `patches/kitkat/` 与 `patches/improved/`）；按上面「仓库之前推过旧版」那条清理残留后重跑 |
 | improved 编译卡在 `prepare*RuntimeAssets` / 报 `Unable to download runtime module ...` | 构建机连 `github.com` Release 下载模块失败，或 catalog 里的 sha256/size 与线上文件不一致（仅 improved 树含 0013 此任务，4.4 patched 树没有） | 任务会重试 3 次并校验 size + SHA-256；网络问题重跑即可。临时不预置可加 `-PtvRuntimeBundle=false`（APK 里没有 modules，安装时退回联网下载） |
 | **`:app:prepareLeanbackReleaseRuntimeAssets` 报 `Could not find method isValid() for arguments [.../-runtime-python-arm64_v8a.apk, 39135305, 93c8a08b...] on task ... of type com.fongmi.gradle.PrepareRuntimeAssetsTask`（`AbstractDynamicObject$CustomMessageMissingMethodException`，build_log_15）** | `PrepareRuntimeAssetsTask.groovy` 把 `isValid` / `digest` / `download` / `open` 写成了 `private`，却在 `@TaskAction` 的 `module.artifacts.each { ... }` 闭包里调用；Gradle 装饰过的 Task 走 `AbstractDynamicObject` 动态分派，**只认 public 方法**，闭包里看不到 private。日志里缓存路径/大小/hash 都对得上（`115-runtime-python-arm64_v8a.apk`），说明 catalog 解析、任务注册、下载校验逻辑都没问题 | 0013 已改：`isValid` / `digest` / `download` / `open` 与 `MAX_REDIRECTS` / `ATTEMPTS` 全部改为 public（`static boolean isValid(...)` 等），并重新生成 `patches/improved/0013-offline-runtime-modules.patch` 与 `src-improved/` 里的同名文件。覆盖仓库里的 `src-improved/buildSrc/.../PrepareRuntimeAssetsTask.groovy` 与 `patches/improved/0013-*.patch` 后重跑 |
+| **干净的 clean 树在 `:buildSrc:compileGroovy` 就失败：`Could not resolve org.apache.commons:commons-compress:1.28.0` → `Could not GET .../commons-compress-1.28.0.pom` → `Received status code 429 from server: Too Many Requests`，20 秒结束，improved/patched 两步完全没跑（build_log_16）** | GitHub 托管 runner 共享出口 IP 访问 `repo.maven.apache.org`（Maven Central）被限流，属于**网络瞬时错误**，与补丁/源码无关（同一套源码在 build_log_15 里 clean 编译成功 5m40s）。此时 `setup-java` 的 gradle 缓存未命中，需要现场下载 commons-compress 的 pom | 工作流新增第 9 步「写入 Gradle 重试辅助脚本」：clean/improved/patched 编译改为经 `run_gradle` 调用 gradlew，只有日志出现 `status code 429/5xx`、`Could not GET`、`Could not resolve`、`Read timed out`、`Connection reset` 等下载类错误才重试（最多 3 次，退避 30s/60s），真正的编译错误立刻失败不重试。遇到此报错直接 **Re-run failed jobs** 也能过；修好 0013 后的目标仍是让 clean/improved/patched 三步连续跑完 |
 | improved 包比 clean 大约多 130–163MB / 构建下载约 293MB | 0013 离线释放把 python/nodejs/quickjs/thunder/mpv/ocr/silero 七个模块 APK 内置进 improved 的 assets（按 ABI 分包：armeabi-v7a 约 130.4MB、arm64-v8a 约 162.7MB，合计约 293MB） | 预期行为；`tvRuntimeBundle=false` 可关闭，`bdj` 与 `newpipe` 未内置仍走联网下载。模块本身要求 Android 7.0+（catalog `minSdk:24`），故只放进原版改进版（minSdk 24），4.4 版不预置 |
 | 发布 job 报 `403 Resource not accessible by integration` 或 `GitHub Releases` 无权限 | 仓库默认 token 权限是只读，`GITHUB_TOKEN` 没拿到 `contents: write` | 仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions** 后重跑 |
 | Release 里没有 `patched-*.apk` / `improved-*.apk` / `clean-*.apk` 或发布 job 报「没有 xxx-*.apk，无法发布」 | 对应构建失败或未产出 APK（发布 job 依赖 build 成功） | 先修构建；发布 job 在 build 失败时本来就不会跑，只有产物缺失才会触发这条硬校验（三组各至少 1 个） |
@@ -335,7 +336,7 @@ Artifacts 要登录 GitHub 才能下、30 天过期。要让别人直接点链�
 
 ## 五、工作流的步骤
 
-`build` job（16 步）：
+`build` job（17 步）：
 
 ```
  1  检出本仓库
@@ -346,14 +347,15 @@ Artifacts 要登录 GitHub 才能下、30 天过期。要让别人直接点链�
  6  设置 JDK 21
  7  安装 Android SDK 组件     （不用 setup-android，platform 4 级 fallback + 软链）
  8  生成 local.properties 与签名（三棵树都写）
- 9  编译 clean
-10  编译 improved             （按 ABI 跑两轮 -PtvRuntimeBundleAbi，产物暂存 improved-stage/）
-11  编译 patched（4.4）       （单轮，不预置模块）
-12  收集 APK                  （clean 取 build-clean，improved 取 improved-stage，patched 取 build-patched，加前缀防重名）
-13  上传 clean 产物            → artifact apk-clean-<run>
-14  上传 improved 产物         → artifact apk-improved-<run>
-15  上传 patched 产物          → artifact apk-patched-<run>
-16  失败时上传日志
+ 9  写入 Gradle 重试辅助脚本   （生成 run_gradle：只在 429/5xx/超时等下载类网络错误时重试 3 次，退避 30s/60s）
+10  编译 clean
+11  编译 improved             （按 ABI 跑两轮 -PtvRuntimeBundleAbi，产物暂存 improved-stage/）
+12  编译 patched（4.4）       （单轮，不预置模块）
+13  收集 APK                  （clean 取 build-clean，improved 取 improved-stage，patched 取 build-patched，加前缀防重名）
+14  上传 clean 产物            → artifact apk-clean-<run>
+15  上传 improved 产物         → artifact apk-improved-<run>
+16  上传 patched 产物          → artifact apk-patched-<run>
+17  失败时上传日志
 ```
 
 `release` job（4 步，`needs: build`，仅在 `v*` 标签或 `workflow_dispatch` 填了 `release_tag` 且 `build_type=release` 时运行，`contents: write`）：
@@ -365,7 +367,7 @@ Artifacts 要登录 GitHub 才能下、30 天过期。要让别人直接点链�
  4  创建 / 更新 GitHub Release （gh release create，已存在则 upload --clobber + edit notes）
 ```
 
-第 9/10/11 步用 `--no-daemon --no-configuration-cache --stacktrace`。
+第 10/11/12 步经 `run_gradle` 调用 gradlew，参数都是 `--no-daemon --no-configuration-cache --stacktrace`；遇到 HTTP 429/5xx、`Could not GET`、`Could not resolve`、超时/连接重置这类依赖下载瞬时错误会自动重试（最多 3 次，退避 30s、60s），真正的编译错误不重试、直接失败。
 
 两个容易写错的地方（已修正）：
 

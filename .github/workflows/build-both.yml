@@ -1,33 +1,35 @@
-name: Build All Variants (clean + improved + patched)
+name: Build OK影视 Android 4.4 (KitKat)
 
-# 一次构建产出三组 APK：
-#   clean   = 上游纯净源码，不打补丁（minSdk 24 / Java 21）
-#   improved= 上游原版 + 原版改进补丁 0011–0013（minSdk 24 / Java 21）
-#             原版基础上的改进：电视版触摸滑动不回弹、按钮单击即触发、
-#             运行时模块签名校验修复、7 个运行时模块离线释放
-#   patched = 上游原版 + Android 4.4 兼容补丁 0001–0010（minSdk 19 / Java 17）
-#             4.4 兼容版不包含 0011–0013 改进
+# 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
+# 现场拉取固定提交并应用 patches/kitkat 下的 4 个补丁（0001-0003 Android 4.4 兼容；
+# 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储），
+# 构建并（在打标签或指定 release_tag 时）发布 APK。
 #
-# 仓库结构两种都支持：
-#   A) 只放 patches/ + .github/           -> 工作流现场从上游 clone，再按分组打补丁
-#   B) 再放源码树                          -> 直接用本地源码树（免下载、结果可复现）
-#      src-clean/    = 上游原版
-#      src-improved/ = 原版 + patches/improved（0011–0013）
-#      src-patched/  = 原版 + patches/kitkat（0001–0010）
+# 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
+# 改造范围: 仅 Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
+#           修复 API 21+ 运行期调用），不包含任何功能改进或 UI 改动。
 #
-# 发布（GitHub Releases，公开下载）触发方式，二者任一：
+# 触发发布（二选一）：
 #   1) 推送 v* 标签：git tag v1.0.0 && git push origin v1.0.0
-#   2) Actions → Run workflow，build_type=release，release_tag 填 v1.0.0
-# 构建成功后由 release job 把 4+4+4 个 APK 挂到 Release（带 sha256、签名指纹、GPLv3 源码说明）。
-# push main / pull_request 只构建不发布。
+#   2) Actions -> Run workflow，build_type=release，release_tag 填 v1.0.0
+# 构建成功后 release job 会把 APK 与 SHA256SUMS.txt 挂到 GitHub Release。
+# 只 push main / pull_request 时只构建、不发布。
 
 on:
   workflow_dispatch:
     inputs:
-      flavors:
-        description: '要构建的 flavor（逗号分隔：leanback,mobile）'
+      modes:
+        description: '要构建的形态（逗号分隔：leanback,mobile）'
         required: true
         default: 'leanback,mobile'
+      apis:
+        description: '要构建的 api flavor（逗号分隔：java,python）'
+        required: true
+        default: 'java,python'
+      abis:
+        description: '要构建的 ABI（逗号分隔：armeabi_v7a,arm64_v8a,x86）'
+        required: true
+        default: 'armeabi_v7a,arm64_v8a'
       build_type:
         description: '构建类型'
         required: true
@@ -47,322 +49,90 @@ permissions:
   contents: read
 
 env:
-  UPSTREAM_REPO: FongMi/TV
-  UPSTREAM_REF: release
-  # 补丁（kitkat 0001–0010 + improved 0011–0013）是针对这个快照提交生成并验证的，回退 clone 必须钉死到它，
-  # 不能用会漂移的 release HEAD：2026-12-21 上游把 release 推到 633bc82a（新增 newpipe/other/scripts/website
-  # 目录、改动了 app/build.gradle / OkHttpStreamClient / SocketHttpStreamServer / libs.versions.toml），
-  # 0001 的 4 个 hunk 全部 apply failed。9d41f2e0 是上一轮 CI 实测 0001–0008 零 fuzz 通过的同一份上游。
-  UPSTREAM_COMMIT: 9d41f2e0c803c1ebf03e5b1fb6f9b0dd9245ac50
-  # compileSdk / targetSdk 均为 37，buildTools 37.0.0（三棵树相同）
-  SDK_PLATFORM: 'platforms;android-37'
-  SDK_BUILD_TOOLS: 'build-tools;37.0.0'
+  UPSTREAM_REPO: okcaptain/TV
+  # 补丁针对此快照生成并验证，必须钉死提交，避免上游 release HEAD 漂移后 apply 失败。
+  UPSTREAM_COMMIT: 2362d6845f4b91b7846b5cd77f947cd5884e0894
+  UPSTREAM_VERSION: '2.5.8'
+  SDK_PLATFORM: 'platforms;android-35'
+  # AGP 8.5 默认使用 build-tools 34.0.0，同时安装 35.0.0 备用。
+  SDK_BUILD_TOOLS: 'build-tools;34.0.0 build-tools;35.0.0'
+  BUILD_TOOLS_VERSION: '35.0.0'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
 
     steps:
-      # ---------- 0. 检出本仓库（补丁 + 可能自带的源码树） ----------
-      - name: 检出本仓库
+      # ---------- 0. 检出本仓库（补丁 + 工作流） ----------
+      - name: 检出补丁仓库
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      # ---------- 1. 准备三份源码（clean 原版 / improved 原版改进 / patched 4.4） ----------
-      # 关键教训：不能只用 `-f src-clean/app/build.gradle` 判断源码树是否可用。
-      # 之前就是只判这一个文件，结果仓库里的 src-clean/ 缺 settings.gradle 与 gradle/libs.versions.toml
-      # （多半是 `.gitignore` 的 `*.properties` / 目录裁剪把它们漏掉了），
-      # 判定「自带可用」→ 复制 → 等到第 6 步 grep 才报 No such file → 一次都没编译就挂掉。
-      # 现在：先做结构完整性检查，缺任意关键文件就自动回退到从上游 clone，并在日志里说清原因。
-      - name: 准备 clean 源码
+      # ---------- 1. 拉取 OK影视 上游并打补丁 ----------
+      - name: 拉取 OK影视并应用 Android 4.4 补丁
         run: |
           set -euo pipefail
-
-          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
-          missing_in() {
-            local dir="$1"
-            local miss=""
-            for f in $REQUIRED; do
-              [ -e "$dir/$f" ] || miss="$miss $f"
-            done
-            echo "$miss"
-          }
-
-          USE_LOCAL=0
-          if [ -d src-clean ]; then
-            MISS=$(missing_in src-clean)
-            if [ -z "$MISS" ]; then
-              echo "src-clean/ 结构完整，使用仓库自带源码树"
-              USE_LOCAL=1
-            else
-              echo "!! src-clean/ 结构不完整，缺少:$MISS"
-              echo "!! 自动回退：从 ${UPSTREAM_REPO}@${UPSTREAM_REF} 现场 clone"
-            fi
+          WORK="$GITHUB_WORKSPACE/build"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          git -C "$WORK" init -q
+          git -C "$WORK" remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+          if git -C "$WORK" fetch -q --depth 1 origin "${UPSTREAM_COMMIT}"; then
+            git -C "$WORK" checkout -q FETCH_HEAD
+            echo "上游检出完成（git）：$(git -C "$WORK" log -1 --format='%H %s')"
           else
-            echo "仓库无 src-clean/，从 ${UPSTREAM_REPO}@${UPSTREAM_REF} 拉取"
+            echo "!! git fetch 失败，改用 codeload tarball"
+            curl -fsSL --retry 3 --retry-delay 5 -o /tmp/upstream.tar.gz \
+              "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${UPSTREAM_COMMIT}"
+            rm -rf "$WORK"
+            mkdir -p "$WORK"
+            tar -xzf /tmp/upstream.tar.gz -C "$WORK" --strip-components=1
+            echo "上游检出完成（tarball）：${UPSTREAM_COMMIT}"
           fi
 
-          if [ "$USE_LOCAL" = "1" ]; then
-            cp -r src-clean build-clean
-          else
-            echo "回退拉取：${UPSTREAM_REPO}@${UPSTREAM_COMMIT}（补丁对应的快照提交，不用会漂移的 ${UPSTREAM_REF} HEAD）"
-            rm -rf build-clean
-            mkdir -p build-clean
-            git -C build-clean init -q
-            git -C build-clean remote add origin "https://github.com/${UPSTREAM_REPO}.git"
-            if git -C build-clean fetch -q --depth 1 origin "${UPSTREAM_COMMIT}"; then
-              git -C build-clean checkout -q FETCH_HEAD
-              echo "上游检出完成（git）：$(git -C build-clean log -1 --format='%H %s')"
-            else
-              echo "!! 按提交号 git fetch 失败，改用 codeload tarball"
-              curl -fsSL --retry 3 --retry-delay 5 -o /tmp/upstream.tar.gz \
-                "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${UPSTREAM_COMMIT}"
-              rm -rf build-clean
-              mkdir -p build-clean
-              tar -xzf /tmp/upstream.tar.gz -C build-clean --strip-components=1
-              echo "上游检出完成（tarball）：${UPSTREAM_COMMIT}"
-            fi
-            # 兜底：上游若把 minSdk 提到 24 以外，这里不强行改，只报告，由后续版本校验拦截。
-          fi
-
-          # 回退路径的结构防呆：拉到的快照必须含这些文件，否则后面会以更误导的方式失败
-          MISS2=$(missing_in build-clean)
-          if [ -n "$MISS2" ]; then
-            echo "!! build-clean 仍缺关键文件:$MISS2"
-            exit 1
-          fi
-
-          echo "=== 最终 build-clean 顶层 ==="
-          ls -a build-clean
-
-      - name: 准备 patched 源码并打补丁
-        run: |
-          set -euo pipefail
-
-          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
-          missing_in() {
-            local dir="$1"
-            local miss=""
-            for f in $REQUIRED; do
-              [ -e "$dir/$f" ] || miss="$miss $f"
-            done
-            echo "$miss"
-          }
-
-          USE_LOCAL=0
-          if [ -d src-patched ]; then
-            MISS=$(missing_in src-patched)
-            if [ -z "$MISS" ]; then
-              echo "src-patched/ 结构完整，使用仓库自带源码树（已含补丁）"
-              USE_LOCAL=1
-            else
-              echo "!! src-patched/ 结构不完整，缺少:$MISS"
-              echo "!! 自动回退：复制 build-clean 后逐条打补丁"
-            fi
-          else
-            echo "仓库无 src-patched/，从 clean 复制一份再逐条打补丁"
-          fi
-
-          if [ "$USE_LOCAL" = "1" ]; then
-            cp -r src-patched build-patched
-            echo "自带补丁版本（原版 + kitkat 0001–0010），跳过 git apply"
-            ls -a build-patched
-            exit 0
-          fi
-
-          cp -r build-clean build-patched
-          cd build-patched
-
-          shopt -s nullglob
-          files=(../patches/kitkat/*.patch)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "!! 找不到 patches/kitkat/*.patch，patched 将与 clean 完全一致"
-            exit 1
-          fi
-          echo "补丁目录 ../patches/kitkat（Android 4.4 兼容补丁 0001–0010），共 ${#files[@]} 个"
-          for f in "${files[@]}"; do
-            echo "==============================================="
-            echo ">>> git apply --check $(basename "$f")"
-            # 必须显式 -c core.autocrlf=false：
-            # 若 runner 上开着 autocrlf，git apply 会把打出 CRLF，补丁上下文与实际文件行尾不一致，
-            # 后续补丁（0002 改的是 0001 之后的文件）就会 apply 失败，而且报错位置很误导。
-            git -c core.autocrlf=false apply --check "$f"
-            echo ">>> git apply $(basename "$f")"
-            git -c core.autocrlf=false apply "$f"
+          REQUIRED="settings.gradle build.gradle gradle.properties gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
+          for f in $REQUIRED; do
+            [ -e "$WORK/$f" ] || { echo "!! 上游缺少关键文件 $f"; exit 1; }
           done
 
-          echo "=== 检查残留 ==="
-          if find . \( -name '*.rej' -o -name '*.orig' \) -print | grep -q .; then
-            echo "补丁产生了 .rej/.orig，中止"
-            find . \( -name '*.rej' -o -name '*.orig' \) -print
-            exit 1
-          fi
-          echo "全部补丁应用完成，无残留"
-
-      - name: 准备 improved 源码并打补丁
-        run: |
-          set -euo pipefail
-
-          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
-          missing_in() {
-            local dir="$1"
-            local miss=""
-            for f in $REQUIRED; do
-              [ -e "$dir/$f" ] || miss="$miss $f"
-            done
-            echo "$miss"
-          }
-
-          USE_LOCAL=0
-          if [ -d src-improved ]; then
-            MISS=$(missing_in src-improved)
-            if [ -z "$MISS" ]; then
-              echo "src-improved/ 结构完整，使用仓库自带源码树（原版 + improved 0011–0013）"
-              USE_LOCAL=1
-            else
-              echo "!! src-improved/ 结构不完整，缺少:$MISS"
-              echo "!! 自动回退：复制 build-clean（原版）后逐条打 patches/improved 补丁"
-            fi
-          else
-            echo "仓库无 src-improved/，从 build-clean（原版）复制一份再逐条打 patches/improved 补丁"
-          fi
-
-          if [ "$USE_LOCAL" = "1" ]; then
-            cp -r src-improved build-improved
-            echo "自带改进版本，跳过 git apply"
-            ls -a build-improved
-            exit 0
-          fi
-
-          cp -r build-clean build-improved
-          cd build-improved
-
-          shopt -s nullglob
-          files=(../patches/improved/*.patch)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "!! 找不到 patches/improved/*.patch，improved 将与 clean 完全一致"
-            exit 1
-          fi
-          echo "补丁目录 ../patches/improved（原版改进补丁 0011–0013），共 ${#files[@]} 个"
-          for f in "${files[@]}"; do
-            echo "==============================================="
-            echo ">>> git apply --check $(basename "$f")"
-            git -c core.autocrlf=false apply --check "$f"
-            echo ">>> git apply $(basename "$f")"
-            git -c core.autocrlf=false apply "$f"
+          cd "$WORK"
+          for P in "$GITHUB_WORKSPACE"/patches/kitkat/*.patch; do
+            echo ">>> git apply $(basename "$P")"
+            git apply --whitespace=nowarn "$P"
           done
 
-          echo "=== 检查残留 ==="
-          if find . \( -name '*.rej' -o -name '*.orig' \) -print | grep -q .; then
-            echo "补丁产生了 .rej/.orig，中止"
-            find . \( -name '*.rej' -o -name '*.orig' \) -print
-            exit 1
-          fi
-          echo "全部补丁应用完成，无残留"
-
-      - name: 核对三份源码版本
-        run: |
-          set -euo pipefail
-
-          # 先做结构自检：把缺失文件一次性列全，而不是等 grep 一条条报 No such file。
-          REQUIRED="settings.gradle build.gradle gradle.properties gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
-          FAILED=0
-          for d in build-clean build-improved build-patched; do
-            MISS=""
-            for f in $REQUIRED; do
-              [ -e "$d/$f" ] || MISS="$MISS $f"
-            done
-            if [ -n "$MISS" ]; then
-              echo "##[error] $d 缺少关键文件:$MISS"
-              echo "--- $d 顶层实际内容 ---"
-              ls -a "$d" || true
-              FAILED=1
-            fi
+          echo "=== 补丁应用完成，开始结构校验 ==="
+          for m in app catvod hook tvbus zlive quickjs thunder youtube jianpian forcetech ijkplayer pyramid; do
+            grep -q 'minSdk 19' "$m/build.gradle" || { echo "!! $m/build.gradle 的 minSdk 不是 19"; exit 1; }
           done
-          if [ "$FAILED" = "1" ]; then
-            echo "源码树不完整，终止（说明打包/推送时丢了文件；工作流会在下一步自动回退的上游 clone 路径重试）"
-            exit 1
+          if grep -R -E '(fillColor|strokeColor)="@|android:tint="@' app/src --include=*.xml; then
+            echo "!! 仍存在引用颜色的 vector drawable，API 19 上可能显示为黑块"; exit 1
           fi
-
-          for d in build-clean build-improved build-patched; do
-            echo "===== $d ====="
-            grep -nE 'versionCode|versionName' "$d/app/build.gradle" | head -2 || true
-            grep -nE '^(minSdk|compileSdk|targetSdk|buildTools) ' "$d/gradle/libs.versions.toml" || true
-            grep -nE 'sourceCompatibility|targetCompatibility' "$d/app/build.gradle" | head -2 || true
-            grep -nE '^include ' "$d/settings.gradle" || true
-          done
-          # 差异条目数（diff -rq 口径，含 "Only in" 增删文件条目；--exclude=.gitignore
-          # 是为了兼容仓库里旧版源码树仍带 .gitignore 的情况，避免误报 +1）。
-          # 两组补丁各自独立从原版（clean）出发，互不叠加：
-          #
-          # 一、clean ↔ patched（Android 4.4 兼容补丁 kitkat 0001–0010）= 177
-          #   0001(41) + 0002(6) + 0003(3) + 0004(5) + 0005(5) + 0006(4) + 0007(17) + 0008(1) + 0009(111) + 0010(1) 有大量重叠：
-          #   0003 的 3 文件、0004 的 5 个 build.gradle、0005 的 OkHttp.java 已被 0001 改过；
-          #   0005 另有 4 个 Java 新差异、0006 的 ConfigDao.java 为新差异（3 个 Timeshift*.java 已被 0001 改过）；
-          #   0007 的 17 文件里 11 个已被前序补丁改过，6 个为新差异
-          #   （AppDatabase / CustomWallView / BaseSideSheetDialog / ModuleUtil / PermissionUtil / ModuleFragment）；
-          #   0008 只改 ArtworkBitmapLoader（已被 0001 改过），不新增；
-          #   0009 改 app/src/{main,mobile,leanback}/res 下 111 个 vector drawable（其中
-          #   ic_browse_keep_filled.xml 已是 0001 新增的 "Only in" 条目，不新增条目，故净增 110 条）；
-          #   0010 改 mobile flavor 的 ScanActivity.java（前序补丁未触碰，新差异 +1）；
-          #   另有 5 条 "Only in"：0001 搬包 4 条（java: androidx、player: Timeshift*.java ×3）
-          #   + 0001 新增 drawable ic_browse_keep_filled.xml 1 条。
-          #   177 = 5 条 Only in + 172 条 differ。
-          #
-          # 二、clean ↔ improved（原版改进补丁 improved 0011–0013）= 58
-          #   0011 改 53 个文件（48 个 leanback 布局 + styles.xml + CustomVerticalGridView.java
-          #   + CustomLiveListView.java + activity_home.xml + activity_file.xml，相对原版全部 differ → 53）；
-          #   0012 改 catvod 的 RuntimeModule.java（+1 differ）；
-          #   0013 改 app/build.gradle（+1 differ）、RuntimeInstaller.java（+1 differ），并新增
-          #   buildSrc/.../PrepareRuntimeAssetsTask.groovy 与 app/src/main/assets/runtime 目录（"Only in" +2）。
-          #   58 = 53 + 1 + 1 + 1 + 2 = 2 条 Only in + 56 条 differ。
-          # 注：diff -rq 发现差异时退出码为 1，脚本开了 pipefail，所以必须 `|| true` 再接 wc，
-          # 否则会拼出 "177\n0" 这种假值。
-          # 这里只做提示不 exit：补丁漏应用的硬性拦截由前面 `git apply` 的 set -e 负责，
-          # 再叠一层 exit 反而会在上游 release 分支有无关改动时误伤。
-          DIFFP=$({ diff -rq --exclude=.gitignore build-clean build-patched 2>/dev/null || true; } | wc -l | tr -d '[:space:]')
-          echo "===== clean ↔ patched 差异条目数 = $DIFFP（期望 177）====="
-          if [ "$DIFFP" != "177" ]; then
-            echo "##[warning] clean ↔ patched 差异条目数为 $DIFFP，与期望的 177 不符，请核对 kitkat 补丁是否全部应用"
-          fi
-          DIFFI=$({ diff -rq --exclude=.gitignore build-clean build-improved 2>/dev/null || true; } | wc -l | tr -d '[:space:]')
-          echo "===== clean ↔ improved 差异条目数 = $DIFFI（期望 58）====="
-          if [ "$DIFFI" != "58" ]; then
-            echo "##[warning] clean ↔ improved 差异条目数为 $DIFFI，与期望的 58 不符，请核对 improved 补丁是否全部应用"
-          fi
-
-          # 硬校验：minSdk 必须是 clean=24 / improved=24 / patched=19，防呆
-          CL=$(grep -E '^minSdk ' build-clean/gradle/libs.versions.toml | grep -oE '"[0-9]+"' | tr -d '"')
-          IM=$(grep -E '^minSdk ' build-improved/gradle/libs.versions.toml | grep -oE '"[0-9]+"' | tr -d '"')
-          PT=$(grep -E '^minSdk ' build-patched/gradle/libs.versions.toml | grep -oE '"[0-9]+"' | tr -d '"')
-          echo "clean.minSdk=$CL  improved.minSdk=$IM  patched.minSdk=$PT"
-          [ "$CL" = "24" ] || { echo "clean minSdk 应为 24，实为 $CL"; exit 1; }
-          [ "$IM" = "24" ] || { echo "improved（原版改进）minSdk 应为 24，实为 $IM"; exit 1; }
-          [ "$PT" = "19" ] || { echo "patched（4.4 版）minSdk 应为 19，实为 $PT"; exit 1; }
-
-          # 硬校验：0011–0013 改进只能出现在 improved 树，4.4 patched 树不得包含
-          [ -f build-improved/app/src/main/assets/runtime/catalog.json ] || { echo "improved 树缺少离线模块 catalog（0013 未应用）"; exit 1; }
-          [ -f build-improved/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy ] || { echo "improved 树缺少 PrepareRuntimeAssetsTask（0013 未应用）"; exit 1; }
-          [ ! -e build-patched/app/src/main/assets/runtime/catalog.json ] || { echo "4.4 patched 树不应包含 0013 离线模块（改动用错了基线）"; exit 1; }
-          [ ! -e build-patched/buildSrc/src/main/groovy/com/fongmi/gradle/PrepareRuntimeAssetsTask.groovy ] || { echo "4.4 patched 树不应包含 0013 离线模块任务（改动用错了基线）"; exit 1; }
+          grep -q "media3Version = '1.4.1'" build.gradle || { echo "!! media3Version 应为 1.4.1"; exit 1; }
+          grep -q "okhttpVersion = '3.12.13'" build.gradle || { echo "!! okhttpVersion 应为 3.12.13"; exit 1; }
+          grep -q "appcompat:1.6.1" app/build.gradle || { echo "!! appcompat 应为 1.6.1"; exit 1; }
+          grep -q "permissionx:1.7.0" app/build.gradle || { echo "!! permissionx 应为 1.7.0"; exit 1; }
+          test -f app/src/leanback/java/com/fongmi/android/tv/receiver/NetworkCallbackCompat.java
+          # 0004: 去掉应用自更新（Updater 及其下载/安装逻辑）+ 电视版本地接口选文件
+          test ! -f app/src/leanback/java/com/fongmi/android/tv/Updater.java || { echo "!! 0004 未移除 leanback Updater"; exit 1; }
+          test ! -f app/src/mobile/java/com/fongmi/android/tv/Updater.java || { echo "!! 0004 未移除 mobile Updater"; exit 1; }
+          grep -q "MANAGE_EXTERNAL_STORAGE" app/src/main/AndroidManifest.xml || { echo "!! 缺少 MANAGE_EXTERNAL_STORAGE"; exit 1; }
+          grep -q "REQUEST_PICK_CONFIG" app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java || { echo "!! 缺少本地接口文件选择入口"; exit 1; }
+          grep -q 'android:id="@+id/choose"' app/src/leanback/res/layout/dialog_config.xml || { echo "!! 电视版配置对话框缺少选文件按钮"; exit 1; }
+          echo "结构校验通过"
 
       # ---------- 2. JDK ----------
-      # 上游 clean / improved 树用 Java 21（sourceCompatibility VERSION_21 + gradle-daemon-jvm toolchainVersion=21），
-      # patched（4.4）树被补丁降到 17。用 JDK 21 可以同时满足三边（17 目标在 21 上可编）。
-      - name: 设置 JDK 21
+      # AGP 8.5 + Gradle 8.8 使用 JDK 17（compileSdk 35）。
+      - name: 设置 JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
           cache: gradle
 
       # ---------- 3. Android SDK ----------
-      # 关键修正：不使用 android-actions/setup-android。
-      # 它默认 packages 含 "tools"，而这个包在新版 SDK 仓库里已不存在，
-      # 会报 "Warning: Failed to find package 'tools'" 然后 exit 1。
-      # 这里用 runner 自带的 sdkmanager，只装真正需要的包。
       - name: 安装 Android SDK 组件
         run: |
           set -euo pipefail
@@ -382,91 +152,62 @@ jobs:
           "$SDKMANAGER" --version
 
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-
-          # build-tools 与 platform-tools 是 stable 通道，必有
-          "$SDKMANAGER" --install "${SDK_BUILD_TOOLS}" "platform-tools"
-
-          # platform 需容错：google 仓库里 API 37 的目录名是 android-37.0 / 37.1 / 37.2，
-          # 裸 android-37 大概率不存在。逐个尝试，装到哪个就把哪个软链成 android-37。
-          INSTALLED=""
-          for p in "${SDK_PLATFORM}" "platforms;android-37.0" "platforms;android-37.1" "platforms;android-37.2"; do
-            echo "----- 尝试 $p -----"
-            if "$SDKMANAGER" --install "$p" > /dev/null 2>&1; then
-              INSTALLED="${p#platforms;}"
-              echo "OK: $p"
-              break
-            fi
-            echo "失败：$p"
-          done
-
-          if [ -z "$INSTALLED" ]; then
-            echo "所有 platform 候选都装不上，已有平台："
-            ls -1 "$BASE/platforms" 2>/dev/null || true
-            exit 1
-          fi
-
-          if [ "$INSTALLED" != "android-37" ]; then
-            if [ -d "$BASE/platforms/$INSTALLED" ]; then
-              rm -rf "$BASE/platforms/android-37"
-              ln -sfn "$BASE/platforms/$INSTALLED" "$BASE/platforms/android-37"
-              echo "已把 $INSTALLED 链接为 android-37"
-            fi
-          fi
+          # shellcheck disable=SC2086
+          "$SDKMANAGER" --install "${SDK_PLATFORM}" ${SDK_BUILD_TOOLS} "platform-tools"
 
           echo "=== platforms ==="
           ls -1 "$BASE/platforms" || true
           echo "=== build-tools ==="
           ls -1 "$BASE/build-tools" || true
-
-          # 传给后续步骤
           echo "ANDROID_SDK_ROOT=$BASE" >> "$GITHUB_ENV"
 
-      # ---------- 4. local.properties + 签名 ----------
-      # app/build.gradle 用 rootProject.file('local.properties').withInputStream { ... } 无条件读取，
-      # 文件缺失会在配置阶段抛 FileNotFoundException。必须给三棵树都写。
-      # 签名字段名严格对齐 app/build.gradle：storeFile / keyAlias / storePassword（keyPassword 复用同一值）。
+      # ---------- 4. local.properties 与签名 ----------
+      # 补丁 0001 让 app/build.gradle 从 local.properties 读取 storeFile/keyAlias/storePassword，
+      # 有配置时 release 自动签名；没有配置时产出 unsigned release（本工作流总会生成签名）。
       - name: 生成 local.properties 与签名
         run: |
           set -euo pipefail
           SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          KS="$(pwd)/ci.jks"
+          KS="$GITHUB_WORKSPACE/ci.jks"
+          KEYPASS=""
 
           if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > ci.jks
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
             PASS="${KEYSTORE_PASSWORD}"
             ALIAS="${KEYSTORE_ALIAS:-ci}"
+            KEYPASS="${KEYSTORE_KEY_PASSWORD:-$PASS}"
             echo "使用仓库 Secrets 提供的签名（alias=$ALIAS）"
           else
-            PASS="ci123456"
+            PASS="$(openssl rand -hex 16)"
             ALIAS="ci"
             keytool -genkeypair -v \
-              -keystore ci.jks -storepass "$PASS" -keypass "$PASS" \
+              -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
               -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 36500 \
               -dname "CN=CI, OU=CI, O=CI, L=CI, S=CI, C=CN" > /dev/null 2>&1
-            echo "用临时自签 CI 签名（每次构建都不同，覆盖安装会失败，仅保证包可安装）"
+            echo "未配置 KEYSTORE_BASE64，使用临时自签 CI 签名（仅保证包可安装，签名每次不同，覆盖安装会失败）"
           fi
 
-          for d in build-clean build-improved build-patched; do
-            {
-              echo "sdk.dir=$SDK_DIR"
-              echo "storeFile=$KS"
-              echo "keyAlias=$ALIAS"
-              echo "storePassword=$PASS"
-            } > "$d/local.properties"
-            echo "--- $d/local.properties ---"
-            sed 's/\(storePassword=\).*/\1***/' "$d/local.properties"
-          done
+          {
+            echo "sdk.dir=$SDK_DIR"
+            echo "storeFile=$KS"
+            echo "keyAlias=$ALIAS"
+            echo "storePassword=$PASS"
+            if [ -n "$KEYPASS" ] && [ "$KEYPASS" != "$PASS" ]; then
+              echo "keyPassword=$KEYPASS"
+            fi
+          } > "$GITHUB_WORKSPACE/build/local.properties"
+
+          echo "--- local.properties（密码已脱敏）---"
+          sed -E 's/(storePassword=|keyPassword=).*/\1***/' "$GITHUB_WORKSPACE/build/local.properties"
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
 
-      # ---------- 4.5 Gradle 重试辅助脚本 ----------
-      # build_log_16：干净的 clean 树在 :buildSrc:compileGroovy 解析 commons-compress:1.28.0 时
-      # 被 repo.maven.apache.org 返回 HTTP 429 Too Many Requests（GitHub runner 共享出口 IP 被限流），
-      # 属于网络瞬时错误，与代码/补丁无关。这里生成一个 run_gradle 包装函数：
-      # 只有日志出现下载/依赖解析类网络错误（429/5xx、Could not GET/Resolve、超时、连接重置）才重试，
-      # 最多 3 次、退避 30s/60s；真正的编译/测试失败立刻原样退出，不浪费重试。
+      # ---------- 5. Gradle 网络重试包装 ----------
+      # 依赖下载遇到 429/5xx/超时等瞬时错误最多重试 3 次（退避 30s/60s）；
+      # 真正的编译错误不会重试。
       - name: 写入 Gradle 重试辅助脚本
         run: |
           cat > "$GITHUB_WORKSPACE/ci-gradle.sh" <<'SH'
@@ -499,358 +240,185 @@ jobs:
             done
           }
           SH
-          chmod +x "$GITHUB_WORKSPACE/ci-gradle.sh"
-          echo "已写入 $GITHUB_WORKSPACE/ci-gradle.sh"
 
-      # ---------- 5/6. 编译 ----------
-      # splits.abi 里 universalApk=false，一次 assemble<Flavor><Type> 会同时产出
-      # arm64-v8a 与 armeabi-v7a 两个 APK（由 AbiApkPackaging 重命名为 <device>-<abi>.apk）。
-      #
-      # 两点注意（都踩过）：
-      # 1) 不要用 -Dorg.gradle.jvmargs 覆盖。上游 gradle.properties 里的 jvmargs 带
-      #    --add-exports jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED，覆盖会丢掉它，
-      #    buildSrc 的 Groovy 编译会因模块访问限制失败。这里改成只调大 Xmx、保留原参数。
-      # 2) 关闭 configuration cache 要用命令行开关 --no-configuration-cache，
-      #    -Dorg.gradle.configuration-cache=false 不是有效写法。
-      - name: 编译 clean（不打补丁）
+      # ---------- 6. 构建 ----------
+      - name: 构建 Android 4.4 兼容 APK
+        env:
+          MODE_INPUT: ${{ github.event.inputs.modes || 'leanback,mobile' }}
+          API_INPUT: ${{ github.event.inputs.apis || 'java,python' }}
+          ABI_INPUT: ${{ github.event.inputs.abis || 'armeabi_v7a,arm64_v8a' }}
+          TYPE_INPUT: ${{ github.event.inputs.build_type || 'release' }}
         run: |
           set -euo pipefail
-          FLAVORS="${{ inputs.flavors || 'leanback,mobile' }}"
-          TYPE="${{ inputs.build_type || 'release' }}"
-          cd build-clean
-          chmod +x gradlew
           source "$GITHUB_WORKSPACE/ci-gradle.sh"
+          cd "$GITHUB_WORKSPACE/build"
 
-          # 只把 -Xmx 调到 4g，其余参数（含 --add-exports）原样保留
-          sed -i 's/^-Xmx[0-9]*[mMgG]/-Xmx4g/' gradle.properties
-          sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
-          grep '^org.gradle.jvmargs' gradle.properties
+          TYPE_RAW="$(echo "$TYPE_INPUT" | tr '[:upper:]' '[:lower:]')"
+          case "$TYPE_RAW" in
+            release) TYPE_DIR="release"; TYPE_CAP="Release" ;;
+            debug)   TYPE_DIR="debug";   TYPE_CAP="Debug" ;;
+            *) echo "!! 未知 build_type=$TYPE_RAW"; exit 1 ;;
+          esac
 
-          TASKS=""
-          IFS=',' read -ra FLIST <<< "$FLAVORS"
-          for fl in "${FLIST[@]}"; do
-            fl=$(echo "$fl" | xargs)
-            [ -z "$fl" ] && continue
-            # leanback -> Leanback ; mobile -> Mobile
-            CAP="$(echo "${fl:0:1}" | tr '[:lower:]' '[:upper:]')${fl:1}"
-            TASKS="$TASKS assemble${CAP}${TYPE^}"
-          done
-          echo ">>> ./gradlew$TASKS"
-          run_gradle $TASKS \
-            --no-daemon \
-            --no-configuration-cache \
-            --stacktrace
+          IFS=',' read -ra MODES <<< "$MODE_INPUT"
+          IFS=',' read -ra APIS <<< "$API_INPUT"
+          IFS=',' read -ra ABIS <<< "$ABI_INPUT"
 
-      - name: 编译 improved（原版 + 0011–0013 改进）
-        run: |
-          set -euo pipefail
-          FLAVORS="${{ inputs.flavors || 'leanback,mobile' }}"
-          TYPE="${{ inputs.build_type || 'release' }}"
-          cd build-improved
-          chmod +x gradlew
-          source "$GITHUB_WORKSPACE/ci-gradle.sh"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          BUILT=0
 
-          sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
-          grep '^org.gradle.jvmargs' gradle.properties
+          for MODE in "${MODES[@]}"; do
+            MODE="$(echo "$MODE" | tr -d '[:space:]')"
+            case "$MODE" in
+              leanback) MODE_CAP="Leanback" ;;
+              mobile)   MODE_CAP="Mobile" ;;
+              *) echo "!! 未知 mode=$MODE"; exit 1 ;;
+            esac
+            for API in "${APIS[@]}"; do
+              API="$(echo "$API" | tr -d '[:space:]')"
+              case "$API" in
+                java)   API_CAP="Java" ;;
+                python) API_CAP="Python" ;;
+                *) echo "!! 未知 api=$API"; exit 1 ;;
+              esac
+              for ABI in "${ABIS[@]}"; do
+                ABI="$(echo "$ABI" | tr -d '[:space:]')"
+                case "$ABI" in
+                  armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
+                  arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
+                  x86)         ABI_CAP="X86" ;;
+                  *) echo "!! 未知 abi=$ABI"; exit 1 ;;
+                esac
 
-          TASKS=""
-          IFS=',' read -ra FLIST <<< "$FLAVORS"
-          for fl in "${FLIST[@]}"; do
-            fl=$(echo "$fl" | xargs)
-            [ -z "$fl" ] && continue
-            CAP="$(echo "${fl:0:1}" | tr '[:lower:]' '[:upper:]')${fl:1}"
-            TASKS="$TASKS assemble${CAP}${TYPE^}"
-          done
-
-          # 离线释放（0013）：7 个运行时模块 APK 按 ABI 分批打进主 APK（-PtvRuntimeBundleAbi），
-          # 让每个 split APK 只携带对应架构的模块，体积减半。
-          # 每次 gradle 调用都会产出两个 ABI 的 split APK（另一个 ABI 的包带的是本次预置的那套模块，
-          # 不能用），所以每轮只把本次 ABI 对应的产物暂存到 ../improved-stage；
-          # 第二轮增量构建会复用第一轮已编译的类，只重跑资源合并与打包签名。
-          STAGE="$PWD/../improved-stage"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          for ABI in arm64-v8a armeabi-v7a; do
-            echo ">>> ./gradlew$TASKS -PtvRuntimeBundleAbi=$ABI"
-            run_gradle $TASKS \
-              -PtvRuntimeBundleAbi="$ABI" \
-              --no-daemon \
-              --no-configuration-cache \
-              --stacktrace
-            for fl in "${FLIST[@]}"; do
-              fl=$(echo "$fl" | xargs)
-              [ -z "$fl" ] && continue
-              if [ "$TYPE" = "release" ]; then
-                NAME="${fl}-${ABI//-/_}.apk"
-              else
-                NAME="app-${fl}-${ABI}-${TYPE}.apk"
-              fi
-              FOUND=$(find app/build/outputs/apk -type f -name "$NAME" | head -1 || true)
-              if [ -z "$FOUND" ]; then
-                echo "!! 未找到产物 $NAME（ABI=$ABI flavor=$fl）"
-                exit 1
-              fi
-              cp "$FOUND" "$STAGE/$NAME"
-              echo "暂存 $NAME  ($(du -h "$FOUND" | cut -f1))"
+                VARIANT="${MODE_CAP}${API_CAP}${ABI_CAP}${TYPE_CAP}"
+                TASK=":app:assemble${VARIANT}"
+                echo "========== $TASK =========="
+                run_gradle "$TASK"
+                BUILT=$((BUILT + 1))
+              done
             done
           done
-          echo "=== improved-stage ==="
-          ls -la "$STAGE"
 
-      - name: 编译 patched（Android 4.4 兼容版，仅 0001–0010）
-        run: |
-          set -euo pipefail
-          FLAVORS="${{ inputs.flavors || 'leanback,mobile' }}"
-          TYPE="${{ inputs.build_type || 'release' }}"
-          cd build-patched
-          chmod +x gradlew
-          source "$GITHUB_WORKSPACE/ci-gradle.sh"
+          echo "=== 共构建 $BUILT 个变体，校验并收集产物 ==="
+          : > "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
 
-          sed -i 's/^org.gradle.jvmargs=-Xmx[0-9]*[mMgG]/org.gradle.jvmargs=-Xmx4g/' gradle.properties
-          grep '^org.gradle.jvmargs' gradle.properties
+          for MODE in "${MODES[@]}"; do
+            MODE="$(echo "$MODE" | tr -d '[:space:]')"
+            case "$MODE" in leanback) MODE_CAP="Leanback" ;; mobile) MODE_CAP="Mobile" ;; esac
+            for API in "${APIS[@]}"; do
+              API="$(echo "$API" | tr -d '[:space:]')"
+              case "$API" in java) API_CAP="Java" ;; python) API_CAP="Python" ;; esac
+              for ABI in "${ABIS[@]}"; do
+                ABI="$(echo "$ABI" | tr -d '[:space:]')"
+                case "$ABI" in
+                  armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
+                  arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
+                  x86)         ABI_CAP="X86" ;;
+                esac
+                VARIANT_DIR="${MODE}${API_CAP}${ABI_CAP}"
+                NAME="${MODE}-${API}-${ABI}.apk"
+                OUT="app/build/outputs/apk/${VARIANT_DIR}/${TYPE_DIR}/${NAME}"
+                if [ ! -f "$OUT" ]; then
+                  echo "!! 未找到产物 $OUT（variant=${MODE}${API_CAP}${ABI_CAP}）"
+                  exit 1
+                fi
 
-          TASKS=""
-          IFS=',' read -ra FLIST <<< "$FLAVORS"
-          for fl in "${FLIST[@]}"; do
-            fl=$(echo "$fl" | xargs)
-            [ -z "$fl" ] && continue
-            CAP="$(echo "${fl:0:1}" | tr '[:lower:]' '[:upper:]')${fl:1}"
-            TASKS="$TASKS assemble${CAP}${TYPE^}"
+                echo "----- 校验 $NAME -----"
+                AAPT2="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+                BADGING="$("$AAPT2" dump badging "$OUT")"
+                echo "$BADGING" | head -2
+                echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
+                echo "$BADGING" | grep -q "package: name='com.fongmi.android.tv'" || { echo "!! $NAME 包名不是 com.fongmi.android.tv"; exit 1; }
+                echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
+
+                if [ "$TYPE_DIR" = "release" ]; then
+                  APKSIGNER="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/apksigner"
+                  "$APKSIGNER" verify --verbose "$OUT" || { echo "!! $NAME 签名校验失败"; exit 1; }
+                fi
+
+                if [ "$TYPE_DIR" = "release" ]; then
+                  cp "$OUT" "$GITHUB_WORKSPACE/dist/$NAME"
+                else
+                  cp "$OUT" "$GITHUB_WORKSPACE/dist/debug-$NAME"
+                fi
+                (cd "$GITHUB_WORKSPACE/dist" && sha256sum "$([ "$TYPE_DIR" = "release" ] && echo "$NAME" || echo "debug-$NAME")" >> SHA256SUMS.txt)
+              done
+            done
           done
 
-          # 4.4 树不含 0013 离线模块，无需按 ABI 分批；一次调用产出两个 ABI 的 split APK，均为有效产物。
-          echo ">>> ./gradlew$TASKS"
-          run_gradle $TASKS \
-            --no-daemon \
-            --no-configuration-cache \
-            --stacktrace
+          echo "=== dist ==="
+          ls -lh "$GITHUB_WORKSPACE/dist"
 
-      # ---------- 7. 收集产物 ----------
-      # 产物按 flavor 分目录：app/build/outputs/apk/<flavor>/<type>/*.apk
-      # 文件名由 AbiApkPackaging 定为 <device>-<abi>.apk（如 leanback-arm64_v8a.apk），
-      # 三组产物会重名，所以必须加前缀区分。
-      - name: 收集 APK
-        if: always()
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts
-          # clean：直接取 build-clean 的输出目录（clean 树没有离线模块预置）。
-          if [ -d build-clean/app/build/outputs/apk ]; then
-            find build-clean/app/build/outputs/apk -name '*.apk' -type f -print0 \
-              | while IFS= read -r -d '' f; do
-                  cp "$f" "artifacts/clean-$(basename "$f")"
-                  echo "收集 clean-$(basename "$f")  ($(du -h "$f" | cut -f1))"
-                done
-          fi
-          # improved：编译步骤已按 ABI 分批暂存（见上一步），取 improved-stage。
-          if [ -d improved-stage ]; then
-            find improved-stage -name '*.apk' -type f -print0 \
-              | while IFS= read -r -d '' f; do
-                  cp "$f" "artifacts/improved-$(basename "$f")"
-                  echo "收集 improved-$(basename "$f")  ($(du -h "$f" | cut -f1))"
-                done
-          fi
-          # patched（Android 4.4 版）：直接取 build-patched 的输出目录（无离线模块预置）。
-          if [ -d build-patched/app/build/outputs/apk ]; then
-            find build-patched/app/build/outputs/apk -name '*.apk' -type f -print0 \
-              | while IFS= read -r -d '' f; do
-                  cp "$f" "artifacts/patched-$(basename "$f")"
-                  echo "收集 patched-$(basename "$f")  ($(du -h "$f" | cut -f1))"
-                done
-          fi
-          echo "=== artifacts ==="
-          ls -la artifacts || true
-
-      - name: 上传 clean 产物
-        if: always()
+      - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: apk-clean-${{ github.run_number }}
-          path: artifacts/clean-*.apk
-          if-no-files-found: warn
-          retention-days: 30
+          name: oktv-2.5.8-kitkat-apks
+          path: dist/*
+          if-no-files-found: error
 
-      - name: 上传 improved 产物
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-improved-${{ github.run_number }}
-          path: artifacts/improved-*.apk
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: 上传 patched 产物
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-patched-${{ github.run_number }}
-          path: artifacts/patched-*.apk
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: 失败时上传日志
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-logs-${{ github.run_number }}
-          path: |
-            build-clean/**/build/reports/**
-            build-improved/**/build/reports/**
-            build-patched/**/build/reports/**
-            **/*.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # ---------- 发布 job：仅 tag（v*）或 workflow_dispatch 填了 release_tag 时运行 ----------
-  # 两个 job 分开的好处：构建 job 只有 contents: read（最小权限），
-  # 只有真正要发版时这个 job 才申请 contents: write 创建 Release。
   release:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '')
     runs-on: ubuntu-latest
-    if: >-
-      (startsWith(github.ref, 'refs/tags/v') ||
-       (github.event_name == 'workflow_dispatch' && inputs.release_tag)) &&
-      (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release')
     permissions:
       contents: write
-    steps:
-      - name: 检出本仓库
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
+    steps:
       - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
-          pattern: apk-*
-          merge-multiple: true
-          path: release-assets
+          name: oktv-2.5.8-kitkat-apks
+          path: dist
 
-      - name: 校验产物、签名与生成 Release 说明
-        id: prep
+      - name: 发布到 GitHub Release
         env:
-          TAG_INPUT: ${{ inputs.release_tag }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          TAG="${INPUT_TAG}"
+          if [ -z "$TAG" ]; then TAG="$REF_NAME"; fi
+          if [[ "$TAG" != v* ]]; then
+            echo "!! 发布标签必须以 v 开头（如 v1.0.0），当前为 $TAG"
+            exit 1
+          fi
+          echo "发布标签：$TAG"
 
-          # ---- 标签 ----
-          if [ "${GITHUB_REF}" != "${GITHUB_REF#refs/tags/}" ]; then
-            TAG="${GITHUB_REF#refs/tags/}"
+          cat > notes.md <<'MD'
+          ## OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容版
+
+          上游：`okcaptain/TV`（OK影视）`2.5.8` / versionCode `258`
+          上游提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
+
+          ### 改造范围
+          - 仅做 Android 4.4（API 19）兼容：`minSdk 21 → 19`（全部模块）
+          - 依赖降级到 API 19 可用版本（media3 1.4.1 / OkHttp 3.12.13 / appcompat 1.6.1 / permissionx 1.7.0 / gson 2.10.1）
+          - 修复 `View.setForeground`、`Window.setStatusBarColor`、`ConnectivityManager.NetworkCallback`、`BatteryManager.getIntProperty`、`Build.SUPPORTED_ABIS`、`WebSettings.setMixedContentMode`、`Context.getDrawable`、`PendingIntent.FLAG_IMMUTABLE` 等 API 21+ 调用
+          - vector drawable 颜色引用改为字面量，避免 API 19 上解析失败 / 变黑块
+          - 开启 multidex（`androidx.multidex` + `MultiDex.install`）
+
+          ### 产物说明
+          - 文件名：`<mode>-<api>-<abi>.apk`
+            - `mode`：`leanback`（电视/盒子） / `mobile`（手机）
+            - `api`：`java` / `python`（上游两个 flavor，本版本源码一致）
+            - `abi`：`armeabi_v7a`（Android 4.4 设备通常选这个） / `arm64_v8a`
+          - `SHA256SUMS.txt`：所有 APK 的 SHA-256
+
+          ### 源码
+          - 本仓库 `patches/kitkat/0001…0003` 为对上游的完整改动
+          - 工作流每次都会从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 上游 OK影视 遵循其仓库 LICENSE（详见上游 `LICENSE.md`）
+          MD
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，上传/覆盖附件"
+            gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$REPO" --clobber
           else
-            TAG="${TAG_INPUT}"
+            gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+              --repo "$REPO" \
+              --title "OK影视 2.5.8 Android 4.4 兼容版 $TAG" \
+              --notes-file notes.md
           fi
-          case "$TAG" in
-            v[0-9]*) : ;;
-            *) echo "!! 发布标签必须形如 v1.0.0（v + 数字开头），实际为: '$TAG'"; exit 1 ;;
-          esac
-          echo "发布标签: $TAG"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-
-          # ---- 产物清点 ----
-          shopt -s nullglob
-          PATCHED=(release-assets/patched-*.apk)
-          IMPROVED=(release-assets/improved-*.apk)
-          CLEAN=(release-assets/clean-*.apk)
-          echo "=== release-assets ==="
-          ls -la release-assets || true
-          echo "patched=${#PATCHED[@]}  improved=${#IMPROVED[@]}  clean=${#CLEAN[@]}"
-          if [ "${#PATCHED[@]}" -eq 0 ]; then
-            echo "!! 没有 patched-*.apk，无法发布（patched 4.4 构建无产物）"; exit 1
-          fi
-          if [ "${#IMPROVED[@]}" -eq 0 ]; then
-            echo "!! 没有 improved-*.apk，无法发布（improved 原版改进构建无产物）"; exit 1
-          fi
-          if [ "${#CLEAN[@]}" -eq 0 ]; then
-            echo "!! 没有 clean-*.apk，无法发布（clean 构建无产物）"; exit 1
-          fi
-
-          # ---- 签名告警：随机自签的包每次签名不同，用户无法覆盖安装 ----
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "##[warning] 未配置 KEYSTORE_BASE64：本次产物用临时自签签名，每次构建签名都不同，用户覆盖安装会失败。公开分发请在 Secrets 配置固定 keystore。"
-          fi
-
-          # ---- 签名指纹（apksigner 有就用）----
-          APKSIGNER=""
-          if [ -n "${SDK_DIR:-}" ] && [ -d "$SDK_DIR/build-tools" ]; then
-            APKSIGNER=$(ls -1 "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
-          fi
-          CERT_SHA=""
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            CERT_SHA=$("$APKSIGNER" verify --print-certs "${PATCHED[0]}" 2>/dev/null | grep -i 'certificate SHA-256 digest' | head -1 | sed 's/.*digest: *//' || true)
-          fi
-          echo "签名证书 SHA-256: ${CERT_SHA:-（未取得）}"
-
-          # ---- Release 正文 ----
-          NOTES="release-notes.md"
-          {
-            echo "## OK影视 ${TAG}（Android 4.4 兼容 + 原版改进）"
-            echo ""
-            echo "基于 [FongMi/TV](https://github.com/FongMi/TV) release 快照"
-            echo "\`${UPSTREAM_COMMIT}\` 构建，一次给出三组产物："
-            echo ""
-            echo "| 产物 | 适用系统 | minSdk | 说明 |"
-            echo "|---|---|---|---|"
-            echo "| \`patched-*.apk\` | **Android 4.4+** | 19 | 原版 + Android 4.4 兼容补丁（0001–0010），老设备用这个；不含 0011–0013 改进 |"
-            echo "| \`improved-*.apk\` | **Android 7.0+** | 24 | 原版 + 原版改进补丁（0011–0013）：电视版触摸滑动不回弹、按钮单击即触发、模块签名校验修复、7 个运行时模块离线释放 |"
-            echo "| \`clean-*.apk\` | Android 7.0+ | 24 | 上游原版对照，不打补丁 |"
-            echo ""
-            echo "每个 flavor（leanback 电视 / mobile 手机）拆 arm64-v8a 与 armeabi-v7a 两个包，按设备架构下载。"
-            echo ""
-            echo "> 说明：improved 包已预置 python / nodejs / quickjs / thunder / mpv / ocr / silero 七个运行时模块（按 ABI 分开发包，只带本机架构），"
-            echo "> 点安装时直接从 APK 内释放并拉起系统安装器，不再联网下载；bdj 与 newpipe 仍按原版联网下载安装。"
-            echo "> 因此 improved 包体积比 clean 大约多出对应架构的模块体积（armeabi-v7a 约 +130MB，arm64-v8a 约 +163MB）。"
-            echo "> patched（Android 4.4 版）不预置模块，体积与 clean 相近；运行时模块本身要求 Android 7.0+。"
-            echo ""
-            echo "### 文件清单"
-            echo ""
-            echo "| 文件 | 大小 | SHA-256 |"
-            echo "|---|---|---|"
-            for f in "${PATCHED[@]}" "${IMPROVED[@]}" "${CLEAN[@]}"; do
-              sz=$(du -h "$f" | cut -f1)
-              sha=$(sha256sum "$f" | cut -d' ' -f1)
-              echo "| \`$(basename "$f")\` | ${sz} | \`${sha}\` |"
-            done
-            echo ""
-            if [ -n "$CERT_SHA" ]; then
-              echo "- 签名证书 SHA-256：\`${CERT_SHA}\`"
-              echo "- 同一证书签名的版本可以直接覆盖安装（跨版本升级）；签名不同需先卸载。"
-              echo ""
-            fi
-            if [ -z "${KEYSTORE_BASE64:-}" ]; then
-              echo "> ⚠️ 本次构建未配置固定 keystore，使用临时自签签名，后续版本签名可能不同，覆盖安装会失败（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。"
-              echo ""
-            fi
-            echo "### 源码与许可证"
-            echo ""
-            echo "本项目遵循 **GPLv3**（见仓库 \`LICENSE.md\`）。对应源码可在本仓库获取："
-            echo "\`src-patched/\` 为原版 + \`patches/kitkat/\`（0001–0010）的完整源码，\`src-improved/\` 为原版 + \`patches/improved/\`（0011–0013）的完整源码，\`src-clean/\` 为上游原版；"
-            echo "两组补丁各自按编号顺序应用到上游 \`${UPSTREAM_COMMIT}\` 即得同一份源码。"
-            echo ""
-            echo "构建流水线：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          } > "$NOTES"
-          echo "===== Release 正文 ====="
-          cat "$NOTES"
-
-      - name: 创建 / 更新 GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          ASSETS=(release-assets/*.apk)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在：覆盖上传产物并更新说明"
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG" --notes-file release-notes.md
-          else
-            echo "创建 Release $TAG"
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --title "OK影视 ${TAG}（Android 4.4 兼容 + 原版改进）" \
-              --notes-file release-notes.md \
-              --target "$GITHUB_SHA"
-          fi
-          echo "=== Release 页面 ==="
-          gh release view "$TAG" --json url,assets --jq '.url, (.assets[].name)'
+          echo "发布完成：https://github.com/${REPO}/releases/tag/${TAG}"

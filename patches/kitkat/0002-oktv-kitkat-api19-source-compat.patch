@@ -1,0 +1,558 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/receiver/BootReceiver.java b/app/src/leanback/java/com/fongmi/android/tv/receiver/BootReceiver.java
+index 513c7a8..4c9613b 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/receiver/BootReceiver.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/receiver/BootReceiver.java
+@@ -1,20 +1,18 @@
+ package com.fongmi.android.tv.receiver;
+ 
++import android.annotation.TargetApi;
+ import android.content.BroadcastReceiver;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.IntentFilter;
+ import android.net.ConnectivityManager;
+-import android.net.Network;
+-import android.net.NetworkCapabilities;
+-import android.net.NetworkRequest;
++import android.net.NetworkInfo;
+ import android.os.Build;
+ 
+-import androidx.annotation.NonNull;
+-
+-import com.android.cast.dlna.dmr.DLNARendererService;
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.android.cast.dlna.dmr.DLNARendererService;
+ 
+ public class BootReceiver extends BroadcastReceiver {
+ 
+@@ -25,28 +23,35 @@ public class BootReceiver extends BroadcastReceiver {
+ 
+     private void registerCallback() {
+         ConnectivityManager manager = (ConnectivityManager) App.get().getSystemService(Context.CONNECTIVITY_SERVICE);
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) manager.registerDefaultNetworkCallback(new Callback());
+-        else manager.registerNetworkCallback(new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), new Callback());
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
++            NetworkCallbackCompat.register(manager);
++        } else {
++            // NetworkCallback was added in API 21; on KitKat fall back to the
++            // CONNECTIVITY_CHANGE broadcast for the same "wait for a usable network" job.
++            App.get().registerReceiver(new LegacyReceiver(), new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
++        }
+     }
+ 
+-    static class Callback extends ConnectivityManager.NetworkCallback {
++    static void runJob() {
++        LiveConfig.get().init().load();
++        DLNARendererService.Companion.start(App.get(), R.drawable.ic_logo);
++    }
+ 
+-        private boolean first;
++    static class LegacyReceiver extends BroadcastReceiver {
+ 
+-        @Override
+-        public void onAvailable(@NonNull Network network) {
+-            if (first) doJob();
+-            else first = true;
+-        }
++        private boolean done;
+ 
+         @Override
+-        public void onLost(@NonNull Network network) {
+-        }
+-
+-        private void doJob() {
+-            LiveConfig.get().init().load();
+-            DLNARendererService.Companion.start(App.get(), R.drawable.ic_logo);
+-            ((ConnectivityManager) App.get().getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(this);
++        public void onReceive(Context context, Intent intent) {
++            if (done) return;
++            NetworkInfo info = ((ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE)).getActiveNetworkInfo();
++            if (info == null || !info.isConnected()) return;
++            done = true;
++            try {
++                App.get().unregisterReceiver(this);
++            } catch (IllegalArgumentException ignored) {
++            }
++            runJob();
+         }
+     }
+ }
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index f0afc07..4c1539e 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -6,6 +6,7 @@ import android.app.Activity;
+ import android.content.Intent;
+ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
++import android.os.Build;
+ import android.text.Html;
+ import android.text.SpannableStringBuilder;
+ import android.text.Spanned;
+@@ -842,6 +843,11 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         Notify.show(mHistory.getRevPlayHint());
+     }
+ 
++    private void setVideoForeground(Drawable drawable) {
++        // View#setForeground is API 23; on API 19-22 the selector overlay is simply skipped.
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) mBinding.video.setForeground(drawable);
++    }
++
+     private boolean shouldEnterFullscreen(Episode item) {
+         boolean enter = !isFullscreen() && item.isActivated();
+         if (enter) enterFullscreen();
+@@ -851,7 +857,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private void enterFullscreen() {
+         mFocus1 = getCurrentFocus();
+         mBinding.video.requestFocus();
+-        mBinding.video.setForeground(null);
++        setVideoForeground(null);
+         mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
+         mBinding.flag.setSelectedPosition(getFlagPosition());
+         mDanmakuContext.setScaleTextSize(1.2f * Setting.getDanmuSize());
+@@ -862,7 +868,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     }
+ 
+     private void exitFullscreen() {
+-        mBinding.video.setForeground(ResUtil.getDrawable(R.drawable.selector_video));
++        setVideoForeground(ResUtil.getDrawable(R.drawable.selector_video));
+         mBinding.video.setLayoutParams(mFrameParams);
+         mDanmakuContext.setScaleTextSize(0.8f * Setting.getDanmuSize());
+         getFocus1().requestFocus();
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index 26c151c..c8cdf3f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -3,6 +3,7 @@ package com.fongmi.android.tv.player;
+ import android.app.Activity;
+ import android.app.PendingIntent;
+ import android.content.Intent;
++import android.os.Build;
+ import android.graphics.drawable.BitmapDrawable;
+ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
+@@ -139,7 +140,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+         session = new MediaSessionCompat(activity, "TV");
+         session.setCallback(SessionCallback.create(this));
+         session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+-        session.setSessionActivity(PendingIntent.getActivity(App.get(), 0, new Intent(App.get(), activity.getClass()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
++        session.setSessionActivity(PendingIntent.getActivity(App.get(), 0, new Intent(App.get(), activity.getClass()), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)));
+         MediaControllerCompat.setMediaController(activity, session.getController());
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java b/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
+index c5171c7..f514970 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
+@@ -40,8 +40,10 @@ public class NextRenderersFactory extends DefaultRenderersFactory {
+             Renderer renderer = new FfmpegAudioRenderer(eventHandler, eventListener, audioSink);
+             out.add(extensionRendererIndex++, renderer);
+             Log.i(TAG, "Loaded FfmpegAudioRenderer.");
+-        } catch (Exception e) {
+-            throw new RuntimeException("Error instantiating Ffmpeg extension", e);
++        } catch (Throwable e) {
++            // Keep the built-in renderers usable if the FFmpeg extension cannot be loaded
++            // (e.g. on API 19 devices where the native library fails to resolve a symbol).
++            Log.w(TAG, "FfmpegAudioRenderer unavailable", e);
+         }
+     }
+ 
+@@ -54,8 +56,8 @@ public class NextRenderersFactory extends DefaultRenderersFactory {
+             Renderer renderer = new FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY);
+             out.add(extensionRendererIndex++, renderer);
+             Log.i(TAG, "Loaded FfmpegVideoRenderer.");
+-        } catch (Exception e) {
+-            throw new RuntimeException("Error instantiating Ffmpeg extension", e);
++        } catch (Throwable e) {
++            Log.w(TAG, "FfmpegVideoRenderer unavailable", e);
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/receiver/ActionReceiver.java b/app/src/main/java/com/fongmi/android/tv/receiver/ActionReceiver.java
+index 8c42063..08c2bda 100644
+--- a/app/src/main/java/com/fongmi/android/tv/receiver/ActionReceiver.java
++++ b/app/src/main/java/com/fongmi/android/tv/receiver/ActionReceiver.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv.receiver;
+ 
+ import android.app.PendingIntent;
+ import android.content.BroadcastReceiver;
++import android.os.Build;
+ import android.content.Context;
+ import android.content.Intent;
+ 
+@@ -10,7 +11,7 @@ import com.fongmi.android.tv.event.ActionEvent;
+ public class ActionReceiver extends BroadcastReceiver {
+ 
+     public static PendingIntent getPendingIntent(Context context, String action) {
+-        return PendingIntent.getBroadcast(context, 0, new Intent(action).setPackage(context.getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++        return PendingIntent.getBroadcast(context, 0, new Intent(action).setPackage(context.getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+     }
+ 
+     @Override
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+index b3114c8..d743306 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+@@ -106,7 +106,7 @@ public class Action implements Process {
+         boolean keep = Objects.equals(params.get("type"), "keep");
+         boolean force = Objects.equals(params.get("force"), "true");
+         boolean history = Objects.equals(params.get("type"), "history");
+-        String mode = Objects.requireNonNullElse(params.get("mode"), "0");
++        String mode = params.get("mode") != null ? params.get("mode") : "0";
+         if (params.get("device") != null && (mode.equals("0") || mode.equals("2"))) {
+             Device device = Device.objectFrom(params.get("device"));
+             if (history) sendHistory(device, params);
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/process/Cache.java b/app/src/main/java/com/fongmi/android/tv/server/process/Cache.java
+index 24e0444..ae18bd7 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/process/Cache.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/process/Cache.java
+@@ -26,7 +26,7 @@ public class Cache implements Process {
+         Map<String, String> params = session.getParms();
+         String rule = params.get("rule");
+         String key = params.get("key");
+-        switch (Objects.requireNonNullElse(params.get("do"), "")) {
++        switch (params.get("do") != null ? params.get("do") : "") {
+             case "get":
+                 return Nano.success(Prefers.getString(getKey(rule, key)));
+             case "set":
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
+index 7c6aa05..47bc5fc 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
+@@ -1,5 +1,6 @@
+ package com.fongmi.android.tv.ui.custom;
+ 
++import android.os.Build;
+ import android.annotation.SuppressLint;
+ import android.content.Context;
+ import android.content.DialogInterface;
+@@ -91,7 +92,7 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
+         getSettings().setUserAgentString(Setting.getUa());
+         getSettings().setMediaPlaybackRequiresUserGesture(false);
+         getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+-        getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+         setWebViewClient(webViewClient());
+         setWebChromeClient(webChromeClient());
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
+index 9154eed..7f5c7d5 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
+@@ -6,11 +6,13 @@ import android.view.ViewGroup;
+ import android.widget.ImageView;
+ 
+ import androidx.annotation.NonNull;
++import androidx.core.graphics.drawable.DrawableCompat;
+ import androidx.annotation.Nullable;
+ import androidx.fragment.app.Fragment;
+ import androidx.fragment.app.FragmentActivity;
+ import androidx.media3.ui.SubtitleView;
+ import androidx.viewbinding.ViewBinding;
++import android.graphics.drawable.Drawable;
+ 
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.databinding.DialogSubtitleBinding;
+@@ -56,7 +58,11 @@ public final class SubtitleDialog extends BaseDialog {
+     @Override
+     protected void initView() {
+         int count = binding.getRoot().getChildCount();
+-        if (full) for (int i = 0; i < count; i++) ((ImageView) binding.getRoot().getChildAt(i)).getDrawable().setTint(MDColor.WHITE);
++        // Drawable#setTint is API 21; DrawableCompat also works on API 19.
++        if (full) for (int i = 0; i < count; i++) {
++            Drawable drawable = ((ImageView) binding.getRoot().getChildAt(i)).getDrawable();
++            if (drawable != null) DrawableCompat.setTint(drawable.mutate(), MDColor.WHITE);
++        }
+     }
+ 
+     @Override
+@@ -68,24 +74,45 @@ public final class SubtitleDialog extends BaseDialog {
+         binding.reset.setOnClickListener(this::onReset);
+     }
+ 
++    // media3 1.4.1 (the last release declaring minSdk 19) has no incremental
++    // get/add/sub helpers on SubtitleView. Keep the same persisted values and apply them
++    // through the 1.4.1 setters: a stored 0 means "use the SubtitleView default".
++    private static float currentBottomPadding() {
++        float value = Setting.getSubtitleBottomPadding();
++        return value == 0 ? SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION : value;
++    }
++
++    private static float currentTextSize() {
++        float value = Setting.getSubtitleTextSize();
++        return value == 0 ? SubtitleView.DEFAULT_TEXT_SIZE_FRACTION : value;
++    }
++
++    private void applyBottomPadding(float value) {
++        float fraction = Math.max(0f, Math.min(1f, value));
++        Setting.putSubtitleBottomPadding(fraction);
++        subtitleView.setBottomPaddingFraction(fraction);
++    }
++
++    private void applyTextSize(float value) {
++        float fraction = Math.max(0f, value);
++        Setting.putSubtitleTextSize(fraction);
++        subtitleView.setFractionalTextSize(fraction);
++    }
++
+     private void onUp(View view) {
+-        subtitleView.addBottomPadding(0.005f);
+-        Setting.putSubtitleBottomPadding(subtitleView.getBottomPadding());
++        applyBottomPadding(currentBottomPadding() + 0.005f);
+     }
+ 
+     private void onDown(View view) {
+-        subtitleView.subBottomPadding(0.005f);
+-        Setting.putSubtitleBottomPadding(subtitleView.getBottomPadding());
++        applyBottomPadding(currentBottomPadding() - 0.005f);
+     }
+ 
+     private void onLarge(View view) {
+-        subtitleView.addTextSize(0.002f);
+-        Setting.putSubtitleTextSize(subtitleView.getTextSize());
++        applyTextSize(currentTextSize() + 0.002f);
+     }
+ 
+     private void onSmall(View view) {
+-        subtitleView.subTextSize(0.002f);
+-        Setting.putSubtitleTextSize(subtitleView.getTextSize());
++        applyTextSize(currentTextSize() - 0.002f);
+     }
+ 
+     private void onReset(View view) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+index ac1d4b0..60f672b 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+@@ -134,7 +134,7 @@ public class FileChooser {
+             case "audio":
+                 return getDataColumn(context, ContentUris.withAppendedId(getAudioUri(), Long.parseLong(split[1])));
+             default:
+-                return getDataColumn(context, ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), Long.parseLong(split[1])));
++                return getDataColumn(context, ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), Long.parseLong(split[1])));
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java b/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
+index 640b41b..57360cf 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
+@@ -23,8 +23,11 @@ public class Tbs {
+     private static final String TAG = Tbs.class.getSimpleName();
+ 
+     private static boolean isCpu64Bit() {
+-        for (String abi : Build.SUPPORTED_ABIS) {
+-            if (abi.contains("64")) return true;
++        // Build.SUPPORTED_ABIS was added in API 21; fall back to the single CPU_ABI on KitKat.
++        String[] abis = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? Build.SUPPORTED_ABIS : new String[]{Build.CPU_ABI};
++        if (abis == null) return false;
++        for (String abi : abis) {
++            if (abi != null && abi.contains("64")) return true;
+         }
+         return false;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/Util.java b/app/src/main/java/com/fongmi/android/tv/utils/Util.java
+index 500dc15..34ccb62 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/Util.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/Util.java
+@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
+ import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.IntentFilter;
+ import android.content.pm.PackageManager;
+ import android.content.pm.ResolveInfo;
+ import android.os.BatteryManager;
+@@ -188,8 +189,16 @@ public class Util {
+     }
+ 
+     public static int batteryLevel() {
+-        BatteryManager batteryManager = (BatteryManager) App.get().getSystemService(Context.BATTERY_SERVICE);
+-        return batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
++            BatteryManager batteryManager = (BatteryManager) App.get().getSystemService(Context.BATTERY_SERVICE);
++            return batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
++        }
++        // BatteryManager.getIntProperty is API 21; read the sticky battery broadcast on KitKat.
++        Intent intent = App.get().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
++        if (intent == null) return 0;
++        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
++        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
++        return level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : 0;
+     }
+ 
+     public static void restartApp(Activity activity) {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+index 8dc2ae9..2e0121b 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.activity;
+ 
+ import android.app.PendingIntent;
+ import android.content.Intent;
++import android.os.Build;
+ import android.content.res.Configuration;
+ import android.os.Bundle;
+ import android.view.MenuItem;
+@@ -152,7 +153,7 @@ public class MainActivity extends BaseActivity implements NavigationBarView.OnIt
+ 
+     private boolean addShortcut(View view) {
+         ShortcutInfoCompat info = new ShortcutInfoCompat.Builder(this, getString(R.string.nav_live)).setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher)).setIntent(new Intent(Intent.ACTION_VIEW, null, this, LiveActivity.class)).setShortLabel(getString(R.string.nav_live)).build();
+-        PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, new Intent(this, ShortcutReceiver.class).setAction(ShortcutReceiver.ACTION), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++        PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, new Intent(this, ShortcutReceiver.class).setAction(ShortcutReceiver.ACTION), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+         ShortcutManagerCompat.requestPinShortcut(this, info, pendingIntent.getIntentSender());
+         return true;
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/base/BaseActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+index c414118..7c2be43 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/base/BaseActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+@@ -113,7 +113,7 @@ public abstract class BaseActivity extends AppCompatActivity {
+         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+         activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+         activity.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+-        activity.getWindow().setStatusBarColor(Color.TRANSPARENT);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) activity.getWindow().setStatusBarColor(Color.TRANSPARENT);
+     }
+ 
+     private void refreshWall() {
+diff --git a/catvod/src/main/java/com/github/catvod/net/OkHttp.java b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+index 58f18a1..cf9a2bd 100644
+--- a/catvod/src/main/java/com/github/catvod/net/OkHttp.java
++++ b/catvod/src/main/java/com/github/catvod/net/OkHttp.java
+@@ -53,7 +53,7 @@ public class OkHttp {
+     }
+ 
+     public void setDoh(Doh doh) {
+-        OkHttpClient dohClient = new OkHttpClient.Builder().cache(new Cache(Path.doh(), CACHE)).build();
++        OkHttpClient dohClient = new OkHttpClient.Builder().cache(new Cache(Path.doh(), CACHE)).sslSocketFactory(new SSLCompat(), SSLCompat.TM).build();
+         dns = doh.getUrl().isEmpty() ? null : new DnsOverHttps.Builder().client(dohClient).url(HttpUrl.get(doh.getUrl())).bootstrapDnsHosts(doh.getHosts()).build();
+         client = null;
+     }
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Util.java b/catvod/src/main/java/com/github/catvod/utils/Util.java
+index 0220732..086a19f 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Util.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Util.java
+@@ -19,11 +19,12 @@ import java.security.MessageDigest;
+ import java.security.NoSuchAlgorithmException;
+ import java.util.Enumeration;
+ 
+-import okhttp3.OkHttp;
+ 
+ public class Util {
+ 
+-    public static final String OKHTTP = "okhttp/" + OkHttp.VERSION;
++    // okhttp3.OkHttp (the version-constant facade) only exists in OkHttp 4/5, which require API 21.
++    // 3.12.13 is the last OkHttp line that runs on Android 4.4 (KitKat).
++    public static final String OKHTTP = "okhttp/3.12.13";
+     public static final String CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+     public static final int URL_SAFE = Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP;
+ 
+diff --git a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
+index 2580430..d9e28f4 100644
+--- a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
++++ b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
+@@ -115,7 +115,7 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+     private void initAttr(Context context, AttributeSet attrs, int defStyleAttr) {
+         TypedArray a = context.getTheme().obtainStyledAttributes(attrs, R.styleable.IjkVideoView, defStyleAttr, 0);
+         try {
+-            mDefaultArtwork = context.getDrawable(a.getResourceId(R.styleable.IjkVideoView_default_artwork, 0));
++            mDefaultArtwork = androidx.core.content.ContextCompat.getDrawable(context, a.getResourceId(R.styleable.IjkVideoView_default_artwork, 0));
+             mKeepContentOnPlayerReset = a.getBoolean(R.styleable.IjkVideoView_keep_content_on_player_reset, mKeepContentOnPlayerReset);
+         } finally {
+             a.recycle();
+diff --git a/quickjs/src/main/java/com/fongmi/quickjs/utils/Connect.java b/quickjs/src/main/java/com/fongmi/quickjs/utils/Connect.java
+index 103d66a..ede95af 100644
+--- a/quickjs/src/main/java/com/fongmi/quickjs/utils/Connect.java
++++ b/quickjs/src/main/java/com/fongmi/quickjs/utils/Connect.java
+@@ -69,16 +69,16 @@ public class Connect {
+         if (req.getData() != null && "form".equals(req.getPostType())) return getFormBody(req);
+         if (req.getData() != null && "form-data".equals(req.getPostType())) return getFormDataBody(req);
+         if (req.getData() != null && "raw".equals(req.getPostType())) return getRawBody(req);
+-        if (req.getBody() != null && contentType != null) return RequestBody.create(req.getBody(), MediaType.get(contentType));
+-        return RequestBody.create("", null);
++        if (req.getBody() != null && contentType != null) return RequestBody.create(MediaType.get(contentType), req.getBody());
++        return RequestBody.create(null, "");
+     }
+ 
+     private static RequestBody getJsonBody(Req req) {
+-        return RequestBody.create(req.getData().toString(), MediaType.get("application/json; charset=utf-8"));
++        return RequestBody.create(MediaType.get("application/json; charset=utf-8"), req.getData().toString());
+     }
+ 
+     private static RequestBody getRawBody(Req req) {
+-        return RequestBody.create(req.getData().toString(), MediaType.get("application/json; charset=utf-8"));
++        return RequestBody.create(MediaType.get("application/json; charset=utf-8"), req.getData().toString());
+     }
+ 
+     private static RequestBody getFormBody(Req req) {
+diff --git a/youtube/src/main/java/com/github/kiulian/downloader/downloader/DownloaderImpl.java b/youtube/src/main/java/com/github/kiulian/downloader/downloader/DownloaderImpl.java
+index d635caa..2df6b32 100644
+--- a/youtube/src/main/java/com/github/kiulian/downloader/downloader/DownloaderImpl.java
++++ b/youtube/src/main/java/com/github/kiulian/downloader/downloader/DownloaderImpl.java
+@@ -55,7 +55,7 @@ public class DownloaderImpl implements Downloader {
+         do {
+             try {
+                 Request.Builder builder = getBuilder(request.getDownloadUrl(), request.getHeaders(), config.isCompressionEnabled());
+-                if (request.getBody() != null) builder.post(RequestBody.create(request.getBody(), MediaType.get("application/json")));
++                if (request.getBody() != null) builder.post(RequestBody.create(MediaType.get("application/json"), request.getBody()));
+                 Response response = client.newCall(builder.build()).execute();
+ 
+                 if (response.code() != 200) {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/receiver/NetworkCallbackCompat.java b/app/src/leanback/java/com/fongmi/android/tv/receiver/NetworkCallbackCompat.java
+new file mode 100644
+index 0000000..884ce8e
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/receiver/NetworkCallbackCompat.java
+@@ -0,0 +1,49 @@
++package com.fongmi.android.tv.receiver;
++
++import android.annotation.TargetApi;
++import android.content.Context;
++import android.net.ConnectivityManager;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.net.NetworkRequest;
++import android.os.Build;
++
++import androidx.annotation.NonNull;
++
++import com.fongmi.android.tv.App;
++
++/**
++ * API 21+ network callback registration, kept in its own class so that KitKat (API 19)
++ * never has to load {@link ConnectivityManager.NetworkCallback}.
++ */
++@TargetApi(Build.VERSION_CODES.LOLLIPOP)
++final class NetworkCallbackCompat {
++
++    static void register(ConnectivityManager manager) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) manager.registerDefaultNetworkCallback(new Callback());
++        else manager.registerNetworkCallback(new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), new Callback());
++    }
++
++    static class Callback extends ConnectivityManager.NetworkCallback {
++
++        private boolean first;
++
++        @Override
++        public void onAvailable(@NonNull Network network) {
++            if (first) doJob();
++            else first = true;
++        }
++
++        @Override
++        public void onLost(@NonNull Network network) {
++        }
++
++        private void doJob() {
++            BootReceiver.runJob();
++            try {
++                ((ConnectivityManager) App.get().getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(this);
++            } catch (IllegalArgumentException ignored) {
++            }
++        }
++    }
++}

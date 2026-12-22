@@ -1,0 +1,1079 @@
+diff --git a/app/src/leanback/res/drawable/ic_action_arrow.xml b/app/src/leanback/res/drawable/ic_action_arrow.xml
+index 3577518..3ff7379 100644
+--- a/app/src/leanback/res/drawable/ic_action_arrow.xml
++++ b/app/src/leanback/res/drawable/ic_action_arrow.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M496.35,480L312.35,296L376,232.35L623.65,480L376,727.65L312.35,664L496.35,480Z" />
+ </vector>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/drawable/ic_action_choose.xml b/app/src/leanback/res/drawable/ic_action_choose.xml
+index 40c06e7..05ef7f2 100644
+--- a/app/src/leanback/res/drawable/ic_action_choose.xml
++++ b/app/src/leanback/res/drawable/ic_action_choose.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M20,6h-8l-1.41,-1.41C10.21,4.21 9.7,4 9.17,4L4,4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2L22,8c0,-1.1 -0.9,-2 -2,-2zM19,18L5,18c-0.55,0 -1,-0.45 -1,-1L4,9c0,-0.55 0.45,-1 1,-1h14c0.55,0 1,0.45 1,1v8c0,0.55 -0.45,1 -1,1z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_action_down.xml b/app/src/leanback/res/drawable/ic_action_down.xml
+index 8fd5a6c..49a399e 100644
+--- a/app/src/leanback/res/drawable/ic_action_down.xml
++++ b/app/src/leanback/res/drawable/ic_action_down.xml
+@@ -1,5 +1,5 @@
+ <vector android:height="24dp" android:tint="#FFFFFF"
+     android:viewportHeight="24" android:viewportWidth="24"
+     android:width="24dp" xmlns:android="http://schemas.android.com/apk/res/android">
+-    <path android:fillColor="@android:color/white" android:pathData="M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z"/>
++    <path android:fillColor="#FFFFFFFF" android:pathData="M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z"/>
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_action_share.xml b/app/src/leanback/res/drawable/ic_action_share.xml
+index 76368f3..f420cb1 100644
+--- a/app/src/leanback/res/drawable/ic_action_share.xml
++++ b/app/src/leanback/res/drawable/ic_action_share.xml
+@@ -3,8 +3,8 @@
+     android:height="24dp"
+     android:viewportWidth="960"
+     android:viewportHeight="960"
+-    android:tint="@color/white">
++    android:tint="#FFFFFF">
+   <path
+-      android:fillColor="@android:color/white"
++      android:fillColor="#FFFFFFFF"
+       android:pathData="M240,920Q207,920 183.5,896.5Q160,873 160,840L160,400Q160,367 183.5,343.5Q207,320 240,320L360,320L360,400L240,400Q240,400 240,400Q240,400 240,400L240,840Q240,840 240,840Q240,840 240,840L720,840Q720,840 720,840Q720,840 720,840L720,400Q720,400 720,400Q720,400 720,400L600,400L600,320L720,320Q753,320 776.5,343.5Q800,367 800,400L800,840Q800,873 776.5,896.5Q753,920 720,920L240,920ZM440,640L440,193L376,257L320,200L480,40L640,200L584,257L520,193L520,640L440,640Z"/>
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_action_subtitle.xml b/app/src/leanback/res/drawable/ic_action_subtitle.xml
+index 2114d57..40b09c6 100644
+--- a/app/src/leanback/res/drawable/ic_action_subtitle.xml
++++ b/app/src/leanback/res/drawable/ic_action_subtitle.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M576.54,265L420.39,265Q402.76,265 390.42,252.65Q378.08,240.29 378.08,222.65Q378.08,205 390.42,192.5Q402.76,180 420.39,180L817.69,180Q835.32,180 847.66,192.35Q860,204.71 860,222.35Q860,240 847.66,252.5Q835.32,265 817.69,265L661.54,265L661.54,737.69Q661.54,755.32 649.18,767.66Q636.83,780 619.18,780Q601.54,780 589.04,767.55Q576.54,755.09 576.54,737.31L576.54,265ZM219.23,463.08L142.31,463.08Q124.68,463.08 112.34,450.72Q100,438.37 100,420.72Q100,403.08 112.34,390.58Q124.68,378.08 142.31,378.08L380.77,378.08Q398.4,378.08 410.74,390.43Q423.08,402.78 423.08,420.43Q423.08,438.08 410.74,450.58Q398.4,463.08 380.77,463.08L303.85,463.08L303.85,737.69Q303.85,755.32 291.49,767.66Q279.14,780 261.49,780Q243.85,780 231.54,767.66Q219.23,755.32 219.23,737.69L219.23,463.08Z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_action_up.xml b/app/src/leanback/res/drawable/ic_action_up.xml
+index d122f41..5ec9281 100644
+--- a/app/src/leanback/res/drawable/ic_action_up.xml
++++ b/app/src/leanback/res/drawable/ic_action_up.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_detail_change.xml b/app/src/leanback/res/drawable/ic_detail_change.xml
+index e4bf950..c41d2df 100644
+--- a/app/src/leanback/res/drawable/ic_detail_change.xml
++++ b/app/src/leanback/res/drawable/ic_detail_change.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,4L12,1L8,5l4,4L12,6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_home_lock.xml b/app/src/leanback/res/drawable/ic_home_lock.xml
+index 8dd6cb3..0305005 100644
+--- a/app/src/leanback/res/drawable/ic_home_lock.xml
++++ b/app/src/leanback/res/drawable/ic_home_lock.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M18,8h-1L17,6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2L6,8c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2L20,10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8L8.9,8L8.9,6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_keyboard_search.xml b/app/src/leanback/res/drawable/ic_keyboard_search.xml
+index 5023dc8..0dd2f4a 100644
+--- a/app/src/leanback/res/drawable/ic_keyboard_search.xml
++++ b/app/src/leanback/res/drawable/ic_keyboard_search.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_live_block.xml b/app/src/leanback/res/drawable/ic_live_block.xml
+index 96487ce..7ca3ee6 100644
+--- a/app/src/leanback/res/drawable/ic_live_block.xml
++++ b/app/src/leanback/res/drawable/ic_live_block.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69L5.69,16.9C4.63,15.55 4,13.85 4,12zM12,20c-1.85,0 -3.55,-0.63 -4.9,-1.69L18.31,7.1C19.37,8.45 20,10.15 20,12c0,4.42 -3.58,8 -8,8z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_live_boot.xml b/app/src/leanback/res/drawable/ic_live_boot.xml
+index 8ce6e6f..f2824c6 100644
+--- a/app/src/leanback/res/drawable/ic_live_boot.xml
++++ b/app/src/leanback/res/drawable/ic_live_boot.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M6,15c-0.83,0 -1.58,0.34 -2.12,0.88C2.7,17.06 2,22 2,22s4.94,-0.7 6.12,-1.88C8.66,19.58 9,18.83 9,18C9,16.34 7.66,15 6,15zM6.71,18.71c-0.28,0.28 -2.17,0.76 -2.17,0.76s0.47,-1.88 0.76,-2.17C5.47,17.11 5.72,17 6,17c0.55,0 1,0.45 1,1C7,18.28 6.89,18.53 6.71,18.71zM17.42,13.65L17.42,13.65c6.36,-6.36 4.24,-11.31 4.24,-11.31s-4.95,-2.12 -11.31,4.24l-2.49,-0.5C7.21,5.95 6.53,6.16 6.05,6.63L2,10.69l5,2.14L11.17,17l2.14,5l4.05,-4.05c0.47,-0.47 0.68,-1.15 0.55,-1.81L17.42,13.65zM7.41,10.83L5.5,10.01l1.97,-1.97l1.44,0.29C8.34,9.16 7.83,10.03 7.41,10.83zM13.99,18.5l-0.82,-1.91c0.8,-0.42 1.67,-0.93 2.49,-1.5l0.29,1.44L13.99,18.5zM16,12.24c-1.32,1.32 -3.38,2.4 -4.04,2.73l-2.93,-2.93c0.32,-0.65 1.4,-2.71 2.73,-4.04c4.68,-4.68 8.23,-3.99 8.23,-3.99S20.68,7.56 16,12.24zM15,11c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2s-2,0.9 -2,2S13.9,11 15,11z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_live_pass.xml b/app/src/leanback/res/drawable/ic_live_pass.xml
+index a3314c4..3f7232a 100644
+--- a/app/src/leanback/res/drawable/ic_live_pass.xml
++++ b/app/src/leanback/res/drawable/ic_live_pass.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/white"
++    android:tint="#FFFFFF"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M22,19h-6v-4h-2.68c-1.14,2.42 -3.6,4 -6.32,4 -3.86,0 -7,-3.14 -7,-7s3.14,-7 7,-7c2.72,0 5.17,1.58 6.32,4L24,9v6h-2v4zM18,17h2v-4h2v-2L11.94,11l-0.23,-0.67C11.01,8.34 9.11,7 7,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5c2.11,0 4.01,-1.34 4.71,-3.33l0.23,-0.67L18,13v4zM7,15c-1.65,0 -3,-1.35 -3,-3s1.35,-3 3,-3 3,1.35 3,3 -1.35,3 -3,3zM7,11c-0.55,0 -1,0.45 -1,1s0.45,1 1,1 1,-0.45 1,-1 -0.45,-1 -1,-1z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_site_cancel.xml b/app/src/leanback/res/drawable/ic_site_cancel.xml
+index d533156..2306416 100644
+--- a/app/src/leanback/res/drawable/ic_site_cancel.xml
++++ b/app/src/leanback/res/drawable/ic_site_cancel.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M19,5v14H5V5h14m0,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2z" />
+ </vector>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/drawable/ic_site_change.xml b/app/src/leanback/res/drawable/ic_site_change.xml
+index 49e364b..b4829ad 100644
+--- a/app/src/leanback/res/drawable/ic_site_change.xml
++++ b/app/src/leanback/res/drawable/ic_site_change.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,4L12,1L8,5l4,4L12,6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_site_grid.xml b/app/src/leanback/res/drawable/ic_site_grid.xml
+index c3a2bea..a48a41f 100644
+--- a/app/src/leanback/res/drawable/ic_site_grid.xml
++++ b/app/src/leanback/res/drawable/ic_site_grid.xml
+@@ -5,15 +5,15 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M5,11h4c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2H5C3.9,3 3,3.9 3,5v4C3,10.1 3.9,11 5,11z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M5,21h4c1.1,0 2,-0.9 2,-2v-4c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v4C3,20.1 3.9,21 5,21z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,5v4c0,1.1 0.9,2 2,2h4c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2h-4C13.9,3 13,3.9 13,5z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15,21h4c1.1,0 2,-0.9 2,-2v-4c0,-1.1 -0.9,-2 -2,-2h-4c-1.1,0 -2,0.9 -2,2v4C13,20.1 13.9,21 15,21z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_site_list.xml b/app/src/leanback/res/drawable/ic_site_list.xml
+index f7ce563..eb92706 100644
+--- a/app/src/leanback/res/drawable/ic_site_list.xml
++++ b/app/src/leanback/res/drawable/ic_site_list.xml
+@@ -6,6 +6,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M4,14h2c0.55,0 1,-0.45 1,-1v-2c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v2C3,13.55 3.45,14 4,14zM4,19h2c0.55,0 1,-0.45 1,-1v-2c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v2C3,18.55 3.45,19 4,19zM4,9h2c0.55,0 1,-0.45 1,-1V6c0,-0.55 -0.45,-1 -1,-1H4C3.45,5 3,5.45 3,6v2C3,8.55 3.45,9 4,9zM9,14h11c0.55,0 1,-0.45 1,-1v-2c0,-0.55 -0.45,-1 -1,-1H9c-0.55,0 -1,0.45 -1,1v2C8,13.55 8.45,14 9,14zM9,19h11c0.55,0 1,-0.45 1,-1v-2c0,-0.55 -0.45,-1 -1,-1H9c-0.55,0 -1,0.45 -1,1v2C8,18.55 8.45,19 9,19zM8,6v2c0,0.55 0.45,1 1,1h11c0.55,0 1,-0.45 1,-1V6c0,-0.55 -0.45,-1 -1,-1H9C8.45,5 8,5.45 8,6z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_site_search.xml b/app/src/leanback/res/drawable/ic_site_search.xml
+index 5023dc8..0dd2f4a 100644
+--- a/app/src/leanback/res/drawable/ic_site_search.xml
++++ b/app/src/leanback/res/drawable/ic_site_search.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_site_select.xml b/app/src/leanback/res/drawable/ic_site_select.xml
+index 523285e..d4be5cd 100644
+--- a/app/src/leanback/res/drawable/ic_site_select.xml
++++ b/app/src/leanback/res/drawable/ic_site_select.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M19,3L5,3c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.11,0 2,-0.9 2,-2L21,5c0,-1.1 -0.89,-2 -2,-2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z" />
+ </vector>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/drawable/ic_subtitle_down.xml b/app/src/leanback/res/drawable/ic_subtitle_down.xml
+index 7c0ab5c..91510cc 100644
+--- a/app/src/leanback/res/drawable/ic_subtitle_down.xml
++++ b/app/src/leanback/res/drawable/ic_subtitle_down.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/grey_600"
++    android:tint="#FF757575"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,160L440,647L216,423L160,480L480,800L800,480L744,423L520,647L520,160L440,160Z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_subtitle_large.xml b/app/src/leanback/res/drawable/ic_subtitle_large.xml
+index 5df9493..8d387f8 100644
+--- a/app/src/leanback/res/drawable/ic_subtitle_large.xml
++++ b/app/src/leanback/res/drawable/ic_subtitle_large.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/grey_600"
++    android:tint="#FF757575"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,520L200,520L200,440L440,440L440,200L520,200L520,440L760,440L760,520L520,520L520,760L440,760L440,520Z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_subtitle_reset.xml b/app/src/leanback/res/drawable/ic_subtitle_reset.xml
+index 23e50ac..a8f7466 100644
+--- a/app/src/leanback/res/drawable/ic_subtitle_reset.xml
++++ b/app/src/leanback/res/drawable/ic_subtitle_reset.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/grey_600"
++    android:tint="#FF757575"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,838Q319,823 239.5,732.5Q160,642 160,520Q160,454 186,393.5Q212,333 260,288L317,345Q279,379 259.5,424Q240,469 240,520Q240,608 296,675.5Q352,743 440,758L440,838ZM520,838L520,758Q607,742 663.5,675Q720,608 720,520Q720,420 650,350Q580,280 480,280L477,280L521,324L465,380L325,240L465,100L521,156L477,200L480,200Q614,200 707,293Q800,386 800,520Q800,641 720.5,731.5Q641,822 520,838Z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_subtitle_small.xml b/app/src/leanback/res/drawable/ic_subtitle_small.xml
+index 825a356..be44660 100644
+--- a/app/src/leanback/res/drawable/ic_subtitle_small.xml
++++ b/app/src/leanback/res/drawable/ic_subtitle_small.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/grey_600"
++    android:tint="#FF757575"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M200,520L200,440L760,440L760,520L200,520Z" />
+ </vector>
+diff --git a/app/src/leanback/res/drawable/ic_subtitle_up.xml b/app/src/leanback/res/drawable/ic_subtitle_up.xml
+index 9eee0e8..24bc8ed 100644
+--- a/app/src/leanback/res/drawable/ic_subtitle_up.xml
++++ b/app/src/leanback/res/drawable/ic_subtitle_up.xml
+@@ -1,10 +1,10 @@
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+-    android:tint="@color/grey_600"
++    android:tint="#FF757575"
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,800L440,313L216,537L160,480L480,160L800,480L744,537L520,313L520,800L440,800Z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_setting_vod_history.xml b/app/src/main/res/drawable/ic_setting_vod_history.xml
+index 7fe991d..3778c84 100644
+--- a/app/src/main/res/drawable/ic_setting_vod_history.xml
++++ b/app/src/main/res/drawable/ic_setting_vod_history.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+   <path
+-      android:fillColor="@android:color/white"
++      android:fillColor="#FFFFFFFF"
+       android:pathData="M22.69,18.37l1.14,-1l-1,-1.73l-1.45,0.49c-0.32,-0.27 -0.68,-0.48 -1.08,-0.63L20,14h-2l-0.3,1.49c-0.4,0.15 -0.76,0.36 -1.08,0.63l-1.45,-0.49l-1,1.73l1.14,1c-0.08,0.5 -0.08,0.76 0,1.26l-1.14,1l1,1.73l1.45,-0.49c0.32,0.27 0.68,0.48 1.08,0.63L18,24h2l0.3,-1.49c0.4,-0.15 0.76,-0.36 1.08,-0.63l1.45,0.49l1,-1.73l-1.14,-1C22.77,19.13 22.77,18.87 22.69,18.37zM19,21c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2s2,0.9 2,2S20.1,21 19,21zM11,7v5.41l2.36,2.36l1.04,-1.79L13,11.59V7H11zM21,12c0,-4.97 -4.03,-9 -9,-9C9.17,3 6.65,4.32 5,6.36V4H3v6h6V8H6.26C7.53,6.19 9.63,5 12,5c3.86,0 7,3.14 7,7H21zM10.86,18.91C7.87,18.42 5.51,16.01 5.08,13H3.06c0.5,4.5 4.31,8 8.94,8c0.02,0 0.05,0 0.07,0L10.86,18.91z"/>
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_bright_high.xml b/app/src/main/res/drawable/ic_widget_bright_high.xml
+index 347b80f..bd625d0 100644
+--- a/app/src/main/res/drawable/ic_widget_bright_high.xml
++++ b/app/src/main/res/drawable/ic_widget_bright_high.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M20,8.69L20,4h-4.69L12,0.69 8.69,4L4,4v4.69L0.69,12 4,15.31L4,20h4.69L12,23.31 15.31,20L20,20v-4.69L23.31,12 20,8.69zM12,18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6 6,2.69 6,6 -2.69,6 -6,6zM12,8c-2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4 -1.79,-4 -4,-4z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_bright_low.xml b/app/src/main/res/drawable/ic_widget_bright_low.xml
+index 18bc6f4..ce87dd1 100644
+--- a/app/src/main/res/drawable/ic_widget_bright_low.xml
++++ b/app/src/main/res/drawable/ic_widget_bright_low.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M20,15.31L23.31,12 20,8.69V4h-4.69L12,0.69 8.69,4H4v4.69L0.69,12 4,15.31V20h4.69L12,23.31 15.31,20H20v-4.69zM12,18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6 6,2.69 6,6 -2.69,6 -6,6z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_bright_medium.xml b/app/src/main/res/drawable/ic_widget_bright_medium.xml
+index 75ea108..6717dc0 100644
+--- a/app/src/main/res/drawable/ic_widget_bright_medium.xml
++++ b/app/src/main/res/drawable/ic_widget_bright_medium.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M20,15.31L23.31,12 20,8.69V4h-4.69L12,0.69 8.69,4H4v4.69L0.69,12 4,15.31V20h4.69L12,23.31 15.31,20H20v-4.69zM12,18V6c3.31,0 6,2.69 6,6s-2.69,6 -6,6z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_error.xml b/app/src/main/res/drawable/ic_widget_error.xml
+index 1cfa10e..cc65789 100644
+--- a/app/src/main/res/drawable/ic_widget_error.xml
++++ b/app/src/main/res/drawable/ic_widget_error.xml
+@@ -5,12 +5,12 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,5.99L19.53,19H4.47L12,5.99M12,2L1,21h22L12,2L12,2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,16l-2,0l0,2l2,0z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,10l-2,0l0,5l2,0z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_volume_high.xml b/app/src/main/res/drawable/ic_widget_volume_high.xml
+index 643bc56..dcacef8 100644
+--- a/app/src/main/res/drawable/ic_widget_volume_high.xml
++++ b/app/src/main/res/drawable/ic_widget_volume_high.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M3,9v6h4l5,5L12,4L7,9L3,9zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_volume_low.xml b/app/src/main/res/drawable/ic_widget_volume_low.xml
+index 2195955..d25752f 100644
+--- a/app/src/main/res/drawable/ic_widget_volume_low.xml
++++ b/app/src/main/res/drawable/ic_widget_volume_low.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M7,9v6h4l5,5V4l-5,5H7z" />
+ </vector>
+diff --git a/app/src/main/res/drawable/ic_widget_volume_medium.xml b/app/src/main/res/drawable/ic_widget_volume_medium.xml
+index ae7b596..335da36 100644
+--- a/app/src/main/res/drawable/ic_widget_volume_medium.xml
++++ b/app/src/main/res/drawable/ic_widget_volume_medium.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M18.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM5,9v6h4l5,5V4L9,9H5z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_arrow.xml b/app/src/mobile/res/drawable/ic_action_arrow.xml
+index 3577518..3ff7379 100644
+--- a/app/src/mobile/res/drawable/ic_action_arrow.xml
++++ b/app/src/mobile/res/drawable/ic_action_arrow.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M496.35,480L312.35,296L376,232.35L623.65,480L376,727.65L312.35,664L496.35,480Z" />
+ </vector>
+\ No newline at end of file
+diff --git a/app/src/mobile/res/drawable/ic_action_choose.xml b/app/src/mobile/res/drawable/ic_action_choose.xml
+index a56e705..16df64b 100644
+--- a/app/src/mobile/res/drawable/ic_action_choose.xml
++++ b/app/src/mobile/res/drawable/ic_action_choose.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M20,6h-8l-1.41,-1.41C10.21,4.21 9.7,4 9.17,4L4,4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2L22,8c0,-1.1 -0.9,-2 -2,-2zM19,18L5,18c-0.55,0 -1,-0.45 -1,-1L4,9c0,-0.55 0.45,-1 1,-1h14c0.55,0 1,0.45 1,1v8c0,0.55 -0.45,1 -1,1z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_download.xml b/app/src/mobile/res/drawable/ic_action_download.xml
+index e595bdc..1e544a9 100644
+--- a/app/src/mobile/res/drawable/ic_action_download.xml
++++ b/app/src/mobile/res/drawable/ic_action_download.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+   <path
+-      android:fillColor="@android:color/white"
++      android:fillColor="#FFFFFFFF"
+       android:pathData="M480,640L280,440L336,382L440,486L440,160L520,160L520,486L624,382L680,440L480,640ZM240,800Q207,800 183.5,776.5Q160,753 160,720L160,600L240,600L240,720Q240,720 240,720Q240,720 240,720L720,720Q720,720 720,720Q720,720 720,720L720,600L800,600L800,720Q800,753 776.5,776.5Q753,800 720,800L240,800Z"/>
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_grid.xml b/app/src/mobile/res/drawable/ic_action_grid.xml
+index b77482e..daa3628 100644
+--- a/app/src/mobile/res/drawable/ic_action_grid.xml
++++ b/app/src/mobile/res/drawable/ic_action_grid.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M180,450Q155.25,450 137.63,432.38Q120,414.75 120,390L120,180Q120,155.25 137.63,137.63Q155.25,120 180,120L390,120Q414.75,120 432.38,137.63Q450,155.25 450,180L450,390Q450,414.75 432.38,432.38Q414.75,450 390,450L180,450ZM180,840Q155.25,840 137.63,822.38Q120,804.75 120,780L120,570Q120,545.25 137.63,527.63Q155.25,510 180,510L390,510Q414.75,510 432.38,527.63Q450,545.25 450,570L450,780Q450,804.75 432.38,822.38Q414.75,840 390,840L180,840ZM570,450Q545.25,450 527.63,432.38Q510,414.75 510,390L510,180Q510,155.25 527.63,137.63Q545.25,120 570,120L780,120Q804.75,120 822.38,137.63Q840,155.25 840,180L840,390Q840,414.75 822.38,432.38Q804.75,450 780,450L570,450ZM570,840Q545.25,840 527.63,822.38Q510,804.75 510,780L510,570Q510,545.25 527.63,527.63Q545.25,510 570,510L780,510Q804.75,510 822.38,527.63Q840,545.25 840,570L840,780Q840,804.75 822.38,822.38Q804.75,840 780,840L570,840ZM180,390L390,390L390,180L180,180L180,390ZM570,390L780,390L780,180L570,180L570,390ZM570,780L780,780L780,570L570,570L570,780ZM180,780L390,780L390,570L180,570L180,780ZM570,390L570,390L570,390L570,390L570,390ZM570,570L570,570L570,570L570,570L570,570ZM390,570L390,570L390,570L390,570L390,570ZM390,390L390,390L390,390L390,390L390,390Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_history.xml b/app/src/mobile/res/drawable/ic_action_history.xml
+index 8763b73..ec9b473 100644
+--- a/app/src/mobile/res/drawable/ic_action_history.xml
++++ b/app/src/mobile/res/drawable/ic_action_history.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08L13.5,8L12,8z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_keep.xml b/app/src/mobile/res/drawable/ic_action_keep.xml
+index 8b3ea1c..7758e23 100644
+--- a/app/src/mobile/res/drawable/ic_action_keep.xml
++++ b/app/src/mobile/res/drawable/ic_action_keep.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,17.27l4.15,2.51c0.76,0.46 1.69,-0.22 1.49,-1.08l-1.1,-4.72l3.67,-3.18c0.67,-0.58 0.31,-1.68 -0.57,-1.75l-4.83,-0.41l-1.89,-4.46c-0.34,-0.81 -1.5,-0.81 -1.84,0L9.19,8.63L4.36,9.04c-0.88,0.07 -1.24,1.17 -0.57,1.75l3.67,3.18l-1.1,4.72c-0.2,0.86 0.73,1.54 1.49,1.08L12,17.27z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_list.xml b/app/src/mobile/res/drawable/ic_action_list.xml
+index 5c19726..3c1cd01 100644
+--- a/app/src/mobile/res/drawable/ic_action_list.xml
++++ b/app/src/mobile/res/drawable/ic_action_list.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M320,340Q307.25,340 298.63,331.33Q290,322.65 290,309.83Q290,297 298.63,288.5Q307.25,280 320,280L810,280Q822.75,280 831.38,288.67Q840,297.35 840,310.17Q840,323 831.38,331.5Q822.75,340 810,340L320,340ZM320,510Q307.25,510 298.63,501.33Q290,492.65 290,479.83Q290,467 298.63,458.5Q307.25,450 320,450L810,450Q822.75,450 831.38,458.67Q840,467.35 840,480.17Q840,493 831.38,501.5Q822.75,510 810,510L320,510ZM320,680Q307.25,680 298.63,671.33Q290,662.65 290,649.83Q290,637 298.63,628.5Q307.25,620 320,620L810,620Q822.75,620 831.38,628.67Q840,637.35 840,650.17Q840,663 831.38,671.5Q822.75,680 810,680L320,680ZM149.82,340Q137,340 128.5,331.33Q120,322.65 120,309.83Q120,297 128.68,288.5Q137.35,280 150.18,280Q163,280 171.5,288.67Q180,297.35 180,310.17Q180,323 171.32,331.5Q162.65,340 149.82,340ZM149.82,510Q137,510 128.5,501.33Q120,492.65 120,479.83Q120,467 128.68,458.5Q137.35,450 150.18,450Q163,450 171.5,458.67Q180,467.35 180,480.17Q180,493 171.32,501.5Q162.65,510 149.82,510ZM149.82,680Q137,680 128.5,671.33Q120,662.65 120,649.83Q120,637 128.68,628.5Q137.35,620 150.18,620Q163,620 171.5,628.67Q180,637.35 180,650.17Q180,663 171.32,671.5Q162.65,680 149.82,680Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_refresh.xml b/app/src/mobile/res/drawable/ic_action_refresh.xml
+index 0d768f6..df9a7d1 100644
+--- a/app/src/mobile/res/drawable/ic_action_refresh.xml
++++ b/app/src/mobile/res/drawable/ic_action_refresh.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_retry.xml b/app/src/mobile/res/drawable/ic_action_retry.xml
+index b524e45..d9a72f9 100644
+--- a/app/src/mobile/res/drawable/ic_action_retry.xml
++++ b/app/src/mobile/res/drawable/ic_action_retry.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M480,800Q347,800 253.5,706.5Q160,613 160,480Q160,347 253.5,253.5Q347,160 480,160Q565,160 629,194.5Q693,229 740,289L740,160L800,160L800,414L546,414L546,354L714,354Q676,294 617,257Q558,220 480,220Q371,220 295.5,295.5Q220,371 220,480Q220,589 295.5,664.5Q371,740 480,740Q563,740 632,692.5Q701,645 728,567L790,567Q761,672 675,736Q589,800 480,800Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_scan.xml b/app/src/mobile/res/drawable/ic_action_scan.xml
+index f49fd01..a1e1405 100644
+--- a/app/src/mobile/res/drawable/ic_action_scan.xml
++++ b/app/src/mobile/res/drawable/ic_action_scan.xml
+@@ -5,36 +5,36 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M3,11h8V3H3V11zM5,5h4v4H5V5z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M3,21h8v-8H3V21zM5,15h4v4H5V15z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,3v8h8V3H13zM19,9h-4V5h4V9z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M19,19h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,13h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15,15h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M13,17h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15,19h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M17,17h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M17,13h2v2h-2z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M19,15h2v2h-2z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_search.xml b/app/src/mobile/res/drawable/ic_action_search.xml
+index 2eba012..50e7402 100644
+--- a/app/src/mobile/res/drawable/ic_action_search.xml
++++ b/app/src/mobile/res/drawable/ic_action_search.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_share.xml b/app/src/mobile/res/drawable/ic_action_share.xml
+index 3a65b17..dc46438 100644
+--- a/app/src/mobile/res/drawable/ic_action_share.xml
++++ b/app/src/mobile/res/drawable/ic_action_share.xml
+@@ -5,6 +5,6 @@
+     android:viewportHeight="960"
+     android:tint="?attr/colorControlNormal">
+   <path
+-      android:fillColor="@android:color/white"
++      android:fillColor="#FFFFFFFF"
+       android:pathData="M240,920Q207,920 183.5,896.5Q160,873 160,840L160,400Q160,367 183.5,343.5Q207,320 240,320L360,320L360,400L240,400Q240,400 240,400Q240,400 240,400L240,840Q240,840 240,840Q240,840 240,840L720,840Q720,840 720,840Q720,840 720,840L720,400Q720,400 720,400Q720,400 720,400L600,400L600,320L720,320Q753,320 776.5,343.5Q800,367 800,400L800,840Q800,873 776.5,896.5Q753,920 720,920L240,920ZM440,640L440,193L376,257L320,200L480,40L640,200L584,257L520,193L520,640L440,640Z"/>
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_subtitle.xml b/app/src/mobile/res/drawable/ic_action_subtitle.xml
+index f218cf1..efee52b 100644
+--- a/app/src/mobile/res/drawable/ic_action_subtitle.xml
++++ b/app/src/mobile/res/drawable/ic_action_subtitle.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M576.54,265L420.39,265Q402.76,265 390.42,252.65Q378.08,240.29 378.08,222.65Q378.08,205 390.42,192.5Q402.76,180 420.39,180L817.69,180Q835.32,180 847.66,192.35Q860,204.71 860,222.35Q860,240 847.66,252.5Q835.32,265 817.69,265L661.54,265L661.54,737.69Q661.54,755.32 649.18,767.66Q636.83,780 619.18,780Q601.54,780 589.04,767.55Q576.54,755.09 576.54,737.31L576.54,265ZM219.23,463.08L142.31,463.08Q124.68,463.08 112.34,450.72Q100,438.37 100,420.72Q100,403.08 112.34,390.58Q124.68,378.08 142.31,378.08L380.77,378.08Q398.4,378.08 410.74,390.43Q423.08,402.78 423.08,420.43Q423.08,438.08 410.74,450.58Q398.4,463.08 380.77,463.08L303.85,463.08L303.85,737.69Q303.85,755.32 291.49,767.66Q279.14,780 261.49,780Q243.85,780 231.54,767.66Q219.23,755.32 219.23,737.69L219.23,463.08Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_sync.xml b/app/src/mobile/res/drawable/ic_action_sync.xml
+index 49e364b..b4829ad 100644
+--- a/app/src/mobile/res/drawable/ic_action_sync.xml
++++ b/app/src/mobile/res/drawable/ic_action_sync.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,4L12,1L8,5l4,4L12,6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_action_upload.xml b/app/src/mobile/res/drawable/ic_action_upload.xml
+index c2c350e..c4706b1 100644
+--- a/app/src/mobile/res/drawable/ic_action_upload.xml
++++ b/app/src/mobile/res/drawable/ic_action_upload.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,640L440,314L336,418L280,360L480,160L680,360L624,418L520,314L520,640L440,640ZM240,800Q207,800 183.5,776.5Q160,753 160,720L160,600L240,600L240,720Q240,720 240,720Q240,720 240,720L720,720Q720,720 720,720Q720,720 720,720L720,600L800,600L800,720Q800,753 776.5,776.5Q753,800 720,800L240,800Z"/>
+ </vector>
+\ No newline at end of file
+diff --git a/app/src/mobile/res/drawable/ic_cast_mobile.xml b/app/src/mobile/res/drawable/ic_cast_mobile.xml
+index 2f9f942..d2df50d 100644
+--- a/app/src/mobile/res/drawable/ic_cast_mobile.xml
++++ b/app/src/mobile/res/drawable/ic_cast_mobile.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M260,920Q236,920 218,902Q200,884 200,860L200,100Q200,76 218,58Q236,40 260,40L700,40Q724,40 742,58Q760,76 760,100L760,860Q760,884 742,902Q724,920 700,920L260,920ZM260,830L260,860Q260,860 260,860Q260,860 260,860L700,860Q700,860 700,860Q700,860 700,860L700,830L260,830ZM260,770L700,770L700,190L260,190L260,770ZM260,130L700,130L700,100Q700,100 700,100Q700,100 700,100L260,100Q260,100 260,100Q260,100 260,100L260,130ZM260,130L260,100Q260,100 260,100Q260,100 260,100L260,100Q260,100 260,100Q260,100 260,100L260,130L260,130ZM260,830L260,830L260,860Q260,860 260,860Q260,860 260,860L260,860Q260,860 260,860Q260,860 260,860L260,830Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_cast_tv.xml b/app/src/mobile/res/drawable/ic_cast_tv.xml
+index 5e58f3b..c481606 100644
+--- a/app/src/mobile/res/drawable/ic_cast_tv.xml
++++ b/app/src/mobile/res/drawable/ic_cast_tv.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M330,840L330,760L140,760Q116,760 98,742Q80,724 80,700L80,180Q80,156 98,138Q116,120 140,120L820,120Q844,120 862,138Q880,156 880,180L880,700Q880,724 862,742Q844,760 820,760L630,760L630,840L330,840ZM140,700L820,700Q820,700 820,700Q820,700 820,700L820,180Q820,180 820,180Q820,180 820,180L140,180Q140,180 140,180Q140,180 140,180L140,700Q140,700 140,700Q140,700 140,700ZM140,700Q140,700 140,700Q140,700 140,700L140,180Q140,180 140,180Q140,180 140,180L140,180Q140,180 140,180Q140,180 140,180L140,700Q140,700 140,700Q140,700 140,700L140,700Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_back.xml b/app/src/mobile/res/drawable/ic_control_back.xml
+index 541189c..e912d72 100644
+--- a/app/src/mobile/res/drawable/ic_control_back.xml
++++ b/app/src/mobile/res/drawable/ic_control_back.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M17.77,3.77l-1.77,-1.77l-10,10l10,10l1.77,-1.77l-8.23,-8.23z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_cast.xml b/app/src/mobile/res/drawable/ic_control_cast.xml
+index 7a6c2c7..0483a00 100644
+--- a/app/src/mobile/res/drawable/ic_control_cast.xml
++++ b/app/src/mobile/res/drawable/ic_control_cast.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M21,3L3,3c-1.1,0 -2,0.9 -2,2v3h2L3,5h18v14h-7v2h7c1.1,0 2,-0.9 2,-2L23,5c0,-1.1 -0.9,-2 -2,-2zM1,18v3h3c0,-1.66 -1.34,-3 -3,-3zM1,14v2c2.76,0 5,2.24 5,5h2c0,-3.87 -3.13,-7 -7,-7zM1,10v2c4.97,0 9,4.03 9,9h2c0,-6.08 -4.93,-11 -11,-11z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_full.xml b/app/src/mobile/res/drawable/ic_control_full.xml
+index d44128f..35325a9 100644
+--- a/app/src/mobile/res/drawable/ic_control_full.xml
++++ b/app/src/mobile/res/drawable/ic_control_full.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M7,14L5,14v5h5v-2L7,17v-3zM5,10h2L7,7h3L10,5L5,5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2L19,5h-5z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_info.xml b/app/src/mobile/res/drawable/ic_control_info.xml
+index b08088e..085665e 100644
+--- a/app/src/mobile/res/drawable/ic_control_info.xml
++++ b/app/src/mobile/res/drawable/ic_control_info.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M11,7h2v2h-2zM11,11h2v6h-2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_lock_off.xml b/app/src/mobile/res/drawable/ic_control_lock_off.xml
+index 2555e56..a1c2d6a 100644
+--- a/app/src/mobile/res/drawable/ic_control_lock_off.xml
++++ b/app/src/mobile/res/drawable/ic_control_lock_off.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M18,8h-1L17,6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6h2c0,-1.66 1.34,-3 3,-3s3,1.34 3,3v2L6,8c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2L20,10c0,-1.1 -0.9,-2 -2,-2zM18,20L6,20L6,10h12v10zM12,17c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_lock_on.xml b/app/src/mobile/res/drawable/ic_control_lock_on.xml
+index de29a59..fb801de 100644
+--- a/app/src/mobile/res/drawable/ic_control_lock_on.xml
++++ b/app/src/mobile/res/drawable/ic_control_lock_on.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M18,8h-1L17,6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2L6,8c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2L20,10c0,-1.1 -0.9,-2 -2,-2zM9,6c0,-1.66 1.34,-3 3,-3s3,1.34 3,3v2L9,8L9,6zM18,20L6,20L6,10h12v10zM12,17c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_rotate.xml b/app/src/mobile/res/drawable/ic_control_rotate.xml
+index 0234287..17f2dbf 100644
+--- a/app/src/mobile/res/drawable/ic_control_rotate.xml
++++ b/app/src/mobile/res/drawable/ic_control_rotate.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M16.48,2.52c3.27,1.55 5.61,4.72 5.97,8.48h1.5C23.44,4.84 18.29,0 12,0l-0.66,0.03 3.81,3.81 1.33,-1.32zM10.23,1.75c-0.59,-0.59 -1.54,-0.59 -2.12,0L1.75,8.11c-0.59,0.59 -0.59,1.54 0,2.12l12.02,12.02c0.59,0.59 1.54,0.59 2.12,0l6.36,-6.36c0.59,-0.59 0.59,-1.54 0,-2.12L10.23,1.75zM14.83,21.19L2.81,9.17l6.36,-6.36 12.02,12.02 -6.36,6.36zM7.52,21.48C4.25,19.94 1.91,16.76 1.55,13L0.05,13C0.56,19.16 5.71,24 12,24l0.66,-0.03 -3.81,-3.81 -1.33,1.32z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_control_setting.xml b/app/src/mobile/res/drawable/ic_control_setting.xml
+index ef479c2..773af6b 100644
+--- a/app/src/mobile/res/drawable/ic_control_setting.xml
++++ b/app/src/mobile/res/drawable/ic_control_setting.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M546,880L414,880Q403,880 394.5,873Q386,866 384,855L368,754Q349,747 328,735Q307,723 291,710L198,753Q187,758 176,754.5Q165,751 159,740L93,623Q87,613 90,602Q93,591 102,584L188,521Q186,512 185.5,500.5Q185,489 185,480Q185,471 185.5,459.5Q186,448 188,439L102,376Q93,369 90,358Q87,347 93,337L159,220Q165,209 176,205.5Q187,202 198,207L291,250Q307,237 328,225Q349,213 368,207L384,105Q386,94 394.5,87Q403,80 414,80L546,80Q557,80 565.5,87Q574,94 576,105L592,206Q611,213 632.5,224.5Q654,236 669,250L762,207Q773,202 784,205.5Q795,209 801,220L867,336Q873,346 870.5,357.5Q868,369 858,376L772,437Q774,447 774.5,458.5Q775,470 775,480Q775,490 774.5,501Q774,512 772,522L858,584Q867,591 870,602Q873,613 867,623L801,740Q795,751 784,754.5Q773,758 762,753L669,710Q653,723 632.5,735.5Q612,748 592,754L576,855Q574,866 565.5,873Q557,880 546,880ZM480,610Q534,610 572,572Q610,534 610,480Q610,426 572,388Q534,350 480,350Q426,350 388,388Q350,426 350,480Q350,534 388,572Q426,610 480,610ZM480,550Q451,550 430.5,529.5Q410,509 410,480Q410,451 430.5,430.5Q451,410 480,410Q509,410 529.5,430.5Q550,451 550,480Q550,509 529.5,529.5Q509,550 480,550ZM480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480ZM436,820L524,820L538,708Q571,700 600.5,683Q630,666 654,642L760,688L800,616L706,547Q710,530 712.5,513.5Q715,497 715,480Q715,463 713,446.5Q711,430 706,413L800,344L760,272L654,318Q631,292 602,274.5Q573,257 538,252L524,140L436,140L422,252Q388,259 358.5,276Q329,293 306,318L200,272L160,344L254,413Q250,430 247.5,446.5Q245,463 245,480Q245,497 247.5,513.5Q250,530 254,547L160,616L200,688L306,642Q330,666 359.5,683Q389,700 422,708L436,820Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_detail_more.xml b/app/src/mobile/res/drawable/ic_detail_more.xml
+index 02e1af4..f99f86d 100644
+--- a/app/src/mobile/res/drawable/ic_detail_more.xml
++++ b/app/src/mobile/res/drawable/ic_detail_more.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_detail_reverse.xml b/app/src/mobile/res/drawable/ic_detail_reverse.xml
+index 1cfa112..8c29f2a 100644
+--- a/app/src/mobile/res/drawable/ic_detail_reverse.xml
++++ b/app/src/mobile/res/drawable/ic_detail_reverse.xml
+@@ -5,9 +5,9 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M18,12l4,-4l-4,-4l0,3l-15,0l0,2l15,0z" />
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M6,12l-4,4l4,4l0,-3l15,0l0,-2l-15,0z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_live_block.xml b/app/src/mobile/res/drawable/ic_live_block.xml
+index 63f329f..424abcc 100644
+--- a/app/src/mobile/res/drawable/ic_live_block.xml
++++ b/app/src/mobile/res/drawable/ic_live_block.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69L5.69,16.9C4.63,15.55 4,13.85 4,12zM12,20c-1.85,0 -3.55,-0.63 -4.9,-1.69L18.31,7.1C19.37,8.45 20,10.15 20,12c0,4.42 -3.58,8 -8,8z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_live_boot.xml b/app/src/mobile/res/drawable/ic_live_boot.xml
+index 8b40e9c..4719de7 100644
+--- a/app/src/mobile/res/drawable/ic_live_boot.xml
++++ b/app/src/mobile/res/drawable/ic_live_boot.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M6,15c-0.83,0 -1.58,0.34 -2.12,0.88C2.7,17.06 2,22 2,22s4.94,-0.7 6.12,-1.88C8.66,19.58 9,18.83 9,18C9,16.34 7.66,15 6,15zM6.71,18.71c-0.28,0.28 -2.17,0.76 -2.17,0.76s0.47,-1.88 0.76,-2.17C5.47,17.11 5.72,17 6,17c0.55,0 1,0.45 1,1C7,18.28 6.89,18.53 6.71,18.71zM17.42,13.65L17.42,13.65c6.36,-6.36 4.24,-11.31 4.24,-11.31s-4.95,-2.12 -11.31,4.24l-2.49,-0.5C7.21,5.95 6.53,6.16 6.05,6.63L2,10.69l5,2.14L11.17,17l2.14,5l4.05,-4.05c0.47,-0.47 0.68,-1.15 0.55,-1.81L17.42,13.65zM7.41,10.83L5.5,10.01l1.97,-1.97l1.44,0.29C8.34,9.16 7.83,10.03 7.41,10.83zM13.99,18.5l-0.82,-1.91c0.8,-0.42 1.67,-0.93 2.49,-1.5l0.29,1.44L13.99,18.5zM16,12.24c-1.32,1.32 -3.38,2.4 -4.04,2.73l-2.93,-2.93c0.32,-0.65 1.4,-2.71 2.73,-4.04c4.68,-4.68 8.23,-3.99 8.23,-3.99S20.68,7.56 16,12.24zM15,11c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2s-2,0.9 -2,2S13.9,11 15,11z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_live_pass.xml b/app/src/mobile/res/drawable/ic_live_pass.xml
+index 523610a..3c3c91a 100644
+--- a/app/src/mobile/res/drawable/ic_live_pass.xml
++++ b/app/src/mobile/res/drawable/ic_live_pass.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M22,19h-6v-4h-2.68c-1.14,2.42 -3.6,4 -6.32,4 -3.86,0 -7,-3.14 -7,-7s3.14,-7 7,-7c2.72,0 5.17,1.58 6.32,4L24,9v6h-2v4zM18,17h2v-4h2v-2L11.94,11l-0.23,-0.67C11.01,8.34 9.11,7 7,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5c2.11,0 4.01,-1.34 4.71,-3.33l0.23,-0.67L18,13v4zM7,15c-1.65,0 -3,-1.35 -3,-3s1.35,-3 3,-3 3,1.35 3,3 -1.35,3 -3,3zM7,11c-0.55,0 -1,0.45 -1,1s0.45,1 1,1 1,-0.45 1,-1 -0.45,-1 -1,-1z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_nav_live.xml b/app/src/mobile/res/drawable/ic_nav_live.xml
+index 507f8b2..e2b419a 100644
+--- a/app/src/mobile/res/drawable/ic_nav_live.xml
++++ b/app/src/mobile/res/drawable/ic_nav_live.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M438,617L613,503Q627,494 627,478Q627,462 613,453L438,339Q423,329 407.5,337.37Q392,345.74 392,364L392,592Q392,610.26 407.5,618.63Q423,627 438,617ZM140,800Q116,800 98,782Q80,764 80,740L80,220Q80,196 98,178Q116,160 140,160L820,160Q844.75,160 862.38,178Q880,196 880,220L880,740Q880,764 862.38,782Q844.75,800 820,800L140,800ZM140,740L140,740Q140,740 140,740Q140,740 140,740L140,220Q140,220 140,220Q140,220 140,220L140,220Q140,220 140,220Q140,220 140,220L140,740Q140,740 140,740Q140,740 140,740ZM140,740L820,740Q820,740 820,740Q820,740 820,740L820,220Q820,220 820,220Q820,220 820,220L140,220Q140,220 140,220Q140,220 140,220L140,740Q140,740 140,740Q140,740 140,740Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_nav_setting.xml b/app/src/mobile/res/drawable/ic_nav_setting.xml
+index aed8533..0467a86 100644
+--- a/app/src/mobile/res/drawable/ic_nav_setting.xml
++++ b/app/src/mobile/res/drawable/ic_nav_setting.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M546,880L414,880Q403,880 394.5,873Q386,866 384,855L368,754Q349,747 328,735Q307,723 291,710L198,753Q187,758 176,754.5Q165,751 159,740L93,623Q87,613 90,602Q93,591 102,584L188,521Q186,512 185.5,500.5Q185,489 185,480Q185,471 185.5,459.5Q186,448 188,439L102,376Q93,369 90,358Q87,347 93,337L159,220Q165,209 176,205.5Q187,202 198,207L291,250Q307,237 328,225Q349,213 368,207L384,105Q386,94 394.5,87Q403,80 414,80L546,80Q557,80 565.5,87Q574,94 576,105L592,206Q611,213 632.5,224.5Q654,236 669,250L762,207Q773,202 784,205.5Q795,209 801,220L867,336Q873,346 870.5,357.5Q868,369 858,376L772,437Q774,447 774.5,458.5Q775,470 775,480Q775,490 774.5,501Q774,512 772,522L858,584Q867,591 870,602Q873,613 867,623L801,740Q795,751 784,754.5Q773,758 762,753L669,710Q653,723 632.5,735.5Q612,748 592,754L576,855Q574,866 565.5,873Q557,880 546,880ZM480,610Q534,610 572,572Q610,534 610,480Q610,426 572,388Q534,350 480,350Q426,350 388,388Q350,426 350,480Q350,534 388,572Q426,610 480,610ZM480,550Q451,550 430.5,529.5Q410,509 410,480Q410,451 430.5,430.5Q451,410 480,410Q509,410 529.5,430.5Q550,451 550,480Q550,509 529.5,529.5Q509,550 480,550ZM480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480Q480,480 480,480L480,480L480,480L480,480Q480,480 480,480Q480,480 480,480L480,480ZM436,820L524,820L538,708Q571,700 600.5,683Q630,666 654,642L760,688L800,616L706,547Q710,530 712.5,513.5Q715,497 715,480Q715,463 713,446.5Q711,430 706,413L800,344L760,272L654,318Q631,292 602,274.5Q573,257 538,252L524,140L436,140L422,252Q388,259 358.5,276Q329,293 306,318L200,272L160,344L254,413Q250,430 247.5,446.5Q245,463 245,480Q245,497 247.5,513.5Q250,530 254,547L160,616L200,688L306,642Q330,666 359.5,683Q389,700 422,708L436,820Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_nav_vod.xml b/app/src/mobile/res/drawable/ic_nav_vod.xml
+index d23ce1c..1d464c0 100644
+--- a/app/src/mobile/res/drawable/ic_nav_vod.xml
++++ b/app/src/mobile/res/drawable/ic_nav_vod.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M140,160L214,312L344,312L270,160L359,160L433,312L563,312L489,160L578,160L652,312L782,312L708,160L820,160Q844,160 862,178Q880,196 880,220L880,740Q880,764 862,782Q844,800 820,800L140,800Q116,800 98,782Q80,764 80,740L80,220Q80,196 98,178Q116,160 140,160L140,160ZM140,372L140,740Q140,740 140,740Q140,740 140,740L820,740Q820,740 820,740Q820,740 820,740L820,372L140,372ZM140,372L140,372L140,740Q140,740 140,740Q140,740 140,740L140,740Q140,740 140,740Q140,740 140,740L140,372Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_notify_next.xml b/app/src/mobile/res/drawable/ic_notify_next.xml
+index f44de62..12e9947 100644
+--- a/app/src/mobile/res/drawable/ic_notify_next.xml
++++ b/app/src/mobile/res/drawable/ic_notify_next.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M660,720L660,240L740,240L740,720L660,720ZM220,720L220,240L580,480L220,720ZM300,480L300,480L300,480L300,480ZM300,570L436,480L300,390L300,570Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_notify_pause.xml b/app/src/mobile/res/drawable/ic_notify_pause.xml
+index ec16b14..9bfa410 100644
+--- a/app/src/mobile/res/drawable/ic_notify_pause.xml
++++ b/app/src/mobile/res/drawable/ic_notify_pause.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M560,760L560,200L720,200L720,760L560,760ZM240,760L240,200L400,200L400,760L240,760Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_notify_play.xml b/app/src/mobile/res/drawable/ic_notify_play.xml
+index d91feab..a6baf3e 100644
+--- a/app/src/mobile/res/drawable/ic_notify_play.xml
++++ b/app/src/mobile/res/drawable/ic_notify_play.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M320,760L320,200L760,480L320,760Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_notify_prev.xml b/app/src/mobile/res/drawable/ic_notify_prev.xml
+index 11f1b62..e029118 100644
+--- a/app/src/mobile/res/drawable/ic_notify_prev.xml
++++ b/app/src/mobile/res/drawable/ic_notify_prev.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M220,720L220,240L300,240L300,720L220,720ZM740,720L380,480L740,240L740,720ZM660,480L660,480L660,480L660,480ZM660,570L660,390L524,480L660,570Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_site_block.xml b/app/src/mobile/res/drawable/ic_site_block.xml
+index 63f329f..424abcc 100644
+--- a/app/src/mobile/res/drawable/ic_site_block.xml
++++ b/app/src/mobile/res/drawable/ic_site_block.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69L5.69,16.9C4.63,15.55 4,13.85 4,12zM12,20c-1.85,0 -3.55,-0.63 -4.9,-1.69L18.31,7.1C19.37,8.45 20,10.15 20,12c0,4.42 -3.58,8 -8,8z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_site_change.xml b/app/src/mobile/res/drawable/ic_site_change.xml
+index a6f6fb1..51d26ae 100644
+--- a/app/src/mobile/res/drawable/ic_site_change.xml
++++ b/app/src/mobile/res/drawable/ic_site_change.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M12,4L12,1L8,5l4,4L12,6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_site_search.xml b/app/src/mobile/res/drawable/ic_site_search.xml
+index cbf0cc7..26bbd49 100644
+--- a/app/src/mobile/res/drawable/ic_site_search.xml
++++ b/app/src/mobile/res/drawable/ic_site_search.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_subtitle_down.xml b/app/src/mobile/res/drawable/ic_subtitle_down.xml
+index 5252b67..64fa064 100644
+--- a/app/src/mobile/res/drawable/ic_subtitle_down.xml
++++ b/app/src/mobile/res/drawable/ic_subtitle_down.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,160L440,647L216,423L160,480L480,800L800,480L744,423L520,647L520,160L440,160Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_subtitle_large.xml b/app/src/mobile/res/drawable/ic_subtitle_large.xml
+index 40c2353..9def0f7 100644
+--- a/app/src/mobile/res/drawable/ic_subtitle_large.xml
++++ b/app/src/mobile/res/drawable/ic_subtitle_large.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,520L200,520L200,440L440,440L440,200L520,200L520,440L760,440L760,520L520,520L520,760L440,760L440,520Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_subtitle_reset.xml b/app/src/mobile/res/drawable/ic_subtitle_reset.xml
+index dbd38d7..df0a7ea 100644
+--- a/app/src/mobile/res/drawable/ic_subtitle_reset.xml
++++ b/app/src/mobile/res/drawable/ic_subtitle_reset.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,838Q319,823 239.5,732.5Q160,642 160,520Q160,454 186,393.5Q212,333 260,288L317,345Q279,379 259.5,424Q240,469 240,520Q240,608 296,675.5Q352,743 440,758L440,838ZM520,838L520,758Q607,742 663.5,675Q720,608 720,520Q720,420 650,350Q580,280 480,280L477,280L521,324L465,380L325,240L465,100L521,156L477,200L480,200Q614,200 707,293Q800,386 800,520Q800,641 720.5,731.5Q641,822 520,838Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_subtitle_small.xml b/app/src/mobile/res/drawable/ic_subtitle_small.xml
+index 454078b..47176e7 100644
+--- a/app/src/mobile/res/drawable/ic_subtitle_small.xml
++++ b/app/src/mobile/res/drawable/ic_subtitle_small.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M200,520L200,440L760,440L760,520L200,520Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_subtitle_up.xml b/app/src/mobile/res/drawable/ic_subtitle_up.xml
+index ee52104..0acc281 100644
+--- a/app/src/mobile/res/drawable/ic_subtitle_up.xml
++++ b/app/src/mobile/res/drawable/ic_subtitle_up.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,800L440,313L216,537L160,480L480,160L800,480L744,537L520,313L520,800L440,800Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_sync_download.xml b/app/src/mobile/res/drawable/ic_sync_download.xml
+index 5252b67..64fa064 100644
+--- a/app/src/mobile/res/drawable/ic_sync_download.xml
++++ b/app/src/mobile/res/drawable/ic_sync_download.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,160L440,647L216,423L160,480L480,800L800,480L744,423L520,647L520,160L440,160Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_sync_two.xml b/app/src/mobile/res/drawable/ic_sync_two.xml
+index 205b802..7ed418b 100644
+--- a/app/src/mobile/res/drawable/ic_sync_two.xml
++++ b/app/src/mobile/res/drawable/ic_sync_two.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M320,520L320,233L217,336L160,280L360,80L560,280L503,336L400,233L400,520L320,520ZM600,880L400,680L457,624L560,727L560,440L640,440L640,727L743,624L800,680L600,880Z" />
+ </vector>
+diff --git a/app/src/mobile/res/drawable/ic_sync_upload.xml b/app/src/mobile/res/drawable/ic_sync_upload.xml
+index ee52104..0acc281 100644
+--- a/app/src/mobile/res/drawable/ic_sync_upload.xml
++++ b/app/src/mobile/res/drawable/ic_sync_upload.xml
+@@ -5,6 +5,6 @@
+     android:viewportWidth="960"
+     android:viewportHeight="960">
+     <path
+-        android:fillColor="@android:color/white"
++        android:fillColor="#FFFFFFFF"
+         android:pathData="M440,800L440,313L216,537L160,480L480,160L800,480L744,537L520,313L520,800L440,800Z" />
+ </vector>

@@ -1,0 +1,1060 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/Updater.java b/app/src/leanback/java/com/fongmi/android/tv/Updater.java
+deleted file mode 100644
+index 499ce8f..0000000
+--- a/app/src/leanback/java/com/fongmi/android/tv/Updater.java
++++ /dev/null
+@@ -1,137 +0,0 @@
+-package com.fongmi.android.tv;
+-
+-import android.app.Activity;
+-import android.view.LayoutInflater;
+-import android.view.View;
+-
+-import androidx.appcompat.app.AlertDialog;
+-
+-import com.fongmi.android.tv.databinding.DialogUpdateBinding;
+-import com.fongmi.android.tv.utils.Download;
+-import com.fongmi.android.tv.utils.FileUtil;
+-import com.fongmi.android.tv.utils.Notify;
+-import com.fongmi.android.tv.utils.ResUtil;
+-import com.github.catvod.net.OkHttp;
+-import com.github.catvod.utils.Github;
+-import com.github.catvod.utils.Path;
+-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+-
+-import org.json.JSONObject;
+-
+-import java.io.File;
+-import java.util.Locale;
+-
+-public class Updater implements Download.Callback {
+-
+-    private DialogUpdateBinding binding;
+-    private AlertDialog dialog;
+-    private boolean dev;
+-
+-    private static class Loader {
+-        static volatile Updater INSTANCE = new Updater();
+-    }
+-
+-    public static Updater get() {
+-        return Loader.INSTANCE;
+-    }
+-
+-    private File getFile() {
+-        return Path.cache("update.apk");
+-    }
+-
+-    private String getJson() {
+-        return Github.getJson(dev, BuildConfig.FLAVOR_mode);
+-    }
+-
+-    private String getApk() {
+-        return Github.getApk(dev, BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
+-    }
+-
+-    public Updater force() {
+-        Notify.show(R.string.update_check);
+-        Setting.putUpdate(true);
+-        return this;
+-    }
+-
+-    public Updater release() {
+-        this.dev = false;
+-        return this;
+-    }
+-
+-    public Updater dev() {
+-        this.dev = true;
+-        return this;
+-    }
+-
+-    private Updater check() {
+-        dismiss();
+-        return this;
+-    }
+-
+-    public void start(Activity activity) {
+-        App.execute(() -> doInBackground(activity));
+-    }
+-
+-    private boolean need(int code, String name) {
+-        return Setting.getUpdate() && (dev ? !name.equals(BuildConfig.VERSION_NAME) && code >= BuildConfig.VERSION_CODE : code > BuildConfig.VERSION_CODE);
+-    }
+-
+-    private void doInBackground(Activity activity) {
+-        try {
+-            JSONObject object = new JSONObject(OkHttp.string(getJson()));
+-            String name = object.optString("name");
+-            String desc = object.optString("desc");
+-            int code = object.optInt("code");
+-            if (need(code, name)) App.post(() -> show(activity, name, desc));
+-        } catch (Exception e) {
+-            e.printStackTrace();
+-        }
+-    }
+-
+-    private void show(Activity activity, String version, String desc) {
+-        binding = DialogUpdateBinding.inflate(LayoutInflater.from(activity));
+-        binding.version.setText(ResUtil.getString(R.string.update_version, version));
+-        binding.confirm.setOnClickListener(this::confirm);
+-        binding.cancel.setOnClickListener(this::cancel);
+-        check().create(activity).show();
+-        binding.desc.setText(desc);
+-    }
+-
+-    private AlertDialog create(Activity activity) {
+-        return dialog = new MaterialAlertDialogBuilder(activity).setView(binding.getRoot()).setCancelable(false).create();
+-    }
+-
+-    private void cancel(View view) {
+-        Setting.putUpdate(false);
+-        dismiss();
+-    }
+-
+-    private void confirm(View view) {
+-        binding.confirm.setEnabled(false);
+-        Download.create(getApk(), getFile(), this).start();
+-    }
+-
+-    private void dismiss() {
+-        try {
+-            if (dialog != null) dialog.dismiss();
+-        } catch (Exception ignored) {
+-        }
+-    }
+-
+-    @Override
+-    public void progress(int progress) {
+-        binding.confirm.setText(String.format(Locale.getDefault(), "%1$d%%", progress));
+-    }
+-
+-    @Override
+-    public void error(String msg) {
+-        Notify.show(msg);
+-        dismiss();
+-    }
+-
+-    @Override
+-    public void success(File file) {
+-        FileUtil.openFile(file);
+-        dismiss();
+-    }
+-}
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 39bd3d9..f71a62d 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -1,6 +1,5 @@
+ package com.fongmi.android.tv.ui.activity;
+ 
+-import android.Manifest;
+ import android.content.Intent;
+ import android.graphics.drawable.Drawable;
+ import android.text.TextUtils;
+@@ -30,7 +29,6 @@ import com.bumptech.glide.request.target.Target;
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+-import com.fongmi.android.tv.Updater;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+@@ -64,11 +62,11 @@ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.KeyUtil;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.StoragePermission;
+ import com.fongmi.android.tv.utils.Tbs;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.utils.Prefers;
+ import com.github.catvod.utils.Trans;
+-import com.permissionx.guolindev.PermissionX;
+ 
+ import org.greenrobot.eventbus.Subscribe;
+ import org.greenrobot.eventbus.ThreadMode;
+@@ -90,6 +88,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+     private boolean confirm;
+     private Clock mClock;
+     private View mFocus;
++    private Config pendingConfig;
++    private String pendingSuccess;
+ 
+     private Site getHome() {
+         return VodConfig.get().getHome();
+@@ -110,7 +110,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+     protected void initView() {
+         DLNARendererService.Companion.start(this, R.drawable.ic_logo);
+         mClock = Clock.create(mBinding.clock).format("MM/dd HH:mm:ss");
+-        Updater.get().release().start(this);
+         Server.get().start();
+         Tbs.init();
+         setTitleView();
+@@ -302,13 +301,37 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+     }
+ 
+     private void setConfig(Config config, String success) {
+-        if (config.getUrl().startsWith("file") && !PermissionX.isGranted(getActivity(), Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+-            PermissionX.init(this).permissions(Manifest.permission.WRITE_EXTERNAL_STORAGE).request((allGranted, grantedList, deniedList) -> load(config, success));
++        if (config.getUrl().startsWith("file") && !StoragePermission.canLoad(config.getUrl())) {
++            if (!StoragePermission.isLegacyGranted()) {
++                StoragePermission.requestLegacy(this, () -> setConfig(config, success));
++            } else if (StoragePermission.isScopedBlocked()) {
++                pendingConfig = config;
++                pendingSuccess = success;
++                if (!StoragePermission.requestAllFiles(this, FileChooser.REQUEST_STORAGE_ACCESS)) {
++                    pendingConfig = null;
++                    pendingSuccess = null;
++                    Notify.show(R.string.error_storage_permission);
++                }
++            } else {
++                load(config, success);
++            }
+         } else {
+             load(config, success);
+         }
+     }
+ 
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode != FileChooser.REQUEST_STORAGE_ACCESS || pendingConfig == null) return;
++        Config config = pendingConfig;
++        String success = pendingSuccess;
++        pendingConfig = null;
++        pendingSuccess = null;
++        if (StoragePermission.canLoad(config.getUrl())) load(config, success);
++        else Notify.show(R.string.error_storage_permission);
++    }
++
+     public void initConfig() {
+         if (isLoading()) return;
+         WallConfig.get().init();
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+index 2f23b3c..73d5003 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+@@ -5,13 +5,13 @@ import android.app.Activity;
+ import android.content.Intent;
+ import android.view.View;
+ 
++import androidx.annotation.Nullable;
+ import androidx.viewbinding.ViewBinding;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.BuildConfig;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+-import com.fongmi.android.tv.Updater;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+@@ -37,9 +37,11 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.LiveDialog;
+ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+ import com.fongmi.android.tv.ui.dialog.SiteDialog;
++import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.StoragePermission;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.bean.Doh;
+ import com.github.catvod.net.OkHttp;
+@@ -55,6 +57,7 @@ import java.util.List;
+ public class SettingActivity extends BaseActivity implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, DohCallback, ProxyCallback {
+ 
+     private ActivitySettingBinding mBinding;
++    private Config pendingConfig;
+     private String[] backup;
+     private int type;
+ 
+@@ -112,7 +115,6 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         mBinding.restore.setOnClickListener(this::onRestore);
+         mBinding.player.setOnClickListener(this::onPlayer);
+         mBinding.danmu.setOnClickListener(this::onDanmu);
+-        mBinding.version.setOnClickListener(this::onVersion);
+         mBinding.vod.setOnLongClickListener(this::onVodEdit);
+         mBinding.vodHome.setOnClickListener(this::onVodHome);
+         mBinding.live.setOnLongClickListener(this::onLiveEdit);
+@@ -120,7 +122,6 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         mBinding.wall.setOnLongClickListener(this::onWallEdit);
+         mBinding.backup.setOnLongClickListener(this::onBackupMode);
+         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
+-        mBinding.version.setOnLongClickListener(this::onVersionDev);
+         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
+         mBinding.wallDefault.setOnClickListener(this::setWallDefault);
+         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
+@@ -131,13 +132,41 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+ 
+     @Override
+     public void setConfig(Config config) {
+-        if (config.getUrl().startsWith("file") && !PermissionX.isGranted(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+-            PermissionX.init(this).permissions(Manifest.permission.WRITE_EXTERNAL_STORAGE).request((allGranted, grantedList, deniedList) -> load(config));
++        if (!config.getUrl().startsWith("file") || StoragePermission.canLoad(config.getUrl())) {
++            load(config);
++        } else if (!StoragePermission.isLegacyGranted()) {
++            StoragePermission.requestLegacy(this, () -> setConfig(config));
++        } else if (StoragePermission.isScopedBlocked()) {
++            pendingConfig = config;
++            if (!StoragePermission.requestAllFiles(this, FileChooser.REQUEST_STORAGE_ACCESS)) {
++                pendingConfig = null;
++                Notify.show(R.string.error_storage_permission);
++            }
+         } else {
+             load(config);
+         }
+     }
+ 
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode == FileChooser.REQUEST_PICK_CONFIG) {
++            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
++            String path = FileChooser.getPathFromUri(this, data.getData());
++            if (path == null) {
++                Notify.show(R.string.error_file_pick);
++                return;
++            }
++            setConfig(Config.find(FileChooser.toLocalUrl(path), type));
++        } else if (requestCode == FileChooser.REQUEST_STORAGE_ACCESS) {
++            if (pendingConfig == null) return;
++            Config config = pendingConfig;
++            pendingConfig = null;
++            if (StoragePermission.canLoad(config.getUrl())) load(config);
++            else Notify.show(R.string.error_storage_permission);
++        }
++    }
++
+     private void load(Config config) {
+         switch (config.getType()) {
+             case 0:
+@@ -263,15 +292,6 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         SettingDanmuActivity.start(this);
+     }
+ 
+-    private void onVersion(View view) {
+-        Updater.get().force().release().start(this);
+-    }
+-
+-    private boolean onVersionDev(View view) {
+-        Updater.get().force().dev().start(this);
+-        return true;
+-    }
+-
+     private void setWallDefault(View view) {
+         WallConfig.refresh(Setting.getWall() == 4 ? 1 : Setting.getWall() + 1);
+     }
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
+index 37c369e..6942216 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
+@@ -1,6 +1,5 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
+-import android.Manifest;
+ import android.content.DialogInterface;
+ import android.text.TextUtils;
+ import android.view.LayoutInflater;
+@@ -21,11 +20,15 @@ import com.fongmi.android.tv.event.ServerEvent;
+ import com.fongmi.android.tv.impl.ConfigCallback;
+ import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.ui.custom.CustomTextListener;
++import com.fongmi.android.tv.utils.FileChooser;
++import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.QRCode;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.StoragePermission;
+ import com.fongmi.android.tv.utils.UrlUtil;
++import com.github.catvod.utils.Path;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+-import com.permissionx.guolindev.PermissionX;
++import com.obsez.android.lib.filechooser.ChooserDialog;
+ 
+ import org.greenrobot.eventbus.EventBus;
+ import org.greenrobot.eventbus.Subscribe;
+@@ -85,11 +88,12 @@ public class ConfigDialog implements DialogInterface.OnDismissListener {
+         binding.positive.setText(edit ? R.string.dialog_edit : R.string.dialog_positive);
+         binding.code.setImageBitmap(QRCode.getBitmap(Server.get().getAddress(3), 200, 0));
+         binding.info.setText(ResUtil.getString(R.string.push_info, Server.get().getAddress()).replace("，", "\n"));
+-        binding.storage.setVisibility(PermissionX.isGranted(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE) ? View.GONE : View.VISIBLE);
++        refreshStorage();
+     }
+ 
+     private void initEvent() {
+         EventBus.getDefault().register(this);
++        binding.choose.setOnClickListener(this::onChoose);
+         binding.storage.setOnClickListener(this::onStorage);
+         binding.positive.setOnClickListener(this::onPositive);
+         binding.negative.setOnClickListener(this::onNegative);
+@@ -118,8 +122,48 @@ public class ConfigDialog implements DialogInterface.OnDismissListener {
+         }
+     }
+ 
++    private void refreshStorage() {
++        binding.storage.setVisibility(StoragePermission.isStorageReady() ? View.GONE : View.VISIBLE);
++    }
++
+     private void onStorage(View view) {
+-        PermissionX.init(activity).permissions(Manifest.permission.WRITE_EXTERNAL_STORAGE).request((allGranted, grantedList, deniedList) -> binding.storage.setVisibility(allGranted ? View.GONE : View.VISIBLE));
++        if (!StoragePermission.isLegacyGranted()) {
++            StoragePermission.requestLegacy(activity, () -> {
++                if (StoragePermission.isScopedBlocked()) StoragePermission.requestAllFiles(activity, FileChooser.REQUEST_STORAGE_ACCESS);
++                refreshStorage();
++            });
++        } else if (StoragePermission.isScopedBlocked()) {
++            if (!StoragePermission.requestAllFiles(activity, FileChooser.REQUEST_STORAGE_ACCESS)) Notify.show(R.string.error_storage_permission);
++        } else {
++            refreshStorage();
++        }
++    }
++
++    private void onChoose(View view) {
++        // Android 17 enforces scoped storage: use SAF first, no storage permission required to pick.
++        if (FileChooser.hasPicker(activity)) {
++            dialog.dismiss();
++            activity.startActivityForResult(FileChooser.pickConfigIntent(), FileChooser.REQUEST_PICK_CONFIG);
++            return;
++        }
++        // TV boxes without a documents UI: fall back to the built-in file browser.
++        if (!StoragePermission.isStorageReady()) {
++            Notify.show(R.string.error_storage_permission);
++            onStorage(view);
++            return;
++        }
++        showLocalChooser();
++    }
++
++    private void showLocalChooser() {
++        ChooserDialog chooser = new ChooserDialog(activity);
++        chooser.withFilter(false, false, "json", "txt");
++        chooser.withStartFile(Path.rootPath());
++        chooser.withChosenListener((path, pathFile) -> {
++            binding.text.setText(FileChooser.toLocalUrl(pathFile.getAbsolutePath()));
++            binding.text.setSelection(binding.text.length());
++        });
++        chooser.build().show();
+     }
+ 
+     private void detect(String s) {
+diff --git a/app/src/leanback/res/layout/dialog_config.xml b/app/src/leanback/res/layout/dialog_config.xml
+index 179244f..d01f284 100644
+--- a/app/src/leanback/res/layout/dialog_config.xml
++++ b/app/src/leanback/res/layout/dialog_config.xml
+@@ -56,6 +56,21 @@
+         android:layout_alignBottom="@+id/code"
+         android:orientation="horizontal">
+ 
++        <TextView
++            android:id="@+id/choose"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:layout_weight="1"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:focusableInTouchMode="true"
++            android:gravity="center"
++            android:singleLine="true"
++            android:text="@string/dialog_choose_file"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
+         <TextView
+             android:id="@+id/storage"
+             android:layout_width="0dp"
+diff --git a/app/src/leanback/res/layout/dialog_update.xml b/app/src/leanback/res/layout/dialog_update.xml
+deleted file mode 100644
+index 64c995b..0000000
+--- a/app/src/leanback/res/layout/dialog_update.xml
++++ /dev/null
+@@ -1,74 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:layout_width="match_parent"
+-    android:layout_height="wrap_content"
+-    android:orientation="vertical"
+-    android:padding="24dp">
+-
+-    <TextView
+-        android:id="@+id/version"
+-        android:layout_width="wrap_content"
+-        android:layout_height="wrap_content"
+-        android:letterSpacing="0.02"
+-        android:textColor="@color/grey_900"
+-        android:textSize="18sp"
+-        tools:text="@string/update_version" />
+-
+-    <View
+-        android:layout_width="match_parent"
+-        android:layout_height="1dp"
+-        android:layout_marginTop="16dp"
+-        android:layout_marginBottom="16dp"
+-        android:background="@color/grey_300" />
+-
+-    <androidx.core.widget.NestedScrollView
+-        android:layout_width="match_parent"
+-        android:layout_height="0dp"
+-        android:layout_marginBottom="16dp"
+-        android:layout_weight="1">
+-
+-        <TextView
+-            android:id="@+id/desc"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:letterSpacing="0.02"
+-            android:lineSpacingExtra="8dp"
+-            android:textColor="@color/grey_900"
+-            android:textSize="16sp"
+-            tools:text="1. 新增 ffmpeg 音頻軟解\n2. 詳情頁新增分詞快搜\n3. 修復搜尋閃退問題\n4. 設定支援渲染切換" />
+-
+-    </androidx.core.widget.NestedScrollView>
+-
+-    <LinearLayout
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:orientation="horizontal">
+-
+-        <TextView
+-            android:id="@+id/confirm"
+-            android:layout_width="0dp"
+-            android:layout_height="wrap_content"
+-            android:layout_marginEnd="16dp"
+-            android:layout_weight="1"
+-            android:background="@drawable/selector_text"
+-            android:focusable="true"
+-            android:focusableInTouchMode="true"
+-            android:gravity="center"
+-            android:text="@string/update_confirm"
+-            android:textColor="@color/white" />
+-
+-        <TextView
+-            android:id="@+id/cancel"
+-            android:layout_width="0dp"
+-            android:layout_height="wrap_content"
+-            android:layout_weight="1"
+-            android:background="@drawable/selector_text"
+-            android:focusable="true"
+-            android:focusableInTouchMode="true"
+-            android:gravity="center"
+-            android:text="@string/dialog_negative"
+-            android:textColor="@color/white" />
+-
+-    </LinearLayout>
+-</LinearLayout>
+\ No newline at end of file
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 1e81502..dc54946 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -20,6 +20,8 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
++    <!-- Android 11+ "all files access": needed to read a local resource pack (api.json + spider.jar) when legacy storage is unavailable (Android 17+). -->
++    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+ 
+     <queries>
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index de7b788..322148c 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -242,13 +242,6 @@ public class Setting {
+         Prefers.put("change", change);
+     }
+ 
+-    public static boolean getUpdate() {
+-        return Prefers.getBoolean("update", true);
+-    }
+-
+-    public static void putUpdate(boolean update) {
+-        Prefers.put("update", update);
+-    }
+ 
+     public static boolean isPlayWithOthers() {
+         return Prefers.getBoolean("play_with_others", false);
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+index 60f672b..baa1b91 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+@@ -23,6 +23,8 @@ import java.net.URLDecoder;
+ public class FileChooser {
+ 
+     public static final int REQUEST_PICK_FILE = 9999;
++    public static final int REQUEST_PICK_CONFIG = 9997;
++    public static final int REQUEST_STORAGE_ACCESS = 9996;
+ 
+     private final Fragment fragment;
+ 
+@@ -30,6 +32,27 @@ public class FileChooser {
+     public static final int TYPE_APK = 0;
+     public static final int TYPE_PUSH_WALLPAPER = 1;
+ 
++    public static Intent pickConfigIntent() {
++        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
++        intent.addCategory(Intent.CATEGORY_OPENABLE);
++        intent.setType("*/*");
++        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "text/*"});
++        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
++        return intent;
++    }
++
++    public static boolean hasPicker(Context context) {
++        try {
++            return pickConfigIntent().resolveActivity(context.getPackageManager()) != null;
++        } catch (Exception e) {
++            return false;
++        }
++    }
++
++    public static String toLocalUrl(String path) {
++        return "file:/" + path.replace(Path.rootPath(), "");
++    }
++
+     public static FileChooser from(Fragment fragment) {
+         return new FileChooser(fragment);
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/StoragePermission.java b/app/src/main/java/com/fongmi/android/tv/utils/StoragePermission.java
+new file mode 100644
+index 0000000..d4181d7
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/StoragePermission.java
+@@ -0,0 +1,92 @@
++package com.fongmi.android.tv.utils;
++
++import android.Manifest;
++import android.app.Activity;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.net.Uri;
++import android.os.Build;
++import android.os.Environment;
++import android.provider.Settings;
++
++import androidx.core.content.ContextCompat;
++import androidx.fragment.app.FragmentActivity;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.R;
++import com.github.catvod.utils.Path;
++import com.permissionx.guolindev.PermissionX;
++
++import java.io.File;
++import java.io.FileInputStream;
++
++/**
++ * Storage access helper for local config files on API 19..37.
++ *
++ * Android 4.4..10: install/runtime WRITE_EXTERNAL_STORAGE grants raw /sdcard access.
++ * Android 11..16: legacy storage (targetSdk 28 + requestLegacyExternalStorage) keeps working with
++ *                 the same permission, so raw paths are still readable.
++ * Android 17+:   legacy storage is removed; apps targeting old SDKs can no longer read /sdcard
++ *                 with WRITE_EXTERNAL_STORAGE alone. Detect the blocked state and send the user
++ *                 to "All files access" (MANAGE_EXTERNAL_STORAGE) instead, which the local
++ *                 resource package (api.json + spider.jar) needs.
++ */
++public class StoragePermission {
++
++    public static boolean isLegacyGranted() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
++        return ContextCompat.checkSelfPermission(App.get(), Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
++    }
++
++    public static boolean isAllFilesGranted() {
++        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager();
++    }
++
++    public static boolean isScopedBlocked() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
++        if (Environment.isExternalStorageManager()) return false;
++        try {
++            File root = Environment.getExternalStorageDirectory();
++            return root == null || root.list() == null;
++        } catch (Exception e) {
++            return true;
++        }
++    }
++
++    public static boolean isStorageReady() {
++        return isLegacyGranted() && !isScopedBlocked();
++    }
++
++    public static boolean canLoad(String url) {
++        if (!isLegacyGranted() || isScopedBlocked()) return false;
++        try (FileInputStream in = new FileInputStream(Path.local(url))) {
++            return true;
++        } catch (Exception e) {
++            return false;
++        }
++    }
++
++    public static void requestLegacy(FragmentActivity activity, Runnable onGranted) {
++        PermissionX.init(activity).permissions(Manifest.permission.WRITE_EXTERNAL_STORAGE).request((allGranted, grantedList, deniedList) -> {
++            if (allGranted) onGranted.run();
++            else Notify.show(R.string.error_storage_permission);
++        });
++    }
++
++    public static boolean requestAllFiles(Activity activity, int requestCode) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true;
++        try {
++            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
++            intent.setData(Uri.parse("package:" + activity.getPackageName()));
++            activity.startActivityForResult(intent, requestCode);
++            return true;
++        } catch (Exception ignored) {
++        }
++        try {
++            activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), requestCode);
++            return true;
++        } catch (Exception ignored) {
++            return false;
++        }
++    }
++}
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 53e72ff..cc983c4 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -140,6 +140,7 @@
+     <string name="dialog_config_hint">请输入接口…</string>
+     <string name="dialog_config_name">请输入名称…</string>
+     <string name="dialog_config_url">请输入地址…</string>
++    <string name="dialog_choose_file">选择文件</string>
+     <string name="dialog_delete_record">删除全部纪录？</string>
+     <string name="dialog_delete_keep">收藏纪录将会全部删除。</string>
+     <string name="dialog_delete_history">观看纪录将会全部删除。</string>
+@@ -159,11 +160,8 @@
+     <string name="error_play_timeout">连接超时</string>
+     <string name="error_detail">暂无播放数据</string>
+     <string name="error_empty">找不到数据</string>
+-
+-    <!-- Update -->
+-    <string name="update_version">发现新版本 <xliff:g name="name">%s</xliff:g></string>
+-    <string name="update_check">正在检测更新…</string>
+-    <string name="update_confirm">更新</string>
++    <string name="error_storage_permission">需要存储权限才能读取本地接口</string>
++    <string name="error_file_pick">无法解析所选文件</string>
+ 
+     <!-- X5 WebView -->
+     <string name="x5webview_title">X5 WebView</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 7a53294..77bc34f 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -140,6 +140,7 @@
+     <string name="dialog_config_hint">請輸入接口…</string>
+     <string name="dialog_config_name">請輸入名稱…</string>
+     <string name="dialog_config_url">請輸入網址…</string>
++    <string name="dialog_choose_file">選擇檔案</string>
+     <string name="dialog_delete_record">刪除全部紀錄？</string>
+     <string name="dialog_delete_keep">收藏紀錄將會全部刪除。</string>
+     <string name="dialog_delete_history">觀看紀錄將會全部刪除。</string>
+@@ -160,11 +161,8 @@
+     <string name="error_play_timeout">連線逾時</string>
+     <string name="error_detail">暫無播放資料</string>
+     <string name="error_empty">找不到資料</string>
+-
+-    <!-- Update -->
+-    <string name="update_version">發現新版本 <xliff:g name="name">%s</xliff:g></string>
+-    <string name="update_check">正在檢查更新…</string>
+-    <string name="update_confirm">更新</string>
++    <string name="error_storage_permission">需要儲存權限才能讀取本地接口</string>
++    <string name="error_file_pick">無法解析所選檔案</string>
+ 
+     <!-- X5 WebView -->
+     <string name="x5webview_title">X5 WebView</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 064e351..ae7f794 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -141,6 +141,7 @@
+     <string name="dialog_config_hint">Please enter the config…</string>
+     <string name="dialog_config_name">Please enter the name…</string>
+     <string name="dialog_config_url">Please enter the url…</string>
++    <string name="dialog_choose_file">Choose file</string>
+     <string name="dialog_delete_record">Delete all records?</string>
+     <string name="dialog_delete_keep">All keep records will be removed.</string>
+     <string name="dialog_delete_history">All history records will be removed.</string>
+@@ -160,11 +161,8 @@
+     <string name="error_play_timeout">Timed out</string>
+     <string name="error_detail">No play data</string>
+     <string name="error_empty">Not found</string>
+-
+-    <!-- Update -->
+-    <string name="update_version">New version <xliff:g name="name">%s</xliff:g></string>
+-    <string name="update_check">Checking for updates…</string>
+-    <string name="update_confirm">Update</string>
++    <string name="error_storage_permission">Storage permission is required to read local files</string>
++    <string name="error_file_pick">Unable to resolve the selected file</string>
+ 
+     <!-- X5 WebView -->
+     <string name="x5webview_title">X5 WebView</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/Updater.java b/app/src/mobile/java/com/fongmi/android/tv/Updater.java
+deleted file mode 100644
+index 4edde65..0000000
+--- a/app/src/mobile/java/com/fongmi/android/tv/Updater.java
++++ /dev/null
+@@ -1,137 +0,0 @@
+-package com.fongmi.android.tv;
+-
+-import android.app.Activity;
+-import android.content.DialogInterface;
+-import android.view.LayoutInflater;
+-import android.view.View;
+-
+-import androidx.appcompat.app.AlertDialog;
+-
+-import com.fongmi.android.tv.databinding.DialogUpdateBinding;
+-import com.fongmi.android.tv.utils.Download;
+-import com.fongmi.android.tv.utils.FileUtil;
+-import com.fongmi.android.tv.utils.Notify;
+-import com.fongmi.android.tv.utils.ResUtil;
+-import com.github.catvod.net.OkHttp;
+-import com.github.catvod.utils.Github;
+-import com.github.catvod.utils.Path;
+-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+-
+-import org.json.JSONObject;
+-
+-import java.io.File;
+-import java.util.Locale;
+-
+-public class Updater implements Download.Callback {
+-
+-    private DialogUpdateBinding binding;
+-    private AlertDialog dialog;
+-    private boolean dev;
+-
+-    private static class Loader {
+-        static volatile Updater INSTANCE = new Updater();
+-    }
+-
+-    public static Updater get() {
+-        return Loader.INSTANCE;
+-    }
+-
+-    private File getFile() {
+-        return Path.cache("update.apk");
+-    }
+-
+-    private String getJson() {
+-        return Github.getJson(dev, BuildConfig.FLAVOR_mode);
+-    }
+-
+-    private String getApk() {
+-        return Github.getApk(dev, BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
+-    }
+-
+-    public Updater force() {
+-        Notify.show(R.string.update_check);
+-        Setting.putUpdate(true);
+-        return this;
+-    }
+-
+-    public Updater release() {
+-        this.dev = false;
+-        return this;
+-    }
+-
+-    public Updater dev() {
+-        this.dev = true;
+-        return this;
+-    }
+-
+-    private Updater check() {
+-        dismiss();
+-        return this;
+-    }
+-
+-    public void start(Activity activity) {
+-        App.execute(() -> doInBackground(activity));
+-    }
+-
+-    private boolean need(int code, String name) {
+-        return Setting.getUpdate() && (dev ? !name.equals(BuildConfig.VERSION_NAME) && code >= BuildConfig.VERSION_CODE : code > BuildConfig.VERSION_CODE);
+-    }
+-
+-    private void doInBackground(Activity activity) {
+-        try {
+-            JSONObject object = new JSONObject(OkHttp.string(getJson()));
+-            String name = object.optString("name");
+-            String desc = object.optString("desc");
+-            int code = object.optInt("code");
+-            if (need(code, name)) App.post(() -> show(activity, name, desc));
+-        } catch (Exception e) {
+-            e.printStackTrace();
+-        }
+-    }
+-
+-    private void show(Activity activity, String version, String desc) {
+-        binding = DialogUpdateBinding.inflate(LayoutInflater.from(activity));
+-        check().create(activity, ResUtil.getString(R.string.update_version, version)).show();
+-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(this::confirm);
+-        dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(this::cancel);
+-        binding.desc.setText(desc);
+-    }
+-
+-    private AlertDialog create(Activity activity, String title) {
+-        return dialog = new MaterialAlertDialogBuilder(activity).setTitle(title).setView(binding.getRoot()).setPositiveButton(R.string.update_confirm, null).setNegativeButton(R.string.dialog_negative, null).setCancelable(false).create();
+-    }
+-
+-    private void cancel(View view) {
+-        Setting.putUpdate(false);
+-        dialog.dismiss();
+-    }
+-
+-    private void confirm(View view) {
+-        Download.create(getApk(), getFile(), this).start();
+-        view.setEnabled(false);
+-    }
+-
+-    private void dismiss() {
+-        try {
+-            if (dialog != null) dialog.dismiss();
+-        } catch (Exception ignored) {
+-        }
+-    }
+-
+-    @Override
+-    public void progress(int progress) {
+-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setText(String.format(Locale.getDefault(), "%1$d%%", progress));
+-    }
+-
+-    @Override
+-    public void error(String msg) {
+-        Notify.show(msg);
+-        dismiss();
+-    }
+-
+-    @Override
+-    public void success(File file) {
+-        FileUtil.openFile(file);
+-        dismiss();
+-    }
+-}
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+index 2e0121b..fdb2c09 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+@@ -17,7 +17,6 @@ import androidx.viewbinding.ViewBinding;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+-import com.fongmi.android.tv.Updater;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+@@ -64,7 +63,6 @@ public class MainActivity extends BaseActivity implements NavigationBarView.OnIt
+ 
+     @Override
+     protected void initView(Bundle savedInstanceState) {
+-        Updater.get().release().start(this);
+         initFragment(savedInstanceState);
+         Server.get().start();
+         initConfig();
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+index 9679c76..74997f4 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+@@ -15,7 +15,6 @@ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.BuildConfig;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+-import com.fongmi.android.tv.Updater;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+@@ -126,7 +125,6 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.backup.setOnClickListener(this::onBackup);
+         mBinding.restore.setOnClickListener(this::onRestore);
+         mBinding.player.setOnClickListener(this::onPlayer);
+-        mBinding.version.setOnClickListener(this::onVersion);
+         mBinding.vod.setOnLongClickListener(this::onVodEdit);
+         mBinding.vodHome.setOnClickListener(this::onVodHome);
+         mBinding.live.setOnLongClickListener(this::onLiveEdit);
+@@ -134,7 +132,6 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.wall.setOnLongClickListener(this::onWallEdit);
+         mBinding.backup.setOnLongClickListener(this::onBackupMode);
+         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
+-        mBinding.version.setOnLongClickListener(this::onVersionDev);
+         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
+         mBinding.wallDefault.setOnClickListener(this::setWallDefault);
+         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
+@@ -280,15 +277,6 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.aboutText.setText(BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
+     }
+ 
+-    private void onVersion(View view) {
+-        Updater.get().force().release().start(getActivity());
+-    }
+-
+-    private boolean onVersionDev(View view) {
+-        Updater.get().force().dev().start(getActivity());
+-        return true;
+-    }
+-
+     private void setWallDefault(View view) {
+         WallConfig.refresh(Setting.getWall() == 4 ? 1 : Setting.getWall() + 1);
+     }
+diff --git a/app/src/mobile/res/layout/dialog_update.xml b/app/src/mobile/res/layout/dialog_update.xml
+deleted file mode 100644
+index 247b0fa..0000000
+--- a/app/src/mobile/res/layout/dialog_update.xml
++++ /dev/null
+@@ -1,27 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:layout_width="match_parent"
+-    android:layout_height="wrap_content"
+-    android:orientation="vertical"
+-    android:paddingStart="24dp"
+-    android:paddingTop="16dp"
+-    android:paddingEnd="24dp">
+-
+-    <androidx.core.widget.NestedScrollView
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:fillViewport="true">
+-
+-        <TextView
+-            android:id="@+id/desc"
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:letterSpacing="0.02"
+-            android:lineSpacingExtra="8dp"
+-            android:textColor="?android:attr/textColorPrimary"
+-            android:textSize="14sp"
+-            tools:text="1. 新增 ffmpeg 音頻軟解\n2. 詳情頁新增分詞快搜\n3. 修復搜尋閃退問題\n4. 設定支援渲染切換" />
+-
+-    </androidx.core.widget.NestedScrollView>
+-</LinearLayout>
+\ No newline at end of file
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Github.java b/catvod/src/main/java/com/github/catvod/utils/Github.java
+index 015508c..733a36d 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Github.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Github.java
+@@ -8,20 +8,6 @@ import java.io.File;
+ 
+ public class Github {
+ 
+-    public static final String URL = "https://my.t4tv.hz.cz";
+-
+-    private static String getUrl(String path, String name) {
+-        return URL + "/" + path + "/" + name;
+-    }
+-
+-    public static String getJson(boolean dev, String name) {
+-        return getUrl("apk/" + (dev ? "dev" : "release"), name + ".json");
+-    }
+-
+-    public static String getApk(boolean dev, String name) {
+-        return getUrl("apk/" + (dev ? "dev" : "release"), name + ".apk");
+-    }
+-
+     public static String getSo(String url) {
+         try {
+             File file = new File(Path.so(), Uri.parse(url).getLastPathSegment());

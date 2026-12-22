@@ -1,8 +1,0 @@
-<resources>
-
-    <!-- media3_icon_heart_filled 是 media3 1.6+ 才引入的资源，1.4.1 里不存在。
-         用同形矢量自绘替代，图形与尺寸一致。 -->
-    <item name="ic_browse_keep" type="drawable">@drawable/ic_browse_keep_filled</item>
-    <item name="ic_browse_resume" type="drawable">@drawable/exo_ic_play_circle_filled</item>
-
-</resources>

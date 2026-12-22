@@ -35,7 +35,7 @@ ok-tv-build-both.zip
 `build-both.yml` 的 `build` job 共 8 步：
 
 1. 检出本补丁仓库。
-2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），依次 `git apply` 四个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入）。
+2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 四个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入）。
 3. 安装 JDK 17（temurin，Gradle 缓存）。
 4. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
 5. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
@@ -141,6 +141,7 @@ export JAVA_HOME=/path/to/jdk-17
 |---|---|
 | `git apply` 某个补丁失败 | 检查上游是否被切到了其他提交（必须是 `2362d6845f4b91b7846b5cd77f947cd5884e0894`）；工作流已钉死提交，正常不会发生 |
 | `Prepare...`/依赖 429 失败 | 工作流 `run_gradle` 会自动重试 3 次；仍失败可查看日志中的具体坐标 |
+| 报 `./gradlew: Permission denied`（退出码 126） | 上游 `gradlew` 的 git 权限位是 `100644`（无可执行位），checkout 后没有 `+x`。工作流已在打补丁前执行 `chmod +x gradlew`，`run_gradle` 里也以 `[ -x ./gradlew ] \|\| chmod +x ./gradlew` 兜底；本地手动构建请先 `chmod +x gradlew` |
 | APK 安装提示签名冲突 | 未配置正式 keystore，使用了临时自签证书；配置 `KEYSTORE_BASE64` 等 Secrets 后重新构建 |
 | 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第七节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
 | 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 申请安装应用/存储等权限**的启发式告警。源码是本仓库公开补丁构建，无恶意行为；正式发布请用自己的 keystore（`KEYSTORE_BASE64` 等 Secrets）签名，避免每次构建 `CN=CI` 临时自签证书；0004 已移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）。仍被拦截时请按机型将安装来源/应用加入信任，或向安全引擎申诉误报 |

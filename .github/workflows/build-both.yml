@@ -98,6 +98,9 @@ jobs:
           done
 
           cd "$WORK"
+          # 上游仓库里 gradlew 的 git 权限位是 100644（无可执行位），checkout/解压后
+          # 直接 ./gradlew 会报 Permission denied，这里补上可执行权限。
+          chmod +x gradlew
           for P in "$GITHUB_WORKSPACE"/patches/kitkat/*.patch; do
             echo ">>> git apply $(basename "$P")"
             git apply --whitespace=nowarn "$P"
@@ -216,6 +219,8 @@ jobs:
           # 当前目录必须是含 gradlew 的源码树根目录。
           run_gradle() {
             local max=3 attempt rc log
+            # 兜底：gradlew 没有执行位时（上游文件 mode 为 644）先补权限
+            [ -x ./gradlew ] || chmod +x ./gradlew
             log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gradle-retry-$$.log"
             for attempt in $(seq 1 "$max"); do
               : > "$log"
@@ -393,11 +398,12 @@ jobs:
           上游提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 
           ### 改造范围
-          - 仅做 Android 4.4（API 19）兼容：`minSdk 21 → 19`（全部模块）
+          - Android 4.4（API 19）兼容：`minSdk 21 → 19`（全部模块）
           - 依赖降级到 API 19 可用版本（media3 1.4.1 / OkHttp 3.12.13 / appcompat 1.6.1 / permissionx 1.7.0 / gson 2.10.1）
           - 修复 `View.setForeground`、`Window.setStatusBarColor`、`ConnectivityManager.NetworkCallback`、`BatteryManager.getIntProperty`、`Build.SUPPORTED_ABIS`、`WebSettings.setMixedContentMode`、`Context.getDrawable`、`PendingIntent.FLAG_IMMUTABLE` 等 API 21+ 调用
           - vector drawable 颜色引用改为字面量，避免 API 19 上解析失败 / 变黑块
           - 开启 multidex（`androidx.multidex` + `MultiDex.install`）
+          - 0004：去掉应用自更新（`Updater`/`my.t4tv.hz.cz`）；电视版配置增加「选择文件」按钮，本地接口读取适配分区存储（SAF + 所有文件访问权限）
 
           ### 产物说明
           - 文件名：`<mode>-<api>-<abi>.apk`
@@ -407,7 +413,7 @@ jobs:
           - `SHA256SUMS.txt`：所有 APK 的 SHA-256
 
           ### 源码
-          - 本仓库 `patches/kitkat/0001…0003` 为对上游的完整改动
+          - 本仓库 `patches/kitkat/0001…0004` 为对上游的完整改动
           - 工作流每次都会从上游固定提交拉取源码并应用补丁后构建，可完全复现
           - 上游 OK影视 遵循其仓库 LICENSE（详见上游 `LICENSE.md`）
           MD

@@ -170,8 +170,11 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0004 后重新编译 `:app:assembleLeanbackJavaArmeabi_v7aDebug` / `:app:assembleMobileJavaArmeabi_v7aDebug` | BUILD SUCCESSFUL（通过） |
 | 0004 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease` / `:app:assembleMobileJavaArmeabi_v7aRelease` | BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过 |
 | 新 release APK 检查 | 已无 `Lcom/fongmi/android/tv/Updater;` 类与 `my.t4tv.hz.cz` 字符串；Manifest 含 `MANAGE_EXTERNAL_STORAGE`；`minSdkVersion:'19'`、`versionName:'2.5.8'` |
+| GitHub Actions 首次实跑（`build_log_20`，2026-12-22） | 上游 `git fetch` 检出成功、4 个补丁 `git apply` 成功、结构校验通过、JDK/SDK/`local.properties`（Secrets 签名）均正常；在第一个变体 `:app:assembleLeanbackJavaArmeabi_v7aRelease` 处报 `ci-gradle.sh: line 10: ./gradlew: Permission denied`（退出码 126）——上游 `gradlew` 的 git 权限位是 `100644`，checkout 后无执行位 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
+>
+> 上述 `./gradlew: Permission denied` 已在工作流修复：打补丁前 `chmod +x gradlew`，`ci-gradle.sh` 的 `run_gradle` 开头再兜底 `[ -x ./gradlew ] || chmod +x ./gradlew`。
 
 ---
 

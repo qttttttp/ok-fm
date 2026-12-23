@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十二个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十三个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -29,8 +29,9 @@
 | `0010-oktv-kitkat-live-epg-setting.patch` | 16（新增 5） | 直播 EPG 全局设置：设置页新增「EPG 地址」，直播源未配置 EPG 时自动使用该地址（多个地址、XMLTV `.xml/.gz`、含 `{date}` 的接口模板、`serverTimeZone=` 时区；源自带 EPG 时仍优先用源） |
 | `0011-oktv-kitkat-epg-daily-silent-history.patch` | 14（新增 4） | EPG 当日首次加载时后台静默下载（按自然日缓存、延时 3 秒避开起播、后台超时 15s→180s、下载连接/读取超时放宽并可中断取消）；EPG 设置新增历史记录（保存自动记录、历史弹窗点选切换/删除，电视/手机版同步） |
 | `0012-oktv-kitkat-cast-original-url-ad-rewind-skip.patch` | 9（均为修改） | 手机版投屏发送当前正在播放的原始地址与请求头（DLNA 设备与本应用设备均直接播放该地址，`proxy://`/本机 `/proxy?url=` 本地代理地址自动还原原始直链）；点播新增广告插播倒退检测（非手动 Seek 下进度异常后退 ≥3 秒时自动跳到后退前进度 + 1 秒以跳过广告，暂停/缓冲/手动 Seek 不误触发） |
+| `0013-oktv-kitkat-api19-media-button-tbs-ui-thread.patch` | 4（新增 1） | 修复 Android 4.4 进入播放页崩溃（5.0 以下 `MediaSessionCompat` 需显式媒体键接收组件：新增 `MediaButtonReceiver` 接收器、清单注册、`Players` 在 `SDK_INT<21` 走四参构造）与 X5 内核安装回调在后台线程刷新界面崩溃（`Tbs` 回调经 `App.post` 切回主线程） |
 
-十二个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十三个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -388,7 +389,29 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十四、验证记录（本机实测，2026-12-23）
+## 十四、0013：Android 4.4 播放页与 X5 安装崩溃修复（4 个文件，其中新增 1 个）
+
+### 14.1 问题现象（Android 4.4.2 / API 19 真机 ZTE KerryBox 实录）
+
+| 现象 | 崩溃栈要点 | 根因 |
+|---|---|---|
+| 打开直播（`LiveActivity`）/ 点播播放页即闪退 | `Unable to start activity ... LiveActivity` → `java.lang.IllegalArgumentException: MediaButtonReceiver component may not be null`（`android.support.v4.media.session.MediaSessionCompat` 构造，`LiveActivity` 里 `Players.create()` → `createSession()`） | Android 5.0 以下 `MediaSessionCompat` 必须有媒体键接收组件：2 参构造会调用 `androidx.media.session.MediaButtonReceiver.getMediaButtonReceiverComponent()` 在清单里查找带 `ACTION_MEDIA_BUTTON` 的接收器；电视版清单没有该接收器 → 返回 null → `MediaSessionImplBase` 构造直接抛异常。上游 `minSdk 21` 永远走不到这段代码，0001 降级到 19 后才暴露 |
+| 设置页安装 X5 内核后闪退 | `android.view.ViewRootImpl$CalledFromWrongThreadException: Only the original thread that created a view hierarchy can touch its views` ← `Tbs$2.onInstallFinish`（内联了 `SettingCustomActivity.onX5Success/onX5Error` 的 `setText`）← `QbSdk$5.onInstallFinish` ← `HandlerThread.run` | TBS 在后台 `HandlerThread` 回调 `TbsListener.onInstallFinish`，回调里直接刷新设置页 `TextView`；`Tbs.init` 的 `PreInitCallback.onViewInitFinished` 也可能在后台线程调用 `Notify.show`（Toast） |
+
+### 14.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/receiver/MediaButtonReceiver.java`（新增） | 轻量媒体键接收器：收到 `ACTION_MEDIA_BUTTON` 后取 `EXTRA_KEY_EVENT` 的 `KeyEvent`，经 `App.post` 交给当前播放器的 `session.getController().dispatchMediaButtonEvent(event)`（走 `SessionCallback` 的播放/暂停/切集/停止逻辑）；没有播放器或会话时安全忽略。不使用 `androidx.media.session.MediaButtonReceiver`（它在 `onReceive` 里要求存在处理 `MEDIA_BUTTON` 的 Service 或 MediaBrowserService，电视版没有 `PlaybackService`，按键时会抛 `IllegalStateException`） |
+| `app/src/main/java/com/fongmi/android/tv/player/Players.java` | `createSession()` 拆出 `createSession(activity, tag)`：`SDK_INT >= 21` 仍用 `new MediaSessionCompat(activity, "TV")`；`SDK_INT < 21` 显式传入 `ComponentName(App.get(), MediaButtonReceiver.class)` 与 `PendingIntent.getBroadcast(..., ACTION_MEDIA_BUTTON ...)`，走四参构造 `MediaSessionCompat(Context, String, ComponentName, PendingIntent)`，不再依赖清单查找 |
+| `app/src/main/java/com/fongmi/android/tv/utils/Tbs.java` | `TbsListener.onInstallFinish` 的 `callback.onX5Success()/onX5Error()` 与 `PreInitCallback.onViewInitFinished` 的 `Notify.show` 改为经 `App.post(...)` 切回主线程 |
+| `app/src/main/AndroidManifest.xml` | 注册 `.receiver.MediaButtonReceiver`（`exported="false"`，无 intent-filter，仅由应用内 `PendingIntent` 显式投递；手机版原有 `androidx.media.session.MediaButtonReceiver` 与 `PlaybackService` 不受影响） |
+
+**已知边界**：5.0 以下媒体键由系统通过 `AudioManager` 投递给本接收器再转给会话（`SessionCallback` 处理）；5.0 及以上仍走系统原生 `MediaSession`，行为不变。
+
+---
+
+## 十五、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -451,6 +474,13 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0012 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（7m10s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
 | 0012 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,304,542 B，sha256 `a07073357857799bbf146915ff1182adfe5ce14c9c7a35bb9b92fe6b9c566f13`；`mobile-universal-armeabi_v7a.apk` 35,483,921 B，sha256 `908e4ba4002991dc622c9c0331871ddce8175915c6687400de4adfcdd3383e00` |
 | 0012 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列、未改任何布局/字符串资源；`CastEvent` 新字段有默认构造兼容旧调用；`checkAdRewind` 仅在双端 `VideoActivity.onTimeChanged()` 调用；新增代码均为 Java 7 匿名类/普通方法，无 `record`/switch 表达式/`List.of`/`stream` |
+| 0013 补丁对 0001→0012 状态（`verify10` 干净上游 + 全部 13 补丁）`git apply` | 通过，0 reject；13 个补丁按序全部干净应用；0013 共 4 个文件（新增 1、修改 3） |
+| 0013 应用后 `app/src` 全量比对（882 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0013 后静态检查 | vector 颜色引用检查 0 命中；电视版 `focusableInTouchMode="true"` 计数仍为 1（仅 `activity_search.xml`）；无 `.rej` |
+| 0013 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m05s） |
+| 0013 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（6m39s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
+| 0013 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,305,910 B，sha256 `c12a34c79cf3c0c27519076a81e9422d0ec1aac816a84fdc4142a266217dfcda`；`mobile-universal-armeabi_v7a.apk` 35,484,634 B，sha256 `2ae43e3e50f5291822534071b017671857b647a51ae40c8a5a982e09fbaee8af` |
+| 0013 静态检查 | 未新增依赖（无 `build.gradle` 改动）；新增接收器在 `app/src/main`（双端共用），清单仅新增 1 个 `exported="false"` 接收器；`Players` 在 SDK≥21 的构造路径未改（字节码确认 `SDK_INT<21` 走四参 `MediaSessionCompat(Context,String,ComponentName,PendingIntent)`）；`Tbs` 回调均经 `App.post`；未改 Room 实体/列、布局与字符串资源 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -458,7 +488,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十五、Android 4.4 上的已知边界
+## 十六、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

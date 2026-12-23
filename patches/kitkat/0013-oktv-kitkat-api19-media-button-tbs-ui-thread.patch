@@ -1,0 +1,126 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index dc54946..9fdc6c7 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -95,5 +95,10 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- Android 5.0 以下 MediaSessionCompat 需要媒体键接收组件（由 PendingIntent 显式指向，无需 intent-filter） -->
++        <receiver
++            android:name=".receiver.MediaButtonReceiver"
++            android:exported="false" />
++
+     </application>
+ </manifest>
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index 2fcfb2b..2a2897d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player;
+ 
+ import android.app.Activity;
+ import android.app.PendingIntent;
++import android.content.ComponentName;
+ import android.content.Intent;
+ import android.os.Build;
+ import android.os.SystemClock;
+@@ -39,6 +40,7 @@ import com.fongmi.android.tv.event.PlayerEvent;
+ import com.fongmi.android.tv.impl.ParseCallback;
+ import com.fongmi.android.tv.impl.SessionCallback;
+ import com.fongmi.android.tv.player.exo.ExoUtil;
++import com.fongmi.android.tv.receiver.MediaButtonReceiver;
+ import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.Notify;
+@@ -147,13 +149,22 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     }
+ 
+     private void createSession(Activity activity) {
+-        session = new MediaSessionCompat(activity, "TV");
++        session = createSession(activity, "TV");
+         session.setCallback(SessionCallback.create(this));
+         session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+         session.setSessionActivity(PendingIntent.getActivity(App.get(), 0, new Intent(App.get(), activity.getClass()), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)));
+         MediaControllerCompat.setMediaController(activity, session.getController());
+     }
+ 
++    // Android 5.0 以下 MediaSessionCompat 必须有媒体键接收组件，否则构造即抛
++    // IllegalArgumentException（MediaButtonReceiver component may not be null）。
++    private MediaSessionCompat createSession(Activity activity, String tag) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) return new MediaSessionCompat(activity, tag);
++        ComponentName component = new ComponentName(App.get(), MediaButtonReceiver.class);
++        PendingIntent intent = PendingIntent.getBroadcast(App.get(), 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(component), 0);
++        return new MediaSessionCompat(activity, tag, component, intent);
++    }
++
+     public void init(PlayerView exo, IjkVideoView ijk) {
+         releaseExo();
+         releaseIjk();
+diff --git a/app/src/main/java/com/fongmi/android/tv/receiver/MediaButtonReceiver.java b/app/src/main/java/com/fongmi/android/tv/receiver/MediaButtonReceiver.java
+new file mode 100644
+index 0000000..c036425
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/receiver/MediaButtonReceiver.java
+@@ -0,0 +1,35 @@
++package com.fongmi.android.tv.receiver;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.support.v4.media.session.MediaSessionCompat;
++import android.view.KeyEvent;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.player.Players;
++import com.fongmi.android.tv.server.Server;
++
++/**
++ * KitKat (API 19) 专用的有线/蓝牙耳机媒体键接收器。
++ *
++ * Android 5.0 以下 MediaSessionCompat 必须绑定一个 Manifest 中的媒体键接收组件，
++ * 否则构造时直接抛出 IllegalArgumentException（MediaButtonReceiver component may not be null）。
++ * 这里不再依赖 androidx.media.session.MediaButtonReceiver（它要求存在处理 MEDIA_BUTTON 的 Service，
++ * 电视版没有 PlaybackService，会在按键时抛 IllegalStateException），
++ * 而是把收到的按键事件直接转给当前播放器的 MediaSession。
++ */
++public class MediaButtonReceiver extends BroadcastReceiver {
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        if (intent == null || !Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) return;
++        KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
++        if (event == null) return;
++        Players player = Server.get().getPlayer();
++        if (player == null) return;
++        MediaSessionCompat session = player.getSession();
++        if (session == null) return;
++        App.post(() -> session.getController().dispatchMediaButtonEvent(event));
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java b/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
+index 57360cf..95c8210 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/Tbs.java
+@@ -48,7 +48,7 @@ public class Tbs {
+         QbSdk.PreInitCallback callback = new QbSdk.PreInitCallback() {
+             @Override
+             public void onViewInitFinished(boolean finished) {
+-                if (finished) Notify.show(R.string.x5webview_enabled);
++                if (finished) App.post(() -> Notify.show(R.string.x5webview_enabled));
+             }
+ 
+             @Override
+@@ -100,8 +100,9 @@ public class Tbs {
+             @Override
+             public void onInstallFinish(int stateCode) {
+                 Logger.t(TAG).d("onInstallFinish:" + stateCode);
+-                if (stateCode == TbsCommonCode.INSTALL_SUCCESS) callback.onX5Success();
+-                else callback.onX5Error();
++                // TBS 在后台 HandlerThread 回调，UI 更新必须切回主线程
++                if (stateCode == TbsCommonCode.INSTALL_SUCCESS) App.post(() -> callback.onX5Success());
++                else App.post(() -> callback.onX5Error());
+             }
+ 
+             /**

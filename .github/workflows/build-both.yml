@@ -16,6 +16,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
+# 上游删库兜底: 首次成功拉取上游时由 CI 自动把未打补丁的原始源码打包，由 backup job
+#   发布到本仓库 Release tag=upstream-2.5.8（oktv-upstream-2.5.8.tar.gz + SHA256SUMS.txt）；
+#   之后 git fetch 与 codeload 均失败时自动改从该 Release 下载并校验解压
+#   （也可用 Actions 变量 UPSTREAM_SNAPSHOT_URL / UPSTREAM_SNAPSHOT_SHA256 指向镜像直链）。
 # 改造范围: Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
 #           修复 API 21+ 运行期调用）+ 使用体验修复（0004-0007）+ 直播 EPG/源解析增强（0008）
 #           + 在线字幕搜索与播放器细节（0009）+ 直播 EPG 默认地址设置（0010）
@@ -63,6 +67,10 @@ env:
   # 补丁针对此快照生成并验证，必须钉死提交，避免上游 release HEAD 漂移后 apply 失败。
   UPSTREAM_COMMIT: 2362d6845f4b91b7846b5cd77f947cd5884e0894
   UPSTREAM_VERSION: '2.5.8'
+  # 上游源码快照备份（上游删库时的兜底）：首次成功拉取上游时由 CI 自动把未打补丁的
+  # 2.5.8 源码打包，发布到本仓库 Release 的独立标签下（资产 oktv-upstream-2.5.8.tar.gz
+  # + SHA256SUMS.txt），无需手动上传大文件。
+  UPSTREAM_SNAPSHOT_TAG: 'upstream-2.5.8'
   # push main / 手动触发未填 release_tag 时，自动发布/更新这个滚动标签的 Release
   AUTO_RELEASE_TAG: 'v2.5.8-kitkat-latest'
   SDK_PLATFORM: 'platforms;android-35'
@@ -84,6 +92,12 @@ jobs:
 
       # ---------- 1. 拉取 OK影视 上游并打补丁 ----------
       - name: 拉取 OK影视并应用 Android 4.4 补丁
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          UPSTREAM_SNAPSHOT_URL: ${{ vars.UPSTREAM_SNAPSHOT_URL }}
+          UPSTREAM_SNAPSHOT_SHA256: ${{ vars.UPSTREAM_SNAPSHOT_SHA256 }}
         run: |
           set -euo pipefail
           WORK="$GITHUB_WORKSPACE/build"
@@ -96,18 +110,57 @@ jobs:
             echo "上游检出完成（git）：$(git -C "$WORK" log -1 --format='%H %s')"
           else
             echo "!! git fetch 失败，改用 codeload tarball"
-            curl -fsSL --retry 3 --retry-delay 5 -o /tmp/upstream.tar.gz \
-              "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${UPSTREAM_COMMIT}"
             rm -rf "$WORK"
             mkdir -p "$WORK"
-            tar -xzf /tmp/upstream.tar.gz -C "$WORK" --strip-components=1
-            echo "上游检出完成（tarball）：${UPSTREAM_COMMIT}"
+            if curl -fsSL --retry 3 --retry-delay 5 -o /tmp/upstream.tar.gz \
+                "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${UPSTREAM_COMMIT}"; then
+              tar -xzf /tmp/upstream.tar.gz -C "$WORK" --strip-components=1
+              echo "上游检出完成（codeload tarball）：${UPSTREAM_COMMIT}"
+            else
+              echo "!! codeload 也失败（上游可能已删库），改用上游源码快照备份（tag: ${UPSTREAM_SNAPSHOT_TAG}）"
+              SNAPSHOT_NAME="oktv-upstream-${UPSTREAM_VERSION}.tar.gz"
+              SNAPSHOT_FILE="/tmp/${SNAPSHOT_NAME}"
+              SUM_FILE="/tmp/oktv-upstream-SHA256SUMS.txt"
+              rm -f "$SNAPSHOT_FILE" "$SUM_FILE"
+              AUTH=()
+              if [ -n "${GH_TOKEN:-}" ]; then AUTH=(-H "Authorization: Bearer ${GH_TOKEN}"); fi
+              if [ -n "${UPSTREAM_SNAPSHOT_URL:-}" ]; then
+                echo "从 UPSTREAM_SNAPSHOT_URL 下载快照"
+                curl -fsSL --retry 3 --retry-delay 5 -o "$SNAPSHOT_FILE" "$UPSTREAM_SNAPSHOT_URL"
+                if [ -n "${UPSTREAM_SNAPSHOT_SHA256:-}" ]; then
+                  echo "${UPSTREAM_SNAPSHOT_SHA256}  ${SNAPSHOT_FILE}" | sha256sum -c -
+                else
+                  echo "!! 未设置 UPSTREAM_SNAPSHOT_SHA256，无法校验自定义快照地址的内容"
+                fi
+              else
+                BASE_URL="https://github.com/${REPO}/releases/download/${UPSTREAM_SNAPSHOT_TAG}"
+                curl -fsSL --retry 3 --retry-delay 5 "${AUTH[@]}" -H "Accept: application/octet-stream" \
+                  -o "$SNAPSHOT_FILE" "${BASE_URL}/${SNAPSHOT_NAME}"
+                curl -fsSL --retry 3 --retry-delay 5 "${AUTH[@]}" -o "$SUM_FILE" "${BASE_URL}/SHA256SUMS.txt"
+                (cd /tmp && sha256sum -c oktv-upstream-SHA256SUMS.txt)
+              fi
+              tar -xzf "$SNAPSHOT_FILE" -C "$WORK"
+              echo "上游检出完成（源码快照备份）：${UPSTREAM_COMMIT}"
+            fi
           fi
 
           REQUIRED="settings.gradle build.gradle gradle.properties gradle/wrapper/gradle-wrapper.properties gradlew app/build.gradle"
           for f in $REQUIRED; do
             [ -e "$WORK/$f" ] || { echo "!! 上游缺少关键文件 $f"; exit 1; }
           done
+
+          # 仓库还没有源码快照 Release 时，把刚拉取的未打补丁原始源码打包成备份，
+          # 由后面的 backup job 发布到 Release（150MB 无法进 git，也免去本地上传）
+          if gh release view "${UPSTREAM_SNAPSHOT_TAG}" --repo "${REPO}" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "oktv-upstream-${UPSTREAM_VERSION}.tar.gz"; then
+            echo "上游源码快照已存在（Release: ${UPSTREAM_SNAPSHOT_TAG}），跳过打包"
+          else
+            echo "生成上游源码快照备份..."
+            mkdir -p "$GITHUB_WORKSPACE/snapshot"
+            (cd "$WORK" && tar --sort=name --mtime='2024-10-01 00:00:00 UTC' --owner=0 --group=0 --numeric-owner --exclude='./.git' -czf "$GITHUB_WORKSPACE/snapshot/oktv-upstream-${UPSTREAM_VERSION}.tar.gz" .)
+            (cd "$GITHUB_WORKSPACE/snapshot" && sha256sum "oktv-upstream-${UPSTREAM_VERSION}.tar.gz" > SHA256SUMS.txt)
+            ls -lh "$GITHUB_WORKSPACE/snapshot"
+            echo "snapshot_needed=true" >> "$GITHUB_OUTPUT"
+          fi
 
           cd "$WORK"
           # 上游仓库里 gradlew 的 git 权限位是 100644（无可执行位），checkout/解压后
@@ -203,6 +256,15 @@ jobs:
 
       # ---------- 2. JDK ----------
       # AGP 8.5 + Gradle 8.8 使用 JDK 17（compileSdk 35）。
+      - name: 上传上游源码快照（仅首次生成时）
+        if: steps.upstream.outputs.snapshot_needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oktv-upstream-snapshot
+          path: snapshot/*
+          retention-days: 7
+          if-no-files-found: error
+
       - name: 设置 JDK 17
         uses: actions/setup-java@v4
         with:
@@ -425,6 +487,49 @@ jobs:
           name: oktv-2.5.8-kitkat-apks
           path: dist/*
           if-no-files-found: error
+
+  backup:
+    needs: build
+    # 首次构建时由 CI 自动把上游源码快照发布到独立 Release（与 APK 发布互不影响，
+    # 即使后续编译失败，只要上游拉取+打包成功也会备份）
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: 下载上游源码快照
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: oktv-upstream-snapshot
+          path: snapshot
+
+      - name: 发布上游源码快照到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ env.UPSTREAM_SNAPSHOT_TAG }}
+          VERSION: ${{ env.UPSTREAM_VERSION }}
+        run: |
+          set -euo pipefail
+          FILE="snapshot/oktv-upstream-${VERSION}.tar.gz"
+          SUM="snapshot/SHA256SUMS.txt"
+          if [ ! -f "$FILE" ]; then
+            echo "本次未生成快照（已有快照或上游未拉取成功），跳过"
+            exit 0
+          fi
+          echo "快照校验："
+          (cd snapshot && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE" "$SUM" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "$FILE" "$SUM" --repo "$REPO" \
+              --title "上游源码快照 ${VERSION}" \
+              --notes "okcaptain/TV ${VERSION} 原始源码快照（未打补丁），供上游删库后 CI 兜底构建，非应用发布。" \
+              || gh release upload "$TAG" "$FILE" "$SUM" --repo "$REPO" --clobber
+          fi
+          echo "上游源码快照已发布：${TAG}"
 
   release:
     needs: build

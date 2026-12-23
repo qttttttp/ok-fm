@@ -1,0 +1,12 @@
+# 统一换行，避免 Windows 下补丁被自动转换
+* text=auto eol=lf
+
+# 补丁文件保持原样（不能做换行转换）
+*.patch -text
+
+# 二进制文件
+*.apk binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jar binary

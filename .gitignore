@@ -1,0 +1,20 @@
+# 构建产物
+.gradle/
+build/
+**/build/
+dist/
+
+# 本地环境与签名（不要提交到仓库）
+local.properties
+*.jks
+*.keystore
+*.b64
+.idea/
+*.iml
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+
+# 上游源码快照备份（>100MB，上传到 Release 标签 upstream-2.5.8，不进 git）
+upstream/*.tar.gz

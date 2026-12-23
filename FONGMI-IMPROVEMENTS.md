@@ -1,0 +1,168 @@
+# 影视（FongMi/TV 5.9.x）相对本版 OK影视 2.5.8（Android 4.4 兼容版）的改进盘点
+
+> 盘点日期：2026-12-23
+> 本版基线：`okcaptain/TV` 2.5.8（2024-10-01，versionCode 258，`2362d684`）+ 补丁 0001–0012（Android 4.4 兼容、去更新/选文件、单击、触摸不回弹、单一 `universal`；**0008 已实施 A1+A2**：多日 EPG/XMLTV 与直播源解析增强；**0009 已实施 A3+A5**：四源在线字幕搜索与播放器细节；**0010**：直播 EPG 默认地址设置，源无 EPG 时使用设置里的地址；**0011**：EPG 改为当日首次加载后台静默下载（按天缓存、延时 3 秒、超时 3 分钟）并新增 EPG 设置历史记录；**0012**：手机版投屏发送当前原始播放地址与请求头（本地代理地址还原为原始直链，本应用接收端直接播放），点播新增广告插播倒退检测（非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告））
+> 影视基线：`FongMi/TV` 默认分支 `fongmi`，5.9.5 源码快照（`_up/TV-0d3bfd6537`）+ 5.9.8（versionCode 598，2026-12-22）提交记录
+
+## 结论先行
+
+1. 两版同源但已分叉两年：本版停在 2024-10-01，影视到 2026-12-22 共 **2153 条提交**；`app/src` Java 文件 355 → **630**，`catvod` 20 → **56**。影视的大块新能力（Media3 重构、模块化爬虫运行时、mpv、libass、AI 字幕/音轨翻译、DLNA 重写、Android Auto）大多依赖 **minSdk 24 / targetSdk 37 / AGP 9.5 / OkHttp 5 / media3 新版**，与本版「Android 4.4（minSdk 19）」目标冲突，**不能直接搬**。
+2. 真正适合加进本版、且与本版现有代码低耦合的改进有 **6 类**：
+   - **在线字幕搜索与下载**（影视 2026-11/12 新增，9 个字幕源）
+   - **多日 EPG + 直播源解析增强**（EPG 多日/相对日期/时区别名；M3U 新增属性与回看格式）
+   - **弹幕搜索 / 弹幕 API / 多平台抓取**（B 站/爱奇艺/腾讯/优酷/芒果）
+   - **播放器细节**（音频与字幕偏移、字幕缩放 50–400%、重复按钮、跳过片段扩展、两列剧集）
+   - **网页端小工具**（断点续传上传、日志导出、截图；后续可加爬虫测试）
+   - **网络/配置小项**（Hosts 带 IP、请求头配置、配置数组、代理鉴权/超时、WebDAV/SMB 浏览）
+3. 建议顺序：**A1+A2（EPG/直播解析，最低风险）→ A3（字幕搜索，收益最高）→ A4（弹幕搜索）→ A5（播放器细节）→ A6/A7（按需）**。以下所有候选都要注意：影视代码已使用 `java.time`、`record`、`List.of`、`java.nio.file` 等 API 19 不可用/不可编译的写法，搬运时需改写为 `Calendar/SimpleDateFormat`、普通类、`Arrays.asList`、`FileInputStream/ZipInputStream`（或评估 core library desugaring，但 `java.nio.file` 仍需改写）。
+
+---
+
+## 一、对比基准
+
+| 项 | 本版 | 影视 5.9.x |
+|---|---|---|
+| 基线提交 | okcaptain/TV 2.5.8（2024-10-01） | FongMi/TV 5.9.8（2026-12-22，versionCode 598） |
+| minSdk / targetSdk / compileSdk | 19 / 28 / 35 | 24 / 37 / 37 |
+| AGP / Gradle | 8.5.0 / 8.8 | 9.5.3 |
+| OkHttp / media3 | 3.12.13 / 1.4.1 | 5.5.1 / 新版（含 `media3-ui-danmaku`） |
+| app/src Java 文件 | 355 | 630（仅影视有 369 个类，仅本版有 106 个类） |
+| catvod Java 文件 | 20 | 56（新增 `runtime/`、`net/` 一整套） |
+| 模块结构 | app + hook/tvbus/zlive/catvod/quickjs/thunder/youtube/jianpian/forcetech/ijkplayer | app + catvod（Python/QuickJS/Node/NewPipe/OCR/Thunder/mpv 等改为可安装运行时模块） |
+
+影视仅新增的包（部分）：`player/subtitle`（31 类）、`playback/{vod,live}`（18）、`player/audio`（11）、`player/danmaku`（6）、`player/mpv`（8）、`dlna`（9+）、`setting/*`（21）、`browse`（5）、`api/node`（3）、`ui/dialog` 新 43 个、`ui/activity` 新 7 个。
+
+本版已有（无需当新功能看待）：聚合搜索、画中画、后台播放、无痕、片头/片尾跳过、DoH/代理/Hosts/Rules、exo/ijk 双引擎与解码/渲染/隧道/UA/RTSP/HTTP/Flag/Buffer 设置、投屏（cling + fongmi dlna aar）、弹幕基础显示设置、备份/恢复（整库 zip）。
+
+---
+
+## 二、影视新增能力逐项对照
+
+| 模块 | 影视 5.9.x 的改进 | 本版 2.5.8 现状 | 结论 |
+|---|---|---|---|
+| 字幕 | 在线搜索 9 个源（ASSRT/射手/迅雷字幕/SubDL/SubtitleDB/Gestdown/Subtis/OpenSubtitles/SubSource），分页、语言偏好、压缩包解压、编码/格式处理、字幕偏移、外挂字体、libass 渲染、字幕/音轨翻译、OCR 字幕、字幕导出 | `SubtitleDialog` 只调样式（大/小/上/下/重置）；字幕仅来自爬虫结果、本地文件或推送；无搜索 | **搜索/下载/编码/偏移可加；翻译/OCR/libass 不建议** |
+| 弹幕 | `DanmakuApi` 可配置 URL（`{name}`/`{episode}` 或 POST）；5 个平台 Fetcher（B 站/爱奇艺/腾讯/优酷/芒果）；弹幕自动搜索、弹幕 API 设置、弹幕设置面板、本地弹幕、直播弹幕 | `Result.danmaku` → `player/danmu/Parser` → fongmi danmaku aar（`DanmakuView`）；设置仅开关/速度/大小/行数/透明度 | **弹幕搜索/API 可加（要适配解析层）；直播弹幕后置** |
+| 直播 / EPG | 多日 EPG、相对日期、时区/多种时间格式、`tvg-id`/`display-name`/`icon` 别名、单/多 XML、多日 XMLTV；`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM key 解析；时移回看、暂停直播、隐藏频道、切换直播配置 | `EpgParser` 90 行，只处理「当天」单个 `.xml/.gz`；`LiveParser` 317 行，支持 `catchup`/`catchup-source`/`x-tvg-url`/`tvg-name`/`tvg-logo`/`group-title` | **EPG 与解析增强可加（低风险）；时移不建议** |
+| 播放器 | Media3 全面委托重构（`playback/`、`player/media`）、mpv 引擎、下一集预热/预载、音/字幕偏移、重复按钮、画面比例指令、字幕缩放 50–400%、跳过片段（opening/middle/ending）、版本/画质选择（Edition）、两列剧集、Apple/Blu-ray 版本保留、播放按钮自定义 | exo/ijk 双引擎 + `Players` 自行管理；已有倍速/比例/解码/渲染/隧道/旗标/片头片尾/重复等部分能力 | **仅独立细节可加；Media3 重构/mpv/预载不建议** |
+| 爬虫 | 模块化运行时（Python/QuickJS/Node.js/NewPipe/OCR/Thunder/Silero/mpv 可安装/更新/移除，`ModuleActivity`/`ModuleUtil`/`RuntimeInstaller`）；`catvod/net` 重写（NetCache/NetExchange/OkDns/AuthInterceptor/ProxyAuthenticator/ProxyRedirect/CallTimeout/NetTrace 等）；JS 宿主增强（getPort、WASM、gbk.js、dialog、crypto）；WebDAV/SMB 请求；`SpiderTest` 网页爬虫编辑测试 | `PyLoader` 反射 `pyramid` 必失败；`JarLoader`/`JsLoader` + 旧 OkHttp 3.12 + 旧 QuickJS wrapper；无 Node 运行时、无模块管理 | **整体运行时/模块化不建议（Python 需 minSdk 21+，等于换架构）；个别 JS/下载增强可看** |
+| 网络 / 配置 | Hosts 带 IP、请求头配置、`fetchArray` 配置、代理排序/鉴权/重定向/超时/错误缓存、下载断点续传、WebDAV/SMB 浏览 | 已有 DoH/Proxy/Hosts/Rules；`sardine-android`/`smbj` 有依赖声明但**无代码** | **挑小项可加（A7）** |
+| 网页服务 / 远程 | `server/process` 新增 `Fetch`/`Image`/`Log`/`Ocr`/`Remote`/`Screenshot`/`SpiderTest`/`Upload`；HTTP 截图接口（5.9.8）；网页播放/遥控/文件传输/记录同步 | `server/process` 仅 `Action`/`Cache`/`Local`/`Media`/`Parse`/`Proxy`（+ Go/Nano/Server），有网页推送/配置/缓存 | **Upload/Log/Screenshot 可加；SpiderTest/Remote 依赖新运行时，后置** |
+| 备份 / 恢复 | JSON 备份（site/live/keep/config/history/prefers）+ `BackupManager` 滚动保留 7 份 + `RestoreDialog`/`RestoreAdapter` + 旧格式迁移 | 整库 zip（`AppDatabase.backup/restore`）+ `BackupDialog`/`BackupAdapter` | 可选（A8），收益一般且有格式迁移成本 |
+| DLNA / 投屏 | 重写为 jUPnP 4.0.0 + HttpCore（`DLNARendererService`、`CastAction`、`DLNACast`/`DLNACastManager`） | cling 2.1.2 + fongmi `dlna-core/dmc/dmr` aar，工作正常 | **不建议**（整块替换、4.4 风险） |
+| 系统/界面 | Android Auto（`browse/` 5 类 + service）、Material You、视频壁纸、过渡动画、主题、通知权限/后台新 API、模块管理页面 | 无 Android Auto；原生 Material 主题 | **不建议/不能加** |
+
+---
+
+## 三、适合加入本版的改进（按推荐顺序）
+
+### A1 多日 EPG 与 XMLTV 解析增强（优先，低风险）
+
+> **状态：✅ 已完成（补丁 0008，2026-12-23）**。落点为本版 `api/EpgParser.java`、`bean/{Tv,Epg,EpgData,Channel,Live}.java`、`model/LiveViewModel.java`；按 API 19 可用 Java 7 写法改写（未用 `java.time`/`stream`/`List.of`/`record`）。详见 `ANDROID4-SUPPORT.md` 第九节 9.1。另 0010 补充了直播 EPG 全局设置：设置页可填默认 EPG 地址，直播源未配置 EPG 时自动使用（见 `ANDROID4-SUPPORT.md` 第十一节）。
+
+- **影视来源**：`app/src/main/java/com/fongmi/android/tv/api/parser/EpgParser.java`（320 行；5.9.8 又补「多日 XMLTV + 相对日期」）
+- **本版落点**：`app/src/main/java/com/fongmi/android/tv/api/EpgParser.java`（90 行）、`bean/Epg.java`、`bean/EpgData.java`、`bean/Channel.java`
+- **改进点**：
+  - 一次解析多天节目（本版只保留「start 或 end 是今天」的条目）；
+  - 支持 XMLTV 多种时间写法（`yyyyMMddHHmmss Z`、`yyyyMMddHHmm`、`Z`/`UTC`/`+08:00`、相对日期）；
+  - 频道匹配支持 `tvg-id`、`display-name`、`icon` 别名（本版只按 `tvgName` 精确匹配）；
+  - 单 XML / 多 XML、缓存刷新与解析失败容错。
+- **移植注意**：影视版使用 `java.time`、`record`、`List.of`，需改写为 `Calendar/SimpleDateFormat` 或普通类；本版 `Epg` 已带 `date` 字段，多日可以直接存多条 `Epg`。
+- **成本/风险**：低（1 个解析类 + 少量字段）；只影响直播节目表。
+
+### A2 直播源解析增强（M3U/TXT 属性与回看格式）
+
+> **状态：✅ 已完成（补丁 0008，2026-12-23）**。落点为本版 `api/LiveParser.java`、`bean/{Catchup,Drm,Channel}.java`；保留本版 `playerType`/ClearKey 等既有逻辑，`Channel.tvgId`/`Catchup.replace`/`Drm.forceKey+header` 仅新增 JSON 字段，旧配置兼容。详见 `ANDROID4-SUPPORT.md` 第九节 9.2。
+
+- **影视来源**：`api/parser/LiveParser.java`（404 行）
+- **本版落点**：`api/LiveParser.java`（317 行）、`bean/Channel.java`、`bean/Catchup.java`、`bean/Drm.java`
+- **新增解析**：`tvg-id`、`tvg-chno`、`url-tvg`（多 EPG 地址）、`http-user-agent`、`catchup-replace`、`referrer`、`cookie`、`drmLegacy`/`drmHeaders`/`forceKey` 等。
+- **移植注意**：`Channel` 是数据库实体（Room），加字段要处理 schema 迁移，或在 `header`/`drm` 里复用，避免破坏已有直播配置。
+- **成本/风险**：低-中。
+
+### A3 在线字幕搜索与下载（收益最高）
+
+> **状态：✅ 已完成（补丁 0009，2026-12-23）**。落点为本版 `api/{SubtitleApi,SubtitleServiceSource,AssrtSource,SubtitleQuery,SubtitleRequest}.java`、`bean/{SubtitleSearchItem,SubtitleSearchPage,AssrtResponse,Sub}.java`、`gson/AssrtListAdapter.java`、`utils/{SubtitleArchive,SubtitleFile}.java`、`setting/SubtitleServiceSetting.java`、`ui/dialog/{SubtitleSearchDialog,SubtitleServicesDialog,TrackDialog}.java`、`ui/adapter/SubtitleAdapter.java` 及 leanback/mobile 布局；接入 SubtitleDB/射手 Shooter/迅雷 Xunlei/ASSRT 四源（ASSRT 需 token，带备用 host 重试），支持关键词 + 集数（`S01E02`/`第1季第2集`）、来源轮换、服务开关与 token 设置、分页加载更多、zip 解压、ASSRT 详情选文件；结果构造 `Sub` 经 `Players.setSub` 挂载。全部按 API 19 可用的 Java 7 匿名类与 OkHttp 3.12 写法重写。详见 `ANDROID4-SUPPORT.md` 第十节 10.1。
+
+- **影视来源**：
+  - `api/SubtitleApi.java`（407 行）、`api/SubtitleServiceSource.java`（404 行）、`api/AssrtSource.java`/`AssrtMirrorSource.java`/`AssrtDownloadSource.java`
+  - `utils/SubtitleArchive.java`、`SubtitleFile.java`、`SubtitleFileContent.java`、`SubtitleOffsetUtil.java`
+  - `setting/SubtitleServiceSetting.java`、`ui/dialog/SubtitleSearchDialog.java`、`SubtitleServicesDialog.java`、`SubtitleSourcesDialog.java`、`SubtitleOffsetPanel.java`、`ui/activity/SubtitleServicesActivity.java`
+- **支持源（9 类）**：ASSRT（需 token）、射手 Shooter、迅雷字幕 Xunlei、SubDL、SubtitleDB、Gestdown、Subtis、OpenSubtitles、SubSource。
+- **本版现状**：`bean/Sub` 仅 url/name/lang/format/flag；`SubtitleDialog` 只能调样式；字幕只能由爬虫在 `Result` 里给出，或本地文件/推送——**没有按片名搜索字幕的能力**。
+- **接入方式**：搜索结果构造 `Sub`（http 直链或下载到缓存后的本地文件）→ `mPlayers.setSub(...)` / 字幕列表里选择；搜索时把当前 `History` 的剧名 + 集数带入。
+- **移植注意**：
+  - `SubtitleArchive` 使用了 `java.nio.file.Files` → 改为 `FileInputStream/ZipInputStream/FileOutputStream`；
+  - OkHttp 仍按本版 3.12 用法（`RequestBody.create(MediaType, ...)` 参数顺序不同）；
+  - 建议先接 SubtitleDB/射手/迅雷/ASSRT 四个不需要复杂授权的源，其余按需。
+- **成本/风险**：中（约 10 个新类 + 设置项 + 搜索对话框 + 播放器接入）。
+
+### A4 弹幕搜索 / 弹幕 API / 多平台抓取
+
+- **影视来源**：`api/DanmakuApi.java`（86 行；可配置 URL，支持 `{name}`/`{episode}` 占位或 POST `name`/`episode`）、`player/danmaku/{BiliFetcher,IQIYIFetcher,MGTVFetcher,QQFetcher,YoukuFetcher,FetcherUtil}.java`、`bean/Danmaku.java`、`setting/DanmakuSetting.java`、`ui/dialog/DanmakuSearchDialog.java`、`DanmakuApiDialog.java`
+- **本版现状**：弹幕仅来自站点 `Result.danmaku`（`player/danmu/Parser` → `master.flame.danmaku` 的 `DanmakuView`）；设置只有开关/速度/大小/行数/透明度，无搜索、无自动匹配。
+- **关键障碍**：影视的 Fetcher 返回 `androidx.media3.ui.danmaku` 类型（新版 media3 才有），本版锁 media3 1.4.1 → 需要把抓取结果（B 站 XML/爱奇艺/腾讯/优酷/芒果 JSON）转成 fongmi danmaku aar 的 `BaseDanmaku` 列表或在 `Parser` 层转为 Danmu。`DanmakuApi` 配置与搜索对话框本身可直接搬（依赖 OkHttp/Gson）。
+- **价值**：很高（大量站点不给弹幕接口，用户可手动/自动搜索 B 站弹幕）。
+- **成本/风险**：中；建议先做「弹幕 API 搜索（用户自填 API URL）+ B 站按片名/集数抓取」。
+
+### A5 播放器细节（低风险小改，可逐项做）
+
+> **状态：✅ 已完成（补丁 0009，2026-12-23）**。落点为本版 `Setting.java`（`subtitle_scale` 0.5–4.0、`subtitle_text_offset_ms` ±10000、`play_repeat_one`）、`player/exo/{OffsetSubtitleParserFactory,MediaSourceFactory,ExoUtil}.java`、`player/{Players,IjkUtil}.java`、`ui/dialog/{SubtitleDialog,OffsetDialog,TrackDialog}.java`、`bean/{SkipSegment,Result}.java`、`gson/SkipAdapter.java`、leanback/mobile `VideoActivity` 与布局。逐项：① 字幕缩放 50–400%（`SubtitleDialog` 百分比显示、0.1 步进、重置回 100%，exo/ijk 均生效）；② 字幕偏移 ±10s / 0.1s 步进（media3 1.4.1 无 `Player.setTextOffsetMs`，改为包装 `SubtitleParser.Factory` 在解析出 `CuesWithTiming` 时平移 `startTimeUs`，确认后 `Players.refreshSubtitle()` 重挂字幕；**音频偏移本版 media3 1.4.1 的 `DefaultAudioSink` 未实现，UI 已明确提示不支持**）；③ 控制栏「单集」重复按钮（与循环按钮独立，播完重播当前集）；④ 剧集列表长标题最多两列（去掉 >40 字退化为 1 列）；⑤ 跳过片段 `Result.skips`（opening/middle/ending，`end=null` 到片尾）：middle 总是跳过，opening/ending 仅在用户未手动设置 `History.opening/ending`（为 0）时自动跳过，片尾跳转等价于切下一集。详见 `ANDROID4-SUPPORT.md` 第十节 10.2。
+
+- **影视来源**：`bean/SkipSegment.java`（opening/middle/ending，`end=null` 表示到片尾）、`ui/dialog/SubtitleOffsetPanel.java`、字幕缩放 50–400%（2026-10-21）、重复按钮（2026-05-15）、两列剧集 grid（2026-12-15）、音频/字幕偏移设置（2026-05-19）。
+- **本版落点**：`VideoActivity`（leanback/mobile）、`player/Players.java`、`ui/dialog/SubtitleDialog.java`、`Setting.java`、`SettingPlayerActivity`、布局文件。
+- **本版现状**：已有片头/片尾两个毫秒值（`History.opening`/`ending`）与 `SubtitleDialog` 的字号/位置调整；无音字偏移、无重复按钮、字幕缩放只有固定档位。
+- **成本/风险**：低-中，逐项独立，风险小。
+
+### A6 网页端小工具（server/process）
+
+- **影视来源**：`server/process/Upload.java`（369 行，断点续传）、`Log.java`（105）、`Screenshot.java`（147）、`Fetch.java`（182）、`Image.java`（31）；`ScreenshotSession`/`ScreenshotActivity`
+- **本版落点**：`server/Nano.java`、`server/Server.java`、`server/process/*`
+- **建议**：先搬 `Upload`（网页上传配置/字幕/文件）、`Log`（导出日志）、`Screenshot`（HTTP 截图）；`SpiderTest`（596 行）/`Remote`（374 行）依赖影视新爬虫运行时，放后面。
+- **成本/风险**：中。
+
+### A7 网络/配置小项
+
+- **影视来源**：`catvod/net/*`、`catvod/utils/{Js,Download,Task,Crypto}.java` 等
+- **可选小项**：Hosts 带 IP、请求头配置、`fetchArray` 配置数组、代理鉴权（ProxyAuthenticator）/重定向拦截（ProxyRedirectInterceptor）/超时/错误缓存、下载断点续传；WebDAV/SMB 浏览（影视已支持，本版仅声明了 `sardine-android`/`smbj` 依赖却无代码）。
+- **注意**：影视的 `catvod/net` 是重写版，全量搬动会引发 OkHttp 3.12 与大量调用点不兼容，只挑独立类/方法适配。
+- **成本/风险**：低-中。
+
+### A8 备份恢复改进（可选）
+
+- 影视 `db/BackupManager.java` + `bean/Backup.java` + `RestoreDialog`/`RestoreAdapter`：JSON 格式备份 site/live/keep/config/history/prefers，滚动保留 7 份，支持旧 `.bk.gz` 迁移与分项恢复。
+- 本版 `AppDatabase.backup/restore` 是整库 zip + `BackupDialog`，功能可用但只能整包覆盖。
+- **成本/风险**：中（要兼容已有 zip 备份）；收益一般，非优先。
+
+---
+
+## 四、不建议加入本版的改进（以及原因）
+
+| 影视改进 | 不建议原因 |
+|---|---|
+| 模块化爬虫运行时（`runtime/`、`ModuleActivity`/`ModuleUtil`/`RuntimeInstaller`、`catvod/runtime`、`catvod/net` 重写） | 整代替换爬虫架构；Python/Chaquopy 要求 minSdk 21+，与 4.4 目标直接冲突；9 个模块（Python/QuickJS/Node/NewPipe/OCR/Thunder/Silero/mpv）体积与兼容成本高 |
+| Media3 播放层全面重构（`playback/`、`PlayerManager`、`player/media`、`player/exo` 9 类，2026-12 起） | 本版 media3 为 4.4 锁在 1.4.1；此举等于重写播放器，回归风险极大 |
+| mpv 引擎（`player/mpv` 8 类 + `mpv.conf` + 下一集预载 + SABR） | 新 native 库/API 与体积；4.4 兼容未验证 |
+| libass 字幕渲染 + 外挂字体选择 | native 依赖与 APK 体积，4.4 需额外验证；现有 exo/ijk 字幕足够 |
+| 字幕/音轨翻译（`player/subtitle` 31 类、`player/audio` 11 类：OpenAI/Gemini/豆包/实时音频翻译/OCR 字幕） | 需要 ONNX Runtime/WebView/云服务，代码量大、4.4 不适；非核心播放能力 |
+| DLNA 重写（jUPnP 4.0 + HttpCore、`DLNARendererService`） | 本版 cling + dlna aar 已可用；整体替换引入回归风险 |
+| Android Auto、Material You、视频壁纸、视频过渡动画、通知/后台新 API | 系统版本/UI 框架限制（Android 12+/车载），4.4 无法或收益低 |
+| 升级 minSdk 24 / targetSdk 37 / AGP 9.5 / OkHttp 5 | 直接违背本版 Android 4.4 兼容目标 |
+
+---
+
+## 五、建议的实施顺序
+
+1. **A1 + A2（EPG/直播解析）**：纯数据解析，几乎不动 UI，先做。**✅ 已完成（0008）**
+2. **A3（在线字幕搜索）**：用户感知最强；先做 SubtitleDB/射手/迅雷/ASSRT 四个源，其余源后续加。**✅ 已完成（0009，四源）**
+3. **A4（弹幕搜索/弹幕 API）**：先做 API 搜索 + B 站抓取。
+4. **A5（播放器小改）**：可与上面并行，逐项提交。**✅ 已完成（0009）**
+5. **A6/A7** 按需。
+
+---
+
+## 六、核实依据
+
+- 源码树对比：`_ok/clean`（OK 2.5.8 上游原始源码）vs `_up/TV-0d3bfd6537`（FongMi/TV 5.9.5 快照）；按包/类名统计差异（app/src 355 vs 630；仅影视 369 个类，仅本版 106 个类）。
+- FongMi/TV 提交记录：GitHub API 拉取 `fongmi` 分支 2024-09-25 至 2026-12-22 共 2153 条（存于 `_ok/tmp/fm_commits.tsv` / `fm_func_commits.tsv`）；5.9.8 版本号取自 raw `app/build.gradle`（598 / 5.9.8）。
+- 版本/依赖：`app/build.gradle`、`gradle/libs.versions.toml`、`settings.gradle` 两版对照。
+- 本版功能现状：`_ok/work`（含 0001–0007 补丁）grep/阅读 `SettingActivity`、`SettingPlayerActivity`、`SettingDanmuActivity`、`SettingCustomActivity`、`SubtitleDialog`、`VideoActivity`、`Players`、`EpgParser`、`LiveParser` 等。

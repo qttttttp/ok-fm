@@ -14,6 +14,10 @@
 ```
 ok-tv-build-both.zip
 ├── .github/workflows/build-both.yml
+├── README.md                                        # 用户向功能与改进说明、安装与许可
+├── LICENSE.md                                       # GPL-3.0（沿用上游许可证）
+├── .gitignore                                       # 忽略构建产物、本地签名与编辑器文件
+├── .gitattributes                                   # 统一换行使补丁不被 CRLF 转换
 ├── patches/kitkat/
 │   ├── 0001-oktv-kitkat-build-config.patch          # 15 文件  minSdk/依赖/multidex/签名读取/AndroidManifest 放行
 │   ├── 0002-oktv-kitkat-api19-source-compat.patch   # 20 文件  API 21+/Java 9 运行期兼容修复（含新增 1 类）
@@ -27,11 +31,13 @@ ok-tv-build-both.zip
 │   ├── 0010-oktv-kitkat-live-epg-setting.patch       # 16 文件（新增 5） 直播 EPG 默认地址设置（源无 EPG 时回退设置地址，电视/手机设置页入口）
 │   ├── 0011-oktv-kitkat-epg-daily-silent-history.patch # 14 文件（新增 4） EPG 当日首次后台静默下载（按天缓存/超时 3 分钟）+ EPG 设置历史记录（双端历史弹窗）
 │   └── 0012-oktv-kitkat-cast-original-url-ad-rewind-skip.patch # 9 文件（均为修改） 投屏发送原始播放地址与本应用接收端直接播放；点播广告倒退自动跳过
+├── FONGMI-IMPROVEMENTS.md                           # 与原版/影视 5.9.x 的改进对比与实施状态
 ├── GITHUB-BUILD.md                                  # 本文件
 └── ANDROID4-SUPPORT.md                              # 改造内容、逐项依据、验证记录与已知边界
 ```
 
-补丁仓库体积很小（< 800 KB），不需要把 180 MB 的上游源码/大资源（`x5.tbs.apk`、`go_proxy_video`）放进仓库；工作流每次从上游固定提交拉取，结果可完全复现。
+> 上游源码快照（约 150 MB）**不随 zip 提供，也不进 git，不需要手动上传**：首次 CI 构建会自动把未打补丁的原始源码打包并发布到 Release 标签 `upstream-2.5.8`，详见 6.1。
+补丁仓库本身很小（< 800 KB），上游 180 MB 的源码/大资源（`x5.tbs.apk`、`go_proxy_video`）**不进 git**；正常构建由工作流每次从上游固定提交拉取，结果可完全复现。为防上游删库，首次成功构建时 CI 会自动把原始源码打包备份到本仓库 Release 标签 `upstream-2.5.8`，之后即使 `okcaptain/TV` 消失也能自动兜底构建（见 6.1）。
 
 > 如果你希望手动构建：clone `okcaptain/TV` 并检出 `2362d6845f4b91b7846b5cd77f947cd5884e0894`，依次
 > `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch 0008-*.patch 0009-*.patch 0010-*.patch 0011-*.patch 0012-*.patch`，然后按下方“本地构建”一节执行。
@@ -40,16 +46,19 @@ ok-tv-build-both.zip
 
 ## 二、工作流做了什么
 
-`build-both.yml` 的 `build` job 共 8 步：
+`build-both.yml` 的 `build` job 共 9 步：
 
 1. 检出本补丁仓库。
-2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 十二个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在、`app/build.gradle` 的 api flavor 只有 `universal` 一个且无旧 `java`/`python` flavor、`Live.getEpgXml`/`Channel.dataList`/`EpgParser.XML_TIME`/`LiveParser.TVG_ID` 与 `CATCHUP_REPLACE`/`Drm.forceKey`/`Catchup.replace` 存在、`SubtitleApi`/`SubtitleServiceSetting`/`SubtitleServiceSource`/`AssrtSource`/`SubtitleSearchDialog` 存在、电视/手机版均有 `skipSegment` 与 `repeat` 按钮、`Setting.MAX_SUBTITLE_SCALE`/`MediaSourceFactory.OffsetSubtitleParserFactory` 已挂载、`Live.getEpgFallback`/`Setting.live_epg`/双端 `EpgDialog`/双端设置页 `id/epg`/`setting_epg` 存在、`EpgParser.DOWNLOAD_DELAY`/`TIMEOUT_XML=180`/`Setting.live_epg_history`/双端 `EpgHistoryDialog`/双端设置页 `id/epgHistory`/`epg_history_empty` 存在、`Players.checkAdRewind`/`CastVideo.proxy://` 还原/手机版 `CastDialog` body `url` 与 `header`/双端 `VideoActivity` `cast_url` 与 `checkAdRewind`/电视版接收端 `event.getUrl()` 存在）。
-3. 安装 JDK 17（temurin，Gradle 缓存）。
-4. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
-5. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
-6. 写入 `ci-gradle.sh` 的 `run_gradle` 重试包装（HTTP 429/5xx/超时等依赖下载瞬时错误最多重试 3 次，退避 30s/60s；编译错误不重试）。
-7. 按输入参数循环构建全部变体（`mode × abi`，api flavor 固定为 `universal`；每个变体单独调用 `./gradlew :app:assemble<Variant>`）。
-8. 逐个校验产物（`aapt2 dump badging`：`minSdkVersion:'19'`、包名 `com.fongmi.android.tv`、`versionName='2.5.8'`；release 再跑 `apksigner verify`），复制到 `dist/` 并生成 `SHA256SUMS.txt`，上传 artifact `oktv-2.5.8-kitkat-apks`。
+2. 拉取上游 `okcaptain/TV@2362d684`（依次尝试 `git fetch --depth 1` → codeload tarball → 本仓库 Release `upstream-2.5.8` 的源码快照（校验 `SHA256SUMS.txt`，也可用 Actions 变量 `UPSTREAM_SNAPSHOT_URL`/`UPSTREAM_SNAPSHOT_SHA256` 覆盖下载地址））；若仓库还没发布过快照，则把刚拉取的原始源码打包为 `snapshot/oktv-upstream-2.5.8.tar.gz` + `SHA256SUMS.txt`，输出 `snapshot_needed=true`（第 3 步上传 artifact）；随后 `chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 十二个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在、`app/build.gradle` 的 api flavor 只有 `universal` 一个且无旧 `java`/`python` flavor、`Live.getEpgXml`/`Channel.dataList`/`EpgParser.XML_TIME`/`LiveParser.TVG_ID` 与 `CATCHUP_REPLACE`/`Drm.forceKey`/`Catchup.replace` 存在、`SubtitleApi`/`SubtitleServiceSetting`/`SubtitleServiceSource`/`AssrtSource`/`SubtitleSearchDialog` 存在、电视/手机版均有 `skipSegment` 与 `repeat` 按钮、`Setting.MAX_SUBTITLE_SCALE`/`MediaSourceFactory.OffsetSubtitleParserFactory` 已挂载、`Live.getEpgFallback`/`Setting.live_epg`/双端 `EpgDialog`/双端设置页 `id/epg`/`setting_epg` 存在、`EpgParser.DOWNLOAD_DELAY`/`TIMEOUT_XML=180`/`Setting.live_epg_history`/双端 `EpgHistoryDialog`/双端设置页 `id/epgHistory`/`epg_history_empty` 存在、`Players.checkAdRewind`/`CastVideo.proxy://` 还原/手机版 `CastDialog` body `url` 与 `header`/双端 `VideoActivity` `cast_url` 与 `checkAdRewind`/电视版接收端 `event.getUrl()` 存在）。
+3. 首次生成快照时上传 artifact `oktv-upstream-snapshot`（保留 7 天；已存在快照则跳过）。
+4. 安装 JDK 17（temurin，Gradle 缓存）。
+5. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
+6. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
+7. 写入 `ci-gradle.sh` 的 `run_gradle` 重试包装（HTTP 429/5xx/超时等依赖下载瞬时错误最多重试 3 次，退避 30s/60s；编译错误不重试）。
+8. 按输入参数循环构建全部变体（`mode × abi`，api flavor 固定为 `universal`；每个变体单独调用 `./gradlew :app:assemble<Variant>`）。
+9. 逐个校验产物（`aapt2 dump badging`：`minSdkVersion:'19'`、包名 `com.fongmi.android.tv`、`versionName='2.5.8'`；release 再跑 `apksigner verify`），复制到 `dist/` 并生成 `SHA256SUMS.txt`，上传 artifact `oktv-2.5.8-kitkat-apks`。
+
+`backup` job 在 `build` 之后运行（`if: always() && (push || workflow_dispatch)`，PR 不发布；即使后续编译失败，只要拉取+打包成功也会执行）：下载 `oktv-upstream-snapshot` artifact，校验 `SHA256SUMS.txt`，若 Release 标签 `upstream-2.5.8` 不存在则创建并上传 `oktv-upstream-2.5.8.tar.gz` 与 `SHA256SUMS.txt`，已存在则跳过；不会影响 APK 发布标签。
 
 `release` job 在构建成功后自动运行（`push` 到 `main`、`push v*` 标签、`workflow_dispatch`；`pull_request` 不发布），把 `dist/*.apk` 与 `SHA256SUMS.txt` 挂到 GitHub Release：`push main` / 手动触发未填 `release_tag` 时自动发布/覆盖更新滚动版本 `v2.5.8-kitkat-latest`；`push v*` 标签或手动填了 `release_tag` 时发布到该标签；`workflow_dispatch` 选 `debug` 时只上传 artifact 不发布。
 
@@ -166,6 +175,7 @@ export JAVA_HOME=/path/to/jdk-17
 | 为什么 push 之后自动多了一个 Release | 0007 起工作流构建成功即自动发布：`push main` 会创建/更新滚动 Release `v2.5.8-kitkat-latest`（附件覆盖为最新构建）；如需正式版本请推 `v*` 标签，或 Run workflow 时填 `release_tag`；`debug` 构建与 PR 不发布 |
 | 滚动 Release 覆盖更新后无法覆盖安装 | 未配置 `KEYSTORE_BASE64` 等 Secrets 时，每次构建使用随机自签证书（CN=CI），签名不同会导致覆盖安装失败。自动发布前请在仓库 Secrets 配好固定 keystore（见第四节），使每次构建签名一致 |
 | 想构建更多 ABI | Run workflow 时 `abis` 填 `armeabi_v7a,arm64_v8a,x86` |
+| 上游 `okcaptain/TV` 删库/删提交后还能构建吗 | 可以。首次成功拉取上游的 CI 构建会自动把原始源码打包发布到本仓库 Release `upstream-2.5.8`（见 6.1，无需手动上传大文件）；之后工作流按 `git fetch` → codeload → Release 快照 的顺序回退，快照连同 `SHA256SUMS.txt` 下载并校验通过后再解压、打补丁 |
 | 发布标签报 `must start with v` | `release_tag` 必须 `v` 开头，如 `v1.0.0`；留空会自动使用滚动标签 `v2.5.8-kitkat-latest` |
 | 直播节目表只显示当天、跨午夜节目缺失 / 时间格式不识别 | 已由 0008 增强：多日 XMLTV 一次解析并按日期存入频道；`getData()` 展示当天并自动并入前一天跨午夜的节目；时间支持 `yyyyMMddHHmmss`/`yyyyMMddHHmm` 缺省位及 `Z`/`UTC`/`GMT`/`+08:00` 等偏移；频道按 `tvg-id`/`tvg-name`/频道名/`display-name` 匹配。当 EPG 接口含 `{date}` 模板时自动拉取昨天/今天/明天三天；接口返回 XMLTV 文本（非 JSON）也可解析 |
 | 直播源 M3U 里的 `tvg-id`/`tvg-chno`/`http-user-agent`/`catchup-replace`/`url-tvg` 多地址/`cookie`/DRM 设置未生效 | 已由 0008 补齐解析（见 `ANDROID4-SUPPORT.md` 第九节 9.2）；`forceKey` 映射为 media3 的 `setForceDefaultLicenseUri(true)`，DRM 请求头通过 `setLicenseRequestHeaders` 传递 |
@@ -173,6 +183,25 @@ export JAVA_HOME=/path/to/jdk-17
 | 字幕大小、字幕延迟怎么调 | 0009 起：字幕对话框「大/小」按 10% 步进调节 50%–400% 并显示百分比；`TrackDialog` 字幕页的偏移图标调整字幕偏移 ±10s（0.1s 步进），确认后重新解析字幕立即生效。本版 media3 1.4.1 不支持音频偏移，对话框内已明确提示。详见 `ANDROID4-SUPPORT.md` 第十节 10.2 |
 | 单集重复 / 跳过片头片尾 | 0009 起：控制栏新增「单集」按钮（与循环独立，播完重播当前集）；站点返回 `skips`（opening/middle/ending）时自动跳过，`middle` 总是跳过，`opening`/`ending` 仅在你未在播放页手动设置片头/片尾时生效；`end` 为空表示到片尾并自动切下一集 |
 | 直播源没有 EPG / 想统一指定 EPG 地址 | 0010 起：设置页（电视版/手机版）→「EPG 地址」填写默认 EPG 地址；直播源未配置 EPG 时自动使用该地址（源自带 EPG 时仍优先用源）。支持多个地址（英文逗号分隔）、XMLTV（`.xml`/`.gz`）、含 `{date}` 的接口模板；地址后加 `serverTimeZone=Asia/Shanghai` 可指定时区。保存后重新进入直播生效；EPG 按自然日缓存，当日首次加载时后台静默下载（延时 3 秒、超时 3 分钟），当天不再重复下载；EPG 行右侧历史图标可查看/切换/删除历史地址（最多 10 条）。详见 `ANDROID4-SUPPORT.md` 第十一、十二节 |
+
+### 6.1 上游删库兜底：CI 自动备份源码快照（`upstream-2.5.8`）
+
+上游源码约 156 MB，超过 GitHub 单文件 100 MB 限制，既不能进 git，也不用手动上传：**首次成功拉取上游的 CI 构建会自动把未打补丁的原始源码打包备份**。流程如下：
+
+1. `build` job 拉取上游并校验关键文件后，检查 Release 标签 `upstream-2.5.8` 是否已有附件 `oktv-upstream-2.5.8.tar.gz`；
+2. 没有则把刚拉取的原始源码（不含 `.git`/`build`/`.gradle`）用固定参数打成 `snapshot/oktv-upstream-2.5.8.tar.gz` 并生成 `snapshot/SHA256SUMS.txt`，上传 artifact `oktv-upstream-snapshot`（保留 7 天）；
+3. 独立的 `backup` job（`needs: build`、`if: always() && (push || workflow_dispatch)`）下载该 artifact，校验 `SHA256SUMS.txt` 后创建 Release `upstream-2.5.8` 并上传两个附件；已有快照则本次直接跳过，不重复上传；即使后面编译/测试失败，只要拉取+打包成功也会备份；
+4. 备份发布后，之后每次构建检测到快照已存在就不再打包，也不增加构建时间。
+
+**回退顺序**（`build` job 第 1 步）：
+
+1. `git fetch https://github.com/okcaptain/TV.git 2362d684…` 成功 → 直接用上游；
+2. 失败 → 下载 `https://codeload.github.com/okcaptain/TV/tar.gz/2362d684…`；
+3. 仍失败（上游删库/删提交）→ 从 `https://github.com/<owner>/<repo>/releases/download/upstream-2.5.8/` 下载 `oktv-upstream-2.5.8.tar.gz` 与 `SHA256SUMS.txt`（私有仓库自动带 `GITHUB_TOKEN`），执行 `sha256sum -c` 校验通过后解压；
+4. 可选覆盖：在 Settings → Secrets and variables → Actions → Variables 建 `UPSTREAM_SNAPSHOT_URL`（快照直链，如网盘/镜像）与 `UPSTREAM_SNAPSHOT_SHA256`（对应 sha256），工作流会优先用该地址并强制校验（未设 sha256 时只提示不校验，不建议）；
+5. 解压到 `build/` 后继续原有流程：关键文件检查 → `chmod +x gradlew` → 应用 0001–0012 补丁 → 结构校验 → 编译 → 发布。
+
+> 本地已用同参数生成的快照实测：解压到干净目录后 12 个补丁全部干净应用、0 reject，与构建工作树 881 个 `app/src` 文件逐字节一致。快照本身不随 zip 交付、也不在仓库中（`.gitignore` 已忽略 `upstream/*.tar.gz`）；只要首次 CI 构建跑过一次，备份就会自动出现在 Releases 的 `upstream-2.5.8` 标签下。
 
 ---
 

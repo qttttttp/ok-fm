@@ -1,10 +1,10 @@
 # 在 GitHub Actions 构建 OK影视 2.5.8 Android 4.4（KitKat）兼容版
 
-本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹；0007：合并 java/python 两个 api flavor 为单一通用包 `universal`；0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；0009：在线字幕搜索与下载 + 播放器细节；0010：直播 EPG 默认地址设置；0011：EPG 当日首次后台静默下载与历史记录），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验，并在构建成功后自动发布 APK。
+本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹；0007：合并 java/python 两个 api flavor 为单一通用包 `universal`；0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；0009：在线字幕搜索与下载 + 播放器细节；0010：直播 EPG 默认地址设置；0011：EPG 当日首次后台静默下载与历史记录；0012：投屏发送原始播放地址与点播广告倒退跳过），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验，并在构建成功后自动发布 APK。
 
 - 上游：`okcaptain/TV`（应用名 **OK影视**，不是 FongMi/TV）
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`（`versionName 2.5.8` / `versionCode 258`）
-- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹 + 0007 单一通用包 `universal`（不再区分 java/python） + 0008 多日 EPG/XMLTV 与直播源解析增强（多天节目、多时间格式/时区、`tvg-id`/`tvg-chno`/`url-tvg`/`catchup-replace`/DRM 头等） + 0009 在线字幕搜索（SubtitleDB/射手/迅雷/ASSRT）与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段） + 0010 直播 EPG 默认地址设置（直播源没有 EPG 时使用设置里的 EPG 地址） + 0011 EPG 当日首次加载后台静默下载（按天缓存、后台超时 3 分钟）与 EPG 设置历史记录
+- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹 + 0007 单一通用包 `universal`（不再区分 java/python） + 0008 多日 EPG/XMLTV 与直播源解析增强（多天节目、多时间格式/时区、`tvg-id`/`tvg-chno`/`url-tvg`/`catchup-replace`/DRM 头等） + 0009 在线字幕搜索（SubtitleDB/射手/迅雷/ASSRT）与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段） + 0010 直播 EPG 默认地址设置（直播源没有 EPG 时使用设置里的 EPG 地址） + 0011 EPG 当日首次加载后台静默下载（按天缓存、后台超时 3 分钟）与 EPG 设置历史记录 + 0012 手机版投屏发送原始播放地址（DLNA/本应用设备均直接播放手机当前地址，含请求头与本地代理还原）与点播广告倒退跳过（非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒）
 - 构建：AGP 8.5.0 + Gradle 8.8 + JDK 17 + Android SDK 35
 
 ---
@@ -25,7 +25,8 @@ ok-tv-build-both.zip
 │   ├── 0008-oktv-kitkat-epg-live-parser.patch        # 10 文件 多日 EPG/XMLTV 解析增强 + 直播源解析增强（移植影视 5.9.x）
 │   ├── 0009-oktv-kitkat-subtitle-search-player.patch # 52 文件（新增 32） 在线字幕搜索/下载（四源）+ 字幕缩放/偏移/单集重复/两列剧集/跳过片段
 │   ├── 0010-oktv-kitkat-live-epg-setting.patch       # 16 文件（新增 5） 直播 EPG 默认地址设置（源无 EPG 时回退设置地址，电视/手机设置页入口）
-│   └── 0011-oktv-kitkat-epg-daily-silent-history.patch # 14 文件（新增 4） EPG 当日首次后台静默下载（按天缓存/超时 3 分钟）+ EPG 设置历史记录（双端历史弹窗）
+│   ├── 0011-oktv-kitkat-epg-daily-silent-history.patch # 14 文件（新增 4） EPG 当日首次后台静默下载（按天缓存/超时 3 分钟）+ EPG 设置历史记录（双端历史弹窗）
+│   └── 0012-oktv-kitkat-cast-original-url-ad-rewind-skip.patch # 9 文件（均为修改） 投屏发送原始播放地址与本应用接收端直接播放；点播广告倒退自动跳过
 ├── GITHUB-BUILD.md                                  # 本文件
 └── ANDROID4-SUPPORT.md                              # 改造内容、逐项依据、验证记录与已知边界
 ```
@@ -33,7 +34,7 @@ ok-tv-build-both.zip
 补丁仓库体积很小（< 800 KB），不需要把 180 MB 的上游源码/大资源（`x5.tbs.apk`、`go_proxy_video`）放进仓库；工作流每次从上游固定提交拉取，结果可完全复现。
 
 > 如果你希望手动构建：clone `okcaptain/TV` 并检出 `2362d6845f4b91b7846b5cd77f947cd5884e0894`，依次
-> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch 0008-*.patch 0009-*.patch 0010-*.patch 0011-*.patch`，然后按下方“本地构建”一节执行。
+> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch 0008-*.patch 0009-*.patch 0010-*.patch 0011-*.patch 0012-*.patch`，然后按下方“本地构建”一节执行。
 
 ---
 
@@ -42,7 +43,7 @@ ok-tv-build-both.zip
 `build-both.yml` 的 `build` job 共 8 步：
 
 1. 检出本补丁仓库。
-2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 十一个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在、`app/build.gradle` 的 api flavor 只有 `universal` 一个且无旧 `java`/`python` flavor、`Live.getEpgXml`/`Channel.dataList`/`EpgParser.XML_TIME`/`LiveParser.TVG_ID` 与 `CATCHUP_REPLACE`/`Drm.forceKey`/`Catchup.replace` 存在、`SubtitleApi`/`SubtitleServiceSetting`/`SubtitleServiceSource`/`AssrtSource`/`SubtitleSearchDialog` 存在、电视/手机版均有 `skipSegment` 与 `repeat` 按钮、`Setting.MAX_SUBTITLE_SCALE`/`MediaSourceFactory.OffsetSubtitleParserFactory` 已挂载、`Live.getEpgFallback`/`Setting.live_epg`/双端 `EpgDialog`/双端设置页 `id/epg`/`setting_epg` 存在、`EpgParser.DOWNLOAD_DELAY`/`TIMEOUT_XML=180`/`Setting.live_epg_history`/双端 `EpgHistoryDialog`/双端设置页 `id/epgHistory`/`epg_history_empty` 存在）。
+2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 十二个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在、`app/build.gradle` 的 api flavor 只有 `universal` 一个且无旧 `java`/`python` flavor、`Live.getEpgXml`/`Channel.dataList`/`EpgParser.XML_TIME`/`LiveParser.TVG_ID` 与 `CATCHUP_REPLACE`/`Drm.forceKey`/`Catchup.replace` 存在、`SubtitleApi`/`SubtitleServiceSetting`/`SubtitleServiceSource`/`AssrtSource`/`SubtitleSearchDialog` 存在、电视/手机版均有 `skipSegment` 与 `repeat` 按钮、`Setting.MAX_SUBTITLE_SCALE`/`MediaSourceFactory.OffsetSubtitleParserFactory` 已挂载、`Live.getEpgFallback`/`Setting.live_epg`/双端 `EpgDialog`/双端设置页 `id/epg`/`setting_epg` 存在、`EpgParser.DOWNLOAD_DELAY`/`TIMEOUT_XML=180`/`Setting.live_epg_history`/双端 `EpgHistoryDialog`/双端设置页 `id/epgHistory`/`epg_history_empty` 存在、`Players.checkAdRewind`/`CastVideo.proxy://` 还原/手机版 `CastDialog` body `url` 与 `header`/双端 `VideoActivity` `cast_url` 与 `checkAdRewind`/电视版接收端 `event.getUrl()` 存在）。
 3. 安装 JDK 17（temurin，Gradle 缓存）。
 4. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
 5. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
@@ -155,7 +156,7 @@ export JAVA_HOME=/path/to/jdk-17
 | `Prepare...`/依赖 429 失败 | 工作流 `run_gradle` 会自动重试 3 次；仍失败可查看日志中的具体坐标 |
 | 报 `./gradlew: Permission denied`（退出码 126） | 上游 `gradlew` 的 git 权限位是 `100644`（无可执行位），checkout 后没有 `+x`。工作流已在打补丁前执行 `chmod +x gradlew`，`run_gradle` 里也以 `[ -x ./gradlew ] \|\| chmod +x ./gradlew` 兜底；本地手动构建请先 `chmod +x gradlew` |
 | APK 安装提示签名冲突 | 未配置正式 keystore，使用了临时自签证书；配置 `KEYSTORE_BASE64` 等 Secrets 后重新构建 |
-| 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第十四节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
+| 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第十五节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
 | 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 申请安装应用/存储等权限**的启发式告警。源码是本仓库公开补丁构建，无恶意行为；正式发布请用自己的 keystore（`KEYSTORE_BASE64` 等 Secrets）签名，避免每次构建 `CN=CI` 临时自签证书；0004 已移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）。仍被拦截时请按机型将安装来源/应用加入信任，或向安全引擎申诉误报 |
 | Android 17 电视版选择本地接口 | 配置对话框已新增「选择文件」按钮：优先调起系统文件选择器（SAF，不必先给存储权限），选完后如仍无法读取 `/sdcard` 原始路径会跳转「所有文件访问权限」页；授权返回后自动加载。Android 4.4–16 沿用 `WRITE_EXTERNAL_STORAGE` 授权即可 |
 | 电视版鼠标/飞鼠/触屏点按钮要两次 | 已由 0005 修复：删除 leanback 布局中 162 处 `android:focusableInTouchMode="true"`（触摸模式下首次点击只 `requestFocus` 不触发 click），仅保留搜索输入框 1 处；遥控器方向键 + 确定键不受影响 |

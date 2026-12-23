@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十一个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十二个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -28,8 +28,9 @@
 | `0009-oktv-kitkat-subtitle-search-player.patch` | 52（新增 32） | A3 在线字幕搜索与下载（SubtitleDB / 射手 Shooter / 迅雷 Xunlei / ASSRT 四源，搜索对话框、服务开关与 token、分页、zip 解压、ASSRT 详情）与 A5 播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、长标题两列剧集、跳过片段） |
 | `0010-oktv-kitkat-live-epg-setting.patch` | 16（新增 5） | 直播 EPG 全局设置：设置页新增「EPG 地址」，直播源未配置 EPG 时自动使用该地址（多个地址、XMLTV `.xml/.gz`、含 `{date}` 的接口模板、`serverTimeZone=` 时区；源自带 EPG 时仍优先用源） |
 | `0011-oktv-kitkat-epg-daily-silent-history.patch` | 14（新增 4） | EPG 当日首次加载时后台静默下载（按自然日缓存、延时 3 秒避开起播、后台超时 15s→180s、下载连接/读取超时放宽并可中断取消）；EPG 设置新增历史记录（保存自动记录、历史弹窗点选切换/删除，电视/手机版同步） |
+| `0012-oktv-kitkat-cast-original-url-ad-rewind-skip.patch` | 9（均为修改） | 手机版投屏发送当前正在播放的原始地址与请求头（DLNA 设备与本应用设备均直接播放该地址，`proxy://`/本机 `/proxy?url=` 本地代理地址自动还原原始直链）；点播新增广告插播倒退检测（非手动 Seek 下进度异常后退 ≥3 秒时自动跳到后退前进度 + 1 秒以跳过广告，暂停/缓冲/手动 Seek 不误触发） |
 
-十一个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十二个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -343,7 +344,51 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十三、验证记录（本机实测，2026-12-23）
+## 十三、0012：手机版投屏发送原始播放地址与点播广告倒退跳过（9 个文件，均为修改）
+
+### 13.1 调查结论：手机版投屏原来发送什么
+
+手机版投屏（`CastDialog`）有两条链路：
+
+- **DLNA 设备**：`CastDialog.onConnected()` 调用 `control.setAVTransportURI(video.getUrl(), ...)`，`video` 由 `CastVideo.get(name, mPlayers.getUrl())` 构造，`mPlayers.getUrl()` 就是当前实际播放地址（解析后的原始直链）。但 `CastVideo` 原来只处理 `file://`（转手机本地服务地址）和 `http://127.0.0.1:7777?...`（取 `url` 参数），并把 `127.0.0.1` 替换为手机局域网 IP；**没有还原 `proxy://` 与本机 `http://127.0.0.1:端口/proxy?url=xxx` 这类本地代理地址**，遇到代理播放的源时投屏发出的是手机本地代理地址而不是原始播放地址。
+- **同款本应用设备（电视端 OK影视，`fm=true`）**：手机版向设备 `/action?do=cast` POST 的表单原来只有 `device` / `config` / `history`，**完全没有发送手机当前播放的 URL**；接收端按 `history` 的站点与 `vodId` 重新走一遍详情/播放解析，电视端解析出的线路可能与手机不同，也可能解析失败。
+
+### 13.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `main/.../bean/CastVideo.java` | 新增 `original()` / `queryUrl()`：`proxy://...` 与 `http://127.0.0.1|localhost|本机IP/proxy?url=xxx` 还原出 `url` 参数作为原始播放地址；本地文件仍转为手机本地服务地址（否则接收端无法访问）；保留 7777 与 `127.0.0.1` 替换兜底 |
+| `main/.../event/CastEvent.java` | 新增 `url` / `header` 字段与 `getUrl()` / `getHeader()`；保留原构造与 `post()` 重载（默认空串），兼容旧调用 |
+| `main/.../server/process/Action.java` | `onCast()` 读取表单 `url` / `header` 并传给 `CastEvent.post(...)` |
+| `mobile/.../ui/dialog/CastDialog.java` | `video(CastVideo)` 把 `video.getUrl()` 作为 `url` 加入投屏表单；新增 `header(Map)` 把当前播放请求头（`App.gson().toJson`）作为 `header` 加入表单（仅非空时） |
+| `mobile/.../ui/activity/VideoActivity.java` | `onCast()` 追加 `.header(mPlayers.getHeaders())`；新增 `cast(activity, history, url, header)`；新增 `getCastUrl()` / `getCastHeader()`；`getPlayer()` 若存在 `cast_url` 则不再调用 `playerContent` 解析，直接构造 `Result`（`setParse(0)`、`setUrl(castUrl)`、`setFlag`、`setKey`、请求头 → `setHeader`）调用 `setPlayer()` 播放，并清除 extra（后续切集仍走正常解析）；`onTimeChanged()` 接入 `mPlayers.checkAdRewind(position)` |
+| `mobile/.../ui/dialog/ReceiveDialog.java` | `onReceiveCast()` 改为 `VideoActivity.cast(getActivity(), history, event.getUrl(), event.getHeader())` |
+| `leanback/.../ui/activity/HomeActivity.java` | `onCastEvent()` 改为 `VideoActivity.cast(this, history, event.getUrl(), event.getHeader())` |
+| `leanback/.../ui/activity/VideoActivity.java` | 与手机版相同：新增带 `url`/`header` 的 `cast(...)`、`getCastUrl()`/`getCastHeader()`、`getPlayer()` 优先用 `cast_url` 直接播放、`onTimeChanged()` 接入 `mPlayers.checkAdRewind(position)` |
+| `main/.../player/Players.java` | 新增广告倒退检测与自动跳过（见 13.3）；`seekTo(long)` 记录手动 Seek 时间并清理检测基准；`reset()` / `setMediaSource(...)` 调用 `resetAdState()` |
+
+**投屏兼容性**：旧电视端收到新手机端多出来的 `url`/`header` 字段会忽略，继续按 `history` 解析；新电视端收到旧手机端（没有 `url` 字段）时 `cast_url` 为空，也继续按 `history` 流程解析。DLNA 链路无需接收端配合。
+
+### 13.3 点播广告倒退跳过：可以实现，已实现
+
+**原理**：双端 `VideoActivity.onTimeChanged()` 由 `Clock` 每秒回调一次（`PlayerEvent.prepare()` 时注册）。`Players.checkAdRewind(long current)` 记录上一次采样位置 `adPosition` / 时间 `adTime`：
+
+- 判定条件：`isVod()`（时长 > 5 分钟）且正在播放（`isPlaying()`）；距上次手动 Seek ≥ 3 秒；距上次采样 `elapsed` 在 `(0, 15000]` ms 内；`last - current >= 3000ms`（异常后退）。
+- 命中后：`target = last + 1000ms`（即「后退之前的播放进度推进一秒」，并限制不超过 `duration - 500ms`）；调用 `seekInternal(target)`（不记为手动 Seek），`adPosition` 直接更新为 `target`，返回 `true` 让本轮 `onTimeChanged()` 提前返回（不把倒退位置写入历史）；日志输出 `ad rewind last -> current, skip to target`。
+- 若 Seek 到 `target` 后再次遇到同一广告触发点回退（说明上次采样点离真实触发点不足 1 秒），下一秒会继续以 `target + 1 秒` 前进，直至越过触发点；`adSeekTime` 在自动 Seek 后 2 秒内若位置仍低于目标则不重复触发，避免连续刷 Seek。
+
+**防误触**：
+
+- 所有界面手动 Seek 都经由 `Players.seekTo(long)`（手势快进/快退、进度条拖动、遥控器、MediaSession、跳过片段），统一记录 `manualSeekTime` 并清空 `adPosition`；手动 Seek 后 3 秒内不做判定。
+- 暂停/缓冲（`!isPlaying()`）不判定：位置未变或前进时刷新基准；如果缓冲期间位置已倒退（插播回退导致缓冲），保留回退前基准，恢复播放后 `elapsed ≤ 15s` 仍可识别。
+- 切集、切换解码/播放器、重设媒体源时 `reset()` / `setMediaSource()` 调 `resetAdState()` 清空基准；`reset()` 也会清空手动 Seek 时间。
+- 只有 `isVod()` 时长超过 5 分钟的点播启用；直播页（`LiveActivity`）不接入；正常前进（含倍速）、暂停、拖动进度条不会触发。
+
+**已知边界**：只依据播放器上报的播放位置变化判断，不解析流内广告标记；如果回退同时卡顿缓冲超过 15 秒或 `Clock` 采样中断，本次不触发；后退幅度小于 3 秒的轻微抖动不处理；该功能常开，没有单独的设置开关；触发后若广告机制持续把位置拉回，会每秒推进 1 秒直至越过。
+
+---
+
+## 十四、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -399,6 +444,13 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0011 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（6m35s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
 | 0011 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,303,330 B，sha256 `c55ac0f1d01c6679c64bb5103bc41df78b4de00bb6140184b77c6b36d6d7a479`；`mobile-universal-armeabi_v7a.apk` 35,483,188 B，sha256 `a0295ed2df1770ccb003b95ae5ba51fa33f968408d57aeef466a76c13bccb6b9` |
 | 0011 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；`Setting` 历史使用 `Prefers` 换行字符串（key `live_epg_history`）；`EpgParser` 读取循环响应线程中断并取消 OkHttp 请求；新增代码仅沿用既有 lambda 写法（与 `ConfigAdapter` 一致，D8 已脱糖） |
+| 0012 补丁对 0001→0011 状态（`verify9` 干净上游 + 全部 12 补丁）`git apply` | 通过，0 reject；12 个补丁按序全部干净应用；0012 共 9 个文件（均为修改） |
+| 0012 应用后 `app/src` 全量比对（881 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0012 后静态检查 | vector 颜色引用检查 0 命中；电视版 `focusableInTouchMode="true"` 计数仍为 1（仅 `activity_search.xml`）；无 `.rej` |
+| 0012 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m04s） |
+| 0012 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（7m10s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
+| 0012 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,304,542 B，sha256 `a07073357857799bbf146915ff1182adfe5ce14c9c7a35bb9b92fe6b9c566f13`；`mobile-universal-armeabi_v7a.apk` 35,483,921 B，sha256 `908e4ba4002991dc622c9c0331871ddce8175915c6687400de4adfcdd3383e00` |
+| 0012 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列、未改任何布局/字符串资源；`CastEvent` 新字段有默认构造兼容旧调用；`checkAdRewind` 仅在双端 `VideoActivity.onTimeChanged()` 调用；新增代码均为 Java 7 匿名类/普通方法，无 `record`/switch 表达式/`List.of`/`stream` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -406,7 +458,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十四、Android 4.4 上的已知边界
+## 十五、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

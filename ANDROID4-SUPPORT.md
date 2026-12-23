@@ -351,14 +351,15 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0009 后电视版 `focusableInTouchMode="true"` 计数 | 仍为 1（仅 `activity_search.xml`）；新布局均使用 `focusable="true"` |
 | 0009 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL；修正 `SubtitleQuery` 访问器名与 `SubtitleServiceSource` 分页判断后增量编译 16s 通过 |
 | 0009 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（4m49s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName='2.5.8'`、`versionCode='258'` |
-| 0009 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,295,425 B，sha256 `c24a0704031e65f18a29a7eaa2258694cd67ca022ac8a912bbb5b0f9f231a5fa`；`mobile-universal-armeabi_v7a.apk` 35,476,634 B，sha256 `d8fe177149064a7e3f8bd26cf1e8b20ecdc7ec18719509333d8f28d2f8653f9a` |
+| 0009 后 universal APK | 修正图标字面量颜色后重打（见下方 CI 修复行）；修正前为 `leanback` 82,295,425 B / `mobile` 35,476,634 B |
 | 0009 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank` / lambda（沿用本版 Java 7 匿名类写法）；`SubtitleApi` 回调全部经 `App.post` 回主线程 |
 | 0010 补丁对 0001→0009 状态（`verify6` 干净树）`git apply --check` / `git apply` | 通过，0 fuzz / 0 reject；16 个文件（新增 5、修改 11） |
 | 0010 应用后 `app/src` 全量比对（877 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
 | 0010 后电视版 `focusableInTouchMode="true"` 计数 | 仍为 1（仅 `activity_search.xml`）；新布局均使用 `focusable="true"` |
 | 0010 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m41s） |
 | 0010 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（7m10s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
-| 0010 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,301,806 B，sha256 `c97959a0d516f95bf3a9a2873d9bb413724eca1ce2bcdf5660349efb79615627`；`mobile-universal-armeabi_v7a.apk` 35,481,841 B，sha256 `323bc4380ec1c8180fa1e39506ede80a484fb264aa1411c455ba6dd84d012411` |
+| 0010 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,301,860 B，sha256 `55b38918c1dbe3f5de0087266a525c8830733ca0d3e32bc0de5761de314a4f94`；`mobile-universal-armeabi_v7a.apk` 35,481,903 B，sha256 `960e915d758254ba8f97ae9cb5af4423c5d0a16d71a90934eeb3fe4aca7f8add` |
+| CI 修复（build_log_29）：0009 的 `ic_action_offset.xml` 颜色引用 | CI 结构校验拦截：`app/src/leanback/res/drawable/ic_action_offset.xml` 含 `android:tint="@color/white"`、`fillColor="@android:color/white"`，`mobile` 版含 `fillColor="@android:color/white"`（API 19 vector 显示黑块风险）。已改为字面量 `#FFFFFF` / `#FFFFFFFF`（`mobile` 的 `?attr/colorControlNormal` tint 保留），修正并入 0009 补丁并重生成 0009/0010；`verify7` 干净树重放 0009+0010 后 `app/src` 877 文件与 `_ok/work` 逐字节一致，vector 颜色检查 0 命中，`focusableInTouchMode="true"` 仍仅 1 处；APK 已重打（上述 0010 行） |
 | 0010 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank`（沿用本版 Java 7 写法）；`Setting.getEpg()` key 为 `live_epg`，回退逻辑集中在 `Live.getEpgFallback()` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。

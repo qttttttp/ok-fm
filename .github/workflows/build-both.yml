@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 13 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 15 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -14,7 +14,11 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0012 手机版投屏改为发送当前原始播放地址（DLNA 同款设备都发送手机正在播放的地址与请求头，接收端直接播放），
 # 点播新增广告插播倒退检测（非手动后退时自动跳回后退前进度 + 1 秒跳过广告）；
 # 0013 修复 Android 4.4 进入播放页崩溃（MediaSession 缺少媒体键接收组件）
-#      与 X5 内核安装回调在后台线程刷新界面崩溃），
+#      与 X5 内核安装回调在后台线程刷新界面崩溃；
+# 0014 新增文件调试日志（/sdcard/oktv/oktv-debug.log），记录配置加载、jar 加载与首页请求异常，
+#      便于在无法取 logcat 的 Android 4.4 设备上排查问题；
+# 0015 jar/爬虫加载失败不再静默：记录失败原因并在首页弹 Toast 提示；jar 下载改为重试一次 + 120s 超时
+#      + 校验 zip 头并记录 md5 比对结果（Android 4.4 设备首页列表不加载时可直接看到原因），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -27,7 +31,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 在线字幕搜索与播放器细节（0009）+ 直播 EPG 默认地址设置（0010）
 #           + EPG 当日首次后台静默下载与历史记录（0011）
 #           + 投屏原始地址与广告倒退跳过（0012）
-#           + API 19 播放页/媒体键与 X5 回调线程崩溃修复（0013）。
+#           + API 19 播放页/媒体键与 X5 回调线程崩溃修复（0013）
+#           + 文件调试日志（0014）
+#           + jar/爬虫加载失败可见化与下载重试（0015）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -260,6 +266,15 @@ jobs:
           grep -q 'com.fongmi.android.tv.receiver.MediaButtonReceiver' app/src/main/AndroidManifest.xml || { echo "!! 0013 清单缺少媒体键接收器"; exit 1; }
           grep -q 'new MediaSessionCompat(activity, tag, component, intent)' app/src/main/java/com/fongmi/android/tv/player/Players.java || { echo "!! 0013 Players 缺少 API 19 会话兜底"; exit 1; }
           grep -q 'App.post(() -> callback.onX5Success())' app/src/main/java/com/fongmi/android/tv/utils/Tbs.java || { echo "!! 0013 Tbs 安装回调未切主线程"; exit 1; }
+          # 0014: 文件调试日志（无法取 logcat 时排查用）
+          test -f catvod/src/main/java/com/github/catvod/utils/LogFile.java || { echo "!! 0014 缺少文件日志类"; exit 1; }
+          grep -q 'LogFile.init(this)' app/src/main/java/com/fongmi/android/tv/App.java || { echo "!! 0014 App 未初始化文件日志"; exit 1; }
+          grep -q 'getSpider failed' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0014 JarLoader 缺少失败日志"; exit 1; }
+          # 0015: jar/爬虫加载失败可见化 + jar 下载重试与校验
+          grep -q 'lastError()' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0015 JarLoader 缺少失败原因记录"; exit 1; }
+          grep -q 'jar 下载失败' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0015 JarLoader 缺少 jar 下载重试/校验"; exit 1; }
+          grep -q 'jar md5 got=' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0015 JarLoader 缺少 jar md5 比对日志"; exit 1; }
+          grep -q '加载失败：' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0015 加载失败未在界面提示"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -622,6 +637,8 @@ jobs:
           - 0011：EPG 改为当日首次加载时后台静默下载（当天缓存复用、延时 3 秒避开起播、后台超时放宽到 3 分钟、下载读写超时放宽）；EPG 设置新增历史记录（保存自动记录、历史弹窗可点选切换/删除）
           - 0012：手机版投屏发送当前正在播放的原始地址与请求头（DLNA 与本应用设备均直接播放该地址，本地代理地址自动还原为原始直链）；点播新增广告插播倒退检测（每秒采样，非手动 Seek 下进度异常后退 ≥3 秒时自动跳到后退前进度 + 1 秒以跳过广告，手动 Seek/暂停/缓冲不误触发）
           - 0013：修复 Android 4.4（API 19）进入播放页崩溃（MediaSessionCompat 需要媒体键接收组件，新增 `MediaButtonReceiver` 并在 5.0 以下显式绑定）；修复设置页安装 X5 内核后在后台线程刷新界面导致的崩溃（TBS 安装/初始化回调切回主线程）
+          - 0014：新增文件调试日志 `/sdcard/oktv/oktv-debug.log`（记录设备信息、配置加载、应用 jar/爬虫加载与首页请求异常、崩溃栈），便于在无法获取 logcat 的 Android 4.4 设备上排查首页空白等问题
+          - 0015：jar/爬虫加载失败不再静默空白——`JarLoader` 记录最近一次失败原因（下载失败/文件不存在/DexClassLoader 失败/爬虫类加载或 init 异常），`SiteViewModel` 在失败时弹 Toast「加载失败：…」并写入日志；jar 下载改为最多 2 次尝试、单次超时放宽到 120 秒、校验下载内容是否为有效 zip（PK 头）并记录 md5 比对结果
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -633,7 +650,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0013` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0015` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

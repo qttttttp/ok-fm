@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十三个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -30,8 +30,10 @@
 | `0011-oktv-kitkat-epg-daily-silent-history.patch` | 14（新增 4） | EPG 当日首次加载时后台静默下载（按自然日缓存、延时 3 秒避开起播、后台超时 15s→180s、下载连接/读取超时放宽并可中断取消）；EPG 设置新增历史记录（保存自动记录、历史弹窗点选切换/删除，电视/手机版同步） |
 | `0012-oktv-kitkat-cast-original-url-ad-rewind-skip.patch` | 9（均为修改） | 手机版投屏发送当前正在播放的原始地址与请求头（DLNA 设备与本应用设备均直接播放该地址，`proxy://`/本机 `/proxy?url=` 本地代理地址自动还原原始直链）；点播新增广告插播倒退检测（非手动 Seek 下进度异常后退 ≥3 秒时自动跳到后退前进度 + 1 秒以跳过广告，暂停/缓冲/手动 Seek 不误触发） |
 | `0013-oktv-kitkat-api19-media-button-tbs-ui-thread.patch` | 4（新增 1） | 修复 Android 4.4 进入播放页崩溃（5.0 以下 `MediaSessionCompat` 需显式媒体键接收组件：新增 `MediaButtonReceiver` 接收器、清单注册、`Players` 在 `SDK_INT<21` 走四参构造）与 X5 内核安装回调在后台线程刷新界面崩溃（`Tbs` 回调经 `App.post` 切回主线程） |
+| `0014-oktv-kitkat-file-debug-log.patch` | 7（新增 1） | 新增文件调试日志 `LogFile`（`/sdcard/oktv/oktv-debug.log`，1 MB 轮转）；记录设备/版本、配置加载与解析、`JarLoader` 加载 jar/实例化爬虫失败、`SiteViewModel` 任务异常与耗时/结果数量、爬虫返回片段、`OkHttp.string` 异常与未捕获崩溃栈 |
+| `0015-oktv-kitkat-jar-load-error-diagnostics.patch` | 2（均为修改） | jar/爬虫加载失败不再静默：`JarLoader` 记录最近一次失败原因，`download()` 重试一次 + 120 秒超时 + 校验 zip 头 + 记录 md5 比对，失败抛出带原因的异常；`SiteViewModel` 失败时写日志并弹 Toast「加载失败：…」，`type==3` 拿到 `SpiderNull` 时抛出带 `JarLoader.lastError()` 的异常 |
 
-十三个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十五个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -411,7 +413,60 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十五、验证记录（本机实测，2026-12-23）
+## 十五、0014：文件调试日志（7 个文件，其中新增 1 个）
+
+### 15.1 背景
+
+ZTE KerryBox（Android 4.4.2 / API 19）真机上使用 jar 源时首页列表为空且没有任何提示（同一配置在 Android 9 / 17 设备上列表正常），设备又无法取 logcat。原应用所有日志只走 `Logger`（`AndroidLogAdapter`）与 `printStackTrace()`，不落盘，因此新增文件日志用于定位。
+
+### 15.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `catvod/src/main/java/com/github/catvod/utils/LogFile.java`（新增） | 轻量文件日志：初始化时优先选择 `/sdcard/oktv/oktv-debug.log`，不可写则依次回退 `Android/data/<包名>/files/logs/`、应用内部 `files/logs/`；`synchronized` 追加写入，单文件超过 1 MB 自动轮转为 `.old`；每次启动写入 `===== session start =====` 分隔行；写入失败静默忽略，不影响主流程 |
+| `app/src/main/java/com/fongmi/android/tv/App.java` | `onCreate` 中调用 `LogFile.init(this)` 并记录包名、版本名、SDK、系统版本、机型与日志路径；包装 `Thread.UncaughtExceptionHandler`，未捕获崩溃先写日志再交给原处理器（保留 CrashActivity 行为） |
+| `app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java` | 记录配置加载 URL、网络加载失败异常、缓存回退、缓存命中，以及配置解析成功后的首页 key / 站点数 / 解析数；解析失败记录异常 |
+| `app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java` | 记录 jar 解析 key 与来源（截断显示）、`DexClassLoader` 加载结果（文件路径/是否存在/大小）、`dex failed` 异常、`invokeInit` 异常、jar 下载失败异常、`getSpider` 成功/失败（含 `key/api/jar` 与完整异常栈）；`loader == null` 也记录一行 |
+| `app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java` | 首页请求前记录站点 `key/api/type/jar`；任务完成后记录耗时、列表数、分类数与 `msg`；任务失败（含 30 秒超时）记录耗时与完整异常栈，再按原逻辑投递 `Result.empty()`/`Result.error()` |
+| `catvod/src/main/java/com/github/catvod/crawler/SpiderDebug.java` | `SpiderDebug.log(String)` 同时写入日志文件（单条截断 4000 字符）；`SpiderDebug.log(Throwable)` 记录完整异常栈 |
+| `catvod/src/main/java/com/github/catvod/net/OkHttp.java` | `OkHttp.string(url)` 与 `OkHttp.string(url, headers)` 的异常分支记录 URL 与异常栈 |
+
+**日志内容示例**：启动设备信息 → `VodConfig loadConfig/parseConfig ok home=...` → `SiteViewModel home site=...` → `JarLoader parseJar/load/spider ok` 或 `getSpider failed`（带完整异常栈）→ `SpiderDebug` 记录的首页返回片段 → `SiteViewModel done in ...ms list=...`。
+
+**已知边界**：日志仅用于排查，会包含配置地址、站点 key 与爬虫返回的片段（通常为影视列表 JSON）；不额外记录账号密码。反馈后如不想保留，可删除 `/sdcard/oktv/` 目录或清除应用数据。
+
+---
+
+## 十六、0015：jar/爬虫加载失败可见化 + jar 下载重试校验（2 个文件，均为修改）
+
+### 16.1 背景：用户真机配置包的静态核查
+
+针对 ZTE KerryBox（Android 4.4.2 / API 19）上「用 jar 源首页列表为空且无任何提示、同配置在 Android 9 / 17 设备正常」的问题，对用户提供的配置包 `tvbox_local_20261121_192955.zip`（`api.json` + 旧版 `jar/spider.jar`）与配置实际指向的远程 jar（`www.gitlink.org.cn/api/cykj/cy/raw/spider.jar`，`;md5;48c01f41f2295c2fae7ce86df4d5bd68`，实测 4,780,302 B）逐项核查：
+
+| 核查项 | 结果 |
+|---|---|
+| 配置结构 | `api.json` 无 `home` 字段，首页取第一个站点 `cy_douban_search`（`type:3`，`api: csp_DoubanSearch`，`DoubanSearch` 类在远程 jar 中存在）；顶层 `spider` 字段为 `https://www.gitlink.org.cn/attachments/entries/get_file?download_url=...;md5;48c01f…`，首次使用需下载 4.78 MB jar 到 `cache/jar/<md5(url)>.jar` |
+| 远程 jar 形态 | 4,780,302 B（`classes.dex` 22,426,620 B，dex 035，1204 个类）；含 256 个 `np/protect` 保护类与 `SignGate`（`enabled` 初始 `false`，`allow()` 在其为 `false` 时返回 `true` 并异步刷新） |
+| API 19 可链接性 | 用 `sdkmanager` 安装 `platforms;android-19`，解析其 `android.jar`（3412 个类）建立类/方法/字段索引（含父类与接口继承链），与远程 jar 的 15,717 条成员引用逐条比对：**缺失方法 0、缺失字段 0**；缺失类 11 个全部由宿主 APK 提供（`com.github.catvod.crawler/Spider`、gson、zxing、smbj、sardine、zstd，宿主 `app/build.gradle` 均已引入）；`java.util.function` / `java.util.stream` / `java.time` / `java.nio.file` / `java.util.Base64` / `java.lang.invoke` 等 Java 8+ API 均 0 引用；`SignGate` 的 `SigningInfo` 分支仅在 `SDK_INT>=28` 走 |
+| 远程下载地址可达性 | 本机实测 HTTPS 200 返回完整 jar（md5 与配置一致），默认协商 `TLSv1.2 ECDHE-RSA-AES256-GCM-SHA384`，同时接受 `ECDHE-RSA-AES128-SHA` / `AES128-SHA` 等 CBC 套件（Android 4.4 + 宿主 `SSLCompat` 可协商）；`http://` 301 跳转到 https |
+| 为什么「无任何提示」 | `JarLoader.download()` 失败只记日志并把**不存在的文件路径**交给 `load()`；`getSpider()` 的 `catch (Throwable)` 吞掉异常返回 `SpiderNull`；`SpiderNull.homeContent()` 返回空串，`SiteViewModel.execute()` 得到 `Result.empty()` → 首页静默空白；30 秒超时同理只落 `Result.empty()` |
+
+结论：静态层面未发现该 jar 在 API 19 上的链接级不兼容；真机差异更可能来自**设备侧 jar 下载/载入失败（网络、超时、TLS 协商）**或**爬虫保护壳在 Dalvik 上的运行期异常**。原实现把所有失败都吞掉，界面上无法区分，因此 0015 先让失败原因可见，同时加固 jar 下载。
+
+### 16.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java` | 新增 `static volatile String lastError` 与 `lastError()` 记录最近一次失败原因（下载失败 / 文件不存在或为空 / `DexClassLoader` 失败 / 爬虫类加载或 `init` 异常 / `loader == null`），`clear()` 与 `parseJar` 入口清空；`download()` 改为最多 2 次尝试、`OkHttp.client(120 * 1000)` 单次 120 秒超时、校验下载内容为有效 zip（`PK` 头且 ≥1 KB），失败抛出带原因的 `RuntimeException` 不再返回假路径；下载成功后按配置 md5 记录 `jar md5 got=... want=... match=...`，不一致仅告警；`load()` 对缺失/空文件直接报错，`putProxy` 失败补日志；`getSpider` 各失败分支写入 `lastError` |
+| `app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java` | `execute()` 失败分支（非 `ExtractException`）先 `LogFile.e("SiteViewModel", "load failed: ...")` 再 `App.post(() -> Notify.show("加载失败：" + msg))` 弹 Toast；`describe()` 展开 `ExecutionException` 因果链（最多 5 层）并特判 30 秒 `TimeoutException`（「请求超时（超过 30 秒）」）；新增 `getSpider(site, recent)` 辅助方法，`type==3` 且拿到 `SpiderNull` 时抛出携带 `JarLoader.lastError()` 的 `IllegalStateException`，替换原有 7 处 `site.spider()` / `site.recent().spider()` 直接调用 |
+
+**行为变化**：jar 下载/载入失败、爬虫类加载失败、`init` 抛异常、首页任务超时或抛异常时，① 原因写入 `/sdcard/oktv/oktv-debug.log`；② 屏幕弹 Toast 显示具体原因（如「加载失败：爬虫加载失败：爬虫 csp_DoubanSearch 加载失败: java.lang.NoSuchMethodError: …」「加载失败：请求超时（超过 30 秒）」「加载失败：爬虫加载失败：jar 下载失败: java.net.SocketTimeoutException…」）。配置解析阶段 jar 下载/载入失败会抛到 `VodConfig.parseConfig` 的 `catch`，走原有配置错误提示。
+
+**已知边界**：Toast 只显示最近一次失败，不改变空列表时的页面样式；若 jar 下载、`getSpider` 都成功而爬虫自身返回空列表且不抛异常，不会弹 Toast（需看日志中的 `done in ... list=0` 与 `SpiderDebug` 片段）。
+
+---
+
+## 十七、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -481,6 +536,20 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0013 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（6m39s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
 | 0013 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,305,910 B，sha256 `c12a34c79cf3c0c27519076a81e9422d0ec1aac816a84fdc4142a266217dfcda`；`mobile-universal-armeabi_v7a.apk` 35,484,634 B，sha256 `2ae43e3e50f5291822534071b017671857b647a51ae40c8a5a982e09fbaee8af` |
 | 0013 静态检查 | 未新增依赖（无 `build.gradle` 改动）；新增接收器在 `app/src/main`（双端共用），清单仅新增 1 个 `exported="false"` 接收器；`Players` 在 SDK≥21 的构造路径未改（字节码确认 `SDK_INT<21` 走四参 `MediaSessionCompat(Context,String,ComponentName,PendingIntent)`）；`Tbs` 回调均经 `App.post`；未改 Room 实体/列、布局与字符串资源 |
+| 0014 补丁对 0001→0013 状态（`verify11` 干净上游 + 全部 14 补丁）`git apply` | 通过，0 reject；14 个补丁按序全部干净应用；0014 共 7 个文件（新增 1、修改 6，含 `catvod` 模块 4 个） |
+| 0014 应用后 `app/src` + `catvod/src` 全量比对（882 + 25 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0014 后静态检查 | vector 颜色引用检查 0 命中；电视版 `focusableInTouchMode="true"` 计数仍为 1；无 `.rej` |
+| 0014 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m11s） |
+| 0014 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（7m23s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`versionName:'2.5.8'`、`versionCode='258'`；mapping 中保留 `com.github.catvod.utils.LogFile`（未被 R8 移除） |
+| 0014 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,307,929 B，sha256 `d43c6732ea364551d36a5268463bbd3d6e566d5f97fe3c0ede0c75dfbe3358f4`；`mobile-universal-armeabi_v7a.apk` 35,485,526 B，sha256 `d0cee3e866f1d56629103b51cea2a977e2aed2e3a25c618655af87f5e6268ea3` |
+| 0014 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列、布局、清单与字符串资源；新增代码均为 Java 7 兼容写法（匿名类/普通方法）；日志写入失败全部 `catch (Throwable)` 静默忽略，不抛出到主流程 |
+| 0015 补丁对上游干净树（`verify12`：`_ok/clean` + 全部 15 个补丁）`git apply` | 通过，0 reject；15 个补丁按序全部干净应用；0015 共 2 个文件（均为修改）；`verify12` 中 `.rej`/`.orig` 0 个 |
+| 0015 应用后 `app/src` + `catvod/src` 全量比对（882 + 25 = 907 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0015 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`（`verify12`） | 两个任务 BUILD SUCCESSFUL（2m13s，0 error） |
+| 0015 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务 BUILD SUCCESSFUL（7m42s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'`；mapping 中保留 `JarLoader.lastError()` 方法名（未被 R8 移除） |
+| 0015 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,309,161 B，sha256 `8f8c6adc7c0306f4fbfe4c15ba8e2b6c6308905cfc152f5525c2985ba45cd666`；`mobile-universal-armeabi_v7a.apk` 35,486,431 B，sha256 `3c675f90b811fe89b076ee3fbad34721aeae60557d41ad247fa1d5a0ecbe5973` |
+| 0015 静态检查 | 未新增依赖、未改布局/清单/字符串/Room 实体；新增代码均为 Java 7 兼容写法；`OkHttp.client(int)` 为宿主既有公有静态方法；`RuntimeException(String, Throwable)`、`String.isEmpty` 等 API 19 均可用 |
+| 0015 前的配置包分析 | 远程 jar 15,717 条引用比对 API 19 `android.jar` 索引：缺失方法 0、缺失字段 0、缺失类 11 个全部由宿主提供；`java.util.function`/`stream`/`time`/`nio.file`/`Base64`/`invoke` 均 0 引用 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -488,7 +557,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十六、Android 4.4 上的已知边界
+## 十八、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -497,3 +566,4 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 5. **状态栏**：手机版 `setStatusBarColor` 在 API < 21 跳过。
 6. **x86**：工作流默认只构建 `armeabi_v7a` 与 `arm64_v8a`；`x86` flavor 可手动加入 `abis` 输入，但上游 `zlive/forcetech/tvbus` 仅带 `armeabi-v7a` 原生库，x86 设备缺少对应原生能力。
 7. **Android 4.4 不存在 64 位系统**：`arm64_v8a` 产物用于现代设备安装 4.4 基线版本；纯 4.4 电视盒子/手机请选择 `armeabi_v7a`。
+8. **jar 源首次下载**：`csp_` 站点的 jar 首次使用需从配置里的地址下载（例如本配置指向 `www.gitlink.org.cn` 的 4.78 MB jar）。若设备到该地址不通或下载失败，0015 起会写入日志并弹「加载失败：…」（下载失败重试一次、单次超时 120 秒）；如设备网络始终无法访问该地址，可把 jar 拷到设备后把配置的 `spider` 改成 `file:///sdcard/…/spider.jar;md5;…` 本地路径使用。

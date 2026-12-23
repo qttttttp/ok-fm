@@ -1,0 +1,283 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index 2849894..5c0ada0 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -15,6 +15,7 @@ import com.github.catvod.utils.Util;
+ import org.json.JSONObject;
+ 
+ import java.io.File;
++import java.io.IOException;
+ import java.lang.reflect.Method;
+ import java.util.HashMap;
+ import java.util.LinkedHashMap;
+@@ -22,14 +23,25 @@ import java.util.Map;
+ import java.util.concurrent.ConcurrentHashMap;
+ 
+ import dalvik.system.DexClassLoader;
++import okhttp3.Request;
+ 
+ public class JarLoader {
+ 
++    private static volatile String lastError;
++
+     private final ConcurrentHashMap<String, DexClassLoader> loaders;
+     private final ConcurrentHashMap<String, Method> methods;
+     private final ConcurrentHashMap<String, Spider> spiders;
+     private String recent;
+ 
++    public static String lastError() {
++        return lastError;
++    }
++
++    private static void setLastError(String error) {
++        lastError = error;
++    }
++
+     public JarLoader() {
+         loaders = new ConcurrentHashMap<>();
+         methods = new ConcurrentHashMap<>();
+@@ -41,6 +53,7 @@ public class JarLoader {
+         loaders.clear();
+         methods.clear();
+         spiders.clear();
++        setLastError(null);
+     }
+ 
+     public void setRecent(String recent) {
+@@ -49,11 +62,19 @@ public class JarLoader {
+ 
+     private void load(String key, File file) {
+         LogFile.d("JarLoader", "load key=" + key + " file=" + (file == null ? "null" : file.getAbsolutePath()) + " exists=" + (file != null && file.exists()) + " size=" + (file == null ? 0 : file.length()));
++        if (file == null || !file.exists() || file.length() == 0) {
++            String msg = "jar 文件不存在或为空: " + (file == null ? "null" : file.getAbsolutePath());
++            setLastError(msg);
++            LogFile.e("JarLoader", msg);
++            throw new RuntimeException(msg);
++        }
+         try {
+             loaders.put(key, new DexClassLoader(file.getAbsolutePath(), Path.jar().getAbsolutePath(), null, App.get().getClassLoader()));
+         } catch (Throwable e) {
+-            LogFile.e("JarLoader", "dex failed key=" + key + " file=" + (file == null ? "null" : file.getAbsolutePath()), e);
+-            throw new RuntimeException(e);
++            String msg = "jar 载入失败(DexClassLoader): " + e;
++            setLastError(msg);
++            LogFile.e("JarLoader", "dex failed key=" + key + " file=" + file.getAbsolutePath(), e);
++            throw new RuntimeException(msg, e);
+         }
+         invokeInit(key);
+         putProxy(key);
+@@ -76,22 +97,39 @@ public class JarLoader {
+             Method method = clz.getMethod("proxy", Map.class);
+             methods.put(key, method);
+         } catch (Throwable e) {
++            LogFile.e("JarLoader", "putProxy failed key=" + key, e);
+             e.printStackTrace();
+         }
+     }
+ 
+     private File download(String url) {
+-        try {
+-            return Path.write(Path.jar(url), OkHttp.newCall(url).execute().body().bytes());
+-        } catch (Exception e) {
+-            LogFile.e("JarLoader", "download jar failed url=" + url, e);
+-            return Path.jar(url);
++        long start = System.currentTimeMillis();
++        Throwable cause = null;
++        // 老设备(Android 4.4)网络慢/连接不稳，单次 30s 超时 + 失败即返回空路径会让首页静默空白，这里重试一次并放宽超时
++        for (int attempt = 1; attempt <= 2; attempt++) {
++            try {
++                LogFile.d("JarLoader", "download start attempt=" + attempt + " url=" + brief(url));
++                byte[] data = OkHttp.client(120 * 1000).newCall(new Request.Builder().url(url).build()).execute().body().bytes();
++                if (data == null || data.length < 1024 || data[0] != 'P' || data[1] != 'K') {
++                    throw new IOException("下载内容不是有效的 jar/zip（len=" + (data == null ? -1 : data.length) + "）");
++                }
++                File out = Path.write(Path.jar(url), data);
++                LogFile.d("JarLoader", "download ok attempt=" + attempt + " bytes=" + data.length + " in " + (System.currentTimeMillis() - start) + "ms file=" + out.getAbsolutePath());
++                return out;
++            } catch (Throwable e) {
++                cause = e;
++                LogFile.e("JarLoader", "download jar failed attempt=" + attempt + " url=" + brief(url), e);
++            }
+         }
++        String msg = "jar 下载失败: " + cause;
++        setLastError(msg);
++        throw new RuntimeException(msg, cause);
+     }
+ 
+     public synchronized void parseJar(String key, String jar) {
+         if (loaders.containsKey(key)) return;
+         LogFile.d("JarLoader", "parseJar key=" + key + " jar=" + brief(jar));
++        setLastError(null);
+         String[] texts = jar.split(";md5;");
+         String md5 = texts.length > 1 ? texts[1].trim() : "";
+         jar = texts[0];
+@@ -100,7 +138,13 @@ public class JarLoader {
+         } else if (jar.startsWith("img+")) {
+             load(key, Decoder.getSpider(jar));
+         } else if (jar.startsWith("http")) {
+-            load(key, download(jar));
++            File file = download(jar);
++            if (md5.length() > 0) {
++                String got = Util.md5(file);
++                LogFile.d("JarLoader", "jar md5 got=" + got + " want=" + md5 + " match=" + md5.equalsIgnoreCase(got));
++                if (!md5.equalsIgnoreCase(got)) LogFile.w("JarLoader", "jar md5 mismatch, config md5=" + md5 + " file md5=" + got);
++            }
++            load(key, file);
+         } else if (jar.startsWith("file")) {
+             load(key, Path.local(jar));
+         } else if (jar.startsWith("assets")) {
+@@ -118,15 +162,19 @@ public class JarLoader {
+             if (!loaders.containsKey(jaKey)) parseJar(jaKey, jar);
+             DexClassLoader loader = loaders.get(jaKey);
+             if (loader == null) {
++                setLastError("jar 未载入: " + brief(jar));
+                 LogFile.e("JarLoader", "loader null key=" + key + " api=" + api + " jar=" + brief(jar));
+                 return new SpiderNull();
+             }
+-            Spider spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.split("csp_")[1]).newInstance();
++            String cls = "com.github.catvod.spider." + api.split("csp_")[1];
++            Spider spider = (Spider) loader.loadClass(cls).newInstance();
+             spider.init(App.get(), ext);
+             spiders.put(spKey, spider);
++            setLastError(null);
+             LogFile.d("JarLoader", "spider ok key=" + key + " api=" + api + " class=" + spider.getClass().getName());
+             return spider;
+         } catch (Throwable e) {
++            setLastError("爬虫 " + api + " 加载失败: " + e);
+             LogFile.e("JarLoader", "getSpider failed key=" + key + " api=" + api + " jar=" + brief(jar), e);
+             e.printStackTrace();
+             return new SpiderNull();
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index e3827f6..166cb6d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -11,6 +11,7 @@ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.VodConfig;
++import com.fongmi.android.tv.api.loader.JarLoader;
+ import com.fongmi.android.tv.bean.Danmu;
+ import com.fongmi.android.tv.bean.Episode;
+ import com.fongmi.android.tv.bean.Flag;
+@@ -20,10 +21,12 @@ import com.fongmi.android.tv.bean.Url;
+ import com.fongmi.android.tv.bean.Vod;
+ import com.fongmi.android.tv.exception.ExtractException;
+ import com.fongmi.android.tv.player.Source;
++import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.Sniffer;
+ import com.github.catvod.crawler.Spider;
+ import com.github.catvod.crawler.SpiderDebug;
++import com.github.catvod.crawler.SpiderNull;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Trans;
+@@ -76,7 +79,7 @@ public class SiteViewModel extends ViewModel {
+             Site site = VodConfig.get().getHome();
+             LogFile.d("SiteViewModel", "home site=" + site.getKey() + " api=" + site.getApi() + " type=" + site.getType() + " jar=" + brief(site.getJar()));
+             if (site.getType() == 3) {
+-                Spider spider = site.recent().spider();
++                Spider spider = getSpider(site, true);
+                 String homeContent = spider.homeContent(true);
+                 SpiderDebug.log(homeContent);
+                 Result result = Result.fromJson(homeContent);
+@@ -103,7 +106,7 @@ public class SiteViewModel extends ViewModel {
+         execute(result, () -> {
+             Site site = VodConfig.get().getSite(key);
+             if (site.getType() == 3) {
+-                Spider spider = site.recent().spider();
++                Spider spider = getSpider(site, true);
+                 String categoryContent = spider.categoryContent(tid, page, filter, extend);
+                 SpiderDebug.log(categoryContent);
+                 return Result.fromJson(categoryContent);
+@@ -125,7 +128,7 @@ public class SiteViewModel extends ViewModel {
+         execute(result, () -> {
+             Site site = VodConfig.get().getSite(key);
+             if (site.getType() == 3) {
+-                Spider spider = site.recent().spider();
++                Spider spider = getSpider(site, true);
+                 String detailContent = spider.detailContent(Arrays.asList(id));
+                 SpiderDebug.log(detailContent);
+                 Result result = Result.fromJson(detailContent);
+@@ -159,7 +162,7 @@ public class SiteViewModel extends ViewModel {
+             Source.get().stop();
+             Site site = VodConfig.get().getSite(key);
+             if (site.getType() == 3) {
+-                Spider spider = site.recent().spider();
++                Spider spider = getSpider(site, true);
+                 String playerContent = spider.playerContent(flag, id, VodConfig.get().getFlags());
+                 SpiderDebug.log(playerContent);
+                 Result result = Result.fromJson(playerContent);
+@@ -214,7 +217,7 @@ public class SiteViewModel extends ViewModel {
+     public void action(String key, String action) {
+         execute(this.action, () -> {
+             Site site = VodConfig.get().getSite(key);
+-            if (site.getType() == 3) return Result.fromJson(site.recent().spider().action(action));
++            if (site.getType() == 3) return Result.fromJson(getSpider(site, true).action(action));
+             if (site.getType() == 4) return Result.fromJson(OkHttp.string(action));
+             return Result.empty();
+         });
+@@ -222,7 +225,7 @@ public class SiteViewModel extends ViewModel {
+ 
+     public void searchContent(Site site, String keyword, boolean quick) throws Throwable {
+         if (site.getType() == 3) {
+-            String searchContent = site.spider().searchContent(Trans.t2s(keyword), quick);
++            String searchContent = getSpider(site, false).searchContent(Trans.t2s(keyword), quick);
+             SpiderDebug.log(site.getName() + "," + searchContent);
+             post(site, Result.fromJson(searchContent));
+         } else {
+@@ -238,7 +241,7 @@ public class SiteViewModel extends ViewModel {
+     public void searchContent(Site site, String keyword, String page) {
+         execute(result, () -> {
+             if (site.getType() == 3) {
+-                String searchContent = site.spider().searchContent(Trans.t2s(keyword), false, page);
++                String searchContent = getSpider(site, false).searchContent(Trans.t2s(keyword), false, page);
+                 SpiderDebug.log(site.getName() + "," + searchContent);
+                 Result result = Result.fromJson(searchContent);
+                 for (Vod vod : result.getList()) vod.setSite(site);
+@@ -310,12 +313,44 @@ public class SiteViewModel extends ViewModel {
+                 if (e instanceof InterruptedException || Thread.interrupted()) return;
+                 LogFile.e("SiteViewModel", "task failed in " + (System.currentTimeMillis() - start) + "ms", e);
+                 if (e.getCause() instanceof ExtractException) result.postValue(Result.error(e.getCause().getMessage()));
+-                else result.postValue(Result.empty());
++                else {
++                    result.postValue(Result.empty());
++                    showError(e);
++                }
+                 e.printStackTrace();
+             }
+         });
+     }
+ 
++    private Spider getSpider(Site site, boolean recent) {
++        Spider spider = recent ? site.recent().spider() : site.spider();
++        if (site.getType() == 3 && spider instanceof SpiderNull) {
++            String err = JarLoader.lastError();
++            throw new IllegalStateException("爬虫加载失败" + (TextUtils.isEmpty(err) ? "" : "：" + err));
++        }
++        return spider;
++    }
++
++    private static void showError(Throwable e) {
++        String msg = describe(e);
++        LogFile.e("SiteViewModel", "load failed: " + msg);
++        App.post(() -> Notify.show("加载失败：" + msg));
++    }
++
++    private static String describe(Throwable e) {
++        if (e instanceof java.util.concurrent.ExecutionException && e.getCause() != null) e = e.getCause();
++        if (e instanceof java.util.concurrent.TimeoutException) return "请求超时（超过 " + (Constant.TIMEOUT_VOD / 1000) + " 秒）";
++        StringBuilder sb = new StringBuilder();
++        Throwable t = e;
++        for (int depth = 0; t != null && depth < 5; depth++, t = t.getCause()) {
++            if (depth > 0) sb.append(" <- ");
++            sb.append(t.getClass().getSimpleName());
++            if (!TextUtils.isEmpty(t.getMessage())) sb.append(": ").append(t.getMessage());
++        }
++        String s = sb.toString();
++        return s.length() > 300 ? s.substring(0, 300) + "..." : s;
++    }
++
+     private static String brief(String s) {
+         if (s == null) return "null";
+         return s.length() <= 120 ? s : s.substring(0, 120) + "...(" + s.length() + ")";

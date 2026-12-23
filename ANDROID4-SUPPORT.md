@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十一个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -27,8 +27,9 @@
 | `0008-oktv-kitkat-epg-live-parser.patch` | 10 | 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强（多天、多时间格式/时区、`tvg-id`/`display-name` 别名、多 XML/GZ、跨午夜、接口 JSON/XML）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey`） |
 | `0009-oktv-kitkat-subtitle-search-player.patch` | 52（新增 32） | A3 在线字幕搜索与下载（SubtitleDB / 射手 Shooter / 迅雷 Xunlei / ASSRT 四源，搜索对话框、服务开关与 token、分页、zip 解压、ASSRT 详情）与 A5 播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、长标题两列剧集、跳过片段） |
 | `0010-oktv-kitkat-live-epg-setting.patch` | 16（新增 5） | 直播 EPG 全局设置：设置页新增「EPG 地址」，直播源未配置 EPG 时自动使用该地址（多个地址、XMLTV `.xml/.gz`、含 `{date}` 的接口模板、`serverTimeZone=` 时区；源自带 EPG 时仍优先用源） |
+| `0011-oktv-kitkat-epg-daily-silent-history.patch` | 14（新增 4） | EPG 当日首次加载时后台静默下载（按自然日缓存、延时 3 秒避开起播、后台超时 15s→180s、下载连接/读取超时放宽并可中断取消）；EPG 设置新增历史记录（保存自动记录、历史弹窗点选切换/删除，电视/手机版同步） |
 
-十个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十一个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -308,11 +309,41 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 **影响面**：新增 5 个文件（2 个 `EpgDialog`、2 个 `dialog_epg.xml`、1 个 `EpgCallback`），修改 11 个文件；未新增依赖、未改 Room 实体/列、未新增 `focusableInTouchMode="true"`；设置页 EPG 行使用 `focusable="true"`（电视版）。
 
-**已知边界**：直播源自带 EPG 时仍以源为准（设置不会覆盖）；设置修改后在下次进入直播页时生效；`EpgParser` 的 XMLTV 文件缓存按 URL md5 存放（`Path.epg()`，6 小时有效），同一地址内容更新需等缓存过期或清缓存。
+**已知边界**：直播源自带 EPG 时仍以源为准（设置不会覆盖）；设置修改后在下次进入直播页时生效；`EpgParser` 的 XMLTV 文件缓存按 URL md5 存放（`Path.epg()`）；0011 起改为按自然日有效（当日首次加载时下载一次，当天其余时间复用，次日首次加载重新下载），详见第十二节。
 
 ---
 
-## 十二、验证记录（本机实测，2026-12-23）
+## 十二、0011：EPG 当日首次后台静默下载与历史记录（14 个文件，其中新增 4 个）
+
+### 12.1 需求与行为
+
+- **当日首次加载后台静默下载**：`EpgParser` 的缓存策略由「6 小时有效」改为「按自然日有效」（`isFresh()` 只校验缓存文件存在、非空且 `lastModified` 属于今天）。当天第一次进入直播、缓存未命中时，后台线程先 `Thread.sleep(3000)` 再开始下载（避开起播/切源瞬间的 CPU 与带宽竞争），下载、解压、解析、绑定全部在 `LiveViewModel` 的 XML 后台执行器里完成；不显示进度、失败不弹提示，只写 `EpgParser` 日志（`cache hit` / `download start` / `download done bytes=` / `start done elapsed=ms`）。当天其余时间再进入直播直接复用缓存（`cache hit`），不再重复下载。
+- **后台超时放宽**：`Constant.TIMEOUT_XML` 由 `15 * 1000` 放宽到 `180 * 1000`（3 分钟），覆盖数 MB 级 EPG 下载 + 弱机解析耗时；EPG 下载单独使用 OkHttp 客户端（连接/写入 15 秒、读取 60 秒，原默认 30 秒），并在流式读取循环里检查线程中断，`shutdownNow()` 时立即 `call.cancel()` 中止请求，退出页面/切换直播源不会长期占用连接。
+- **EPG 设置历史**：与设置页直播行的历史按钮一致，在「EPG 地址」行右侧新增历史图标（`@+id/epgHistory`，`ic_setting_history`）。`Setting.putEpg()` 保存非空地址时自动调用 `addEpgHistory()`（key `live_epg_history`，换行分隔，去重、最新在前、最多 10 条）；打开历史弹窗时也会把当前生效地址补记到最前。点击历史图标弹出 `EpgHistoryDialog`（复用 `dialog_history.xml` 列表布局）：点击某条通过 `EpgCallback.setEpg()` 立即切换并保存，右侧删除按钮移除单条，无记录时提示 `epg_history_empty`（暂无 EPG 历史记录）。
+- 生效链路与 0010 相同：保存后提示「EPG 已保存，重新进入直播生效」；进入直播后 `LiveViewModel.getXml(live)` → `EpgParser.start(live)` 在后台执行。
+
+### 12.2 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `Constant.java` | `TIMEOUT_XML` 15s → 180s，注释改为「EPG 後台靜默下載時間（當日首次加載，放寬到 3 分鐘）」 |
+| `api/EpgParser.java` | 移除 `CACHE_TTL`，`isFresh()` 改为当日有效；新增 `DOWNLOAD_DELAY=3s`、`delayBeforeDownload()`（可中断）；`download()` 使用 `OkHttp.client().newBuilder()` 放宽连接/读取超时，读取循环检查中断并 `call.cancel()`；补充 `cache hit` / `download start` / `download done bytes=` 日志 |
+| `Setting.java` | 新增 `getEpgHistory()` / `addEpgHistory()` / `removeEpgHistory()`（key `live_epg_history`，上限 10 条）；`putEpg()` 保存非空地址时自动记录历史 |
+| `leanback/.../SettingActivity.java` + `activity_setting.xml` | EPG 行改为「EPG 项（weight 1）+ `epgHistory` 历史图标」横向布局（`focusable="true"`，样式与直播行一致）；点击历史图标打开 `EpgHistoryDialog` |
+| `mobile/.../SettingFragment.java` + `fragment_setting.xml` | 同上（手机版 `shape_item` 样式） |
+| `leanback/.../ui/adapter/EpgHistoryAdapter.java`（新） | EPG 历史列表适配器，复用 `AdapterConfigBinding`（文字 + 删除） |
+| `leanback/.../ui/dialog/EpgHistoryDialog.java`（新） | 电视版 EPG 历史弹窗：点击切换 `EpgCallback.setEpg`、删除 `Setting.removeEpgHistory`，空列表提示 |
+| `mobile/.../ui/adapter/EpgHistoryAdapter.java`（新） | 手机版 EPG 历史列表适配器 |
+| `mobile/.../ui/dialog/EpgHistoryDialog.java`（新） | 手机版 EPG 历史弹窗（`Fragment` 入口，复用 `DialogHistoryBinding`） |
+| `res/values{,-zh-rCN,-zh-rTW}/strings.xml` | 新增 `epg_history_empty`（No EPG history / 暂无 EPG 历史记录 / 暫無 EPG 歷史記錄） |
+
+**影响面**：新增 4 个文件（双端 `EpgHistoryAdapter`、`EpgHistoryDialog`），修改 10 个文件；未新增依赖、未改 Room 实体/列、未新增 `focusableInTouchMode="true"`；EPG 历史保存在 `Prefers`（`live_epg_history`），最多 10 条。
+
+**已知边界**：同一自然日内 EPG 地址的内容更新不会重新下载（当天复用首次下载的缓存；次日首次加载或清除应用数据后重新拉取）；下载或解析失败不会写入缓存，下次进入直播会再次尝试；历史记录只保存地址字符串，不保存解析结果；记录上限 10 条，超出后丢弃最旧一条。
+
+---
+
+## 十三、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -361,6 +392,13 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0010 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,301,860 B，sha256 `55b38918c1dbe3f5de0087266a525c8830733ca0d3e32bc0de5761de314a4f94`；`mobile-universal-armeabi_v7a.apk` 35,481,903 B，sha256 `960e915d758254ba8f97ae9cb5af4423c5d0a16d71a90934eeb3fe4aca7f8add` |
 | CI 修复（build_log_29）：0009 的 `ic_action_offset.xml` 颜色引用 | CI 结构校验拦截：`app/src/leanback/res/drawable/ic_action_offset.xml` 含 `android:tint="@color/white"`、`fillColor="@android:color/white"`，`mobile` 版含 `fillColor="@android:color/white"`（API 19 vector 显示黑块风险）。已改为字面量 `#FFFFFF` / `#FFFFFFFF`（`mobile` 的 `?attr/colorControlNormal` tint 保留），修正并入 0009 补丁并重生成 0009/0010；`verify7` 干净树重放 0009+0010 后 `app/src` 877 文件与 `_ok/work` 逐字节一致，vector 颜色检查 0 命中，`focusableInTouchMode="true"` 仍仅 1 处；APK 已重打（上述 0010 行） |
 | 0010 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank`（沿用本版 Java 7 写法）；`Setting.getEpg()` key 为 `live_epg`，回退逻辑集中在 `Live.getEpgFallback()` |
+| 0011 补丁对 0001→0010 状态（`verify8` 干净上游 + 全部 11 补丁）`git apply` | 通过，0 reject；11 个补丁按序全部干净应用；0011 共 14 个文件（新增 4、修改 10） |
+| 0011 应用后 `app/src` 全量比对（881 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0011 后静态检查 | vector 颜色引用检查 0 命中；电视版 `focusableInTouchMode="true"` 计数仍为 1（仅 `activity_search.xml`）；无 `.rej` |
+| 0011 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m23s） |
+| 0011 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（6m35s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
+| 0011 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,303,330 B，sha256 `c55ac0f1d01c6679c64bb5103bc41df78b4de00bb6140184b77c6b36d6d7a479`；`mobile-universal-armeabi_v7a.apk` 35,483,188 B，sha256 `a0295ed2df1770ccb003b95ae5ba51fa33f968408d57aeef466a76c13bccb6b9` |
+| 0011 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；`Setting` 历史使用 `Prefers` 换行字符串（key `live_epg_history`）；`EpgParser` 读取循环响应线程中断并取消 OkHttp 请求；新增代码仅沿用既有 lambda 写法（与 `ConfigAdapter` 一致，D8 已脱糖） |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -368,7 +406,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十三、Android 4.4 上的已知边界
+## 十四、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

@@ -1,0 +1,743 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+index 32f3e90..30ee231 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+@@ -35,6 +35,7 @@ import com.fongmi.android.tv.ui.dialog.BackupDialog;
+ import com.fongmi.android.tv.ui.dialog.ConfigDialog;
+ import com.fongmi.android.tv.ui.dialog.DohDialog;
+ import com.fongmi.android.tv.ui.dialog.EpgDialog;
++import com.fongmi.android.tv.ui.dialog.EpgHistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.LiveDialog;
+ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+@@ -131,6 +132,7 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         mBinding.custom.setOnClickListener(this::onCustom);
+         mBinding.doh.setOnClickListener(this::setDoh);
+         mBinding.epg.setOnClickListener(this::onEpg);
++        mBinding.epgHistory.setOnClickListener(this::onEpgHistory);
+         mBinding.about.setOnClickListener(this::onAbout);
+     }
+ 
+@@ -327,6 +329,10 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         EpgDialog.create(this).show();
+     }
+ 
++    private void onEpgHistory(View view) {
++        EpgHistoryDialog.create(this).show();
++    }
++
+     @Override
+     public void setEpg(String epg) {
+         Setting.putEpg(epg);
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java b/app/src/leanback/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java
+new file mode 100644
+index 0000000..a7dc451
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java
+@@ -0,0 +1,71 @@
++package com.fongmi.android.tv.ui.adapter;
++
++import android.view.LayoutInflater;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.recyclerview.widget.RecyclerView;
++
++import com.fongmi.android.tv.databinding.AdapterConfigBinding;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public class EpgHistoryAdapter extends RecyclerView.Adapter<EpgHistoryAdapter.ViewHolder> {
++
++    private final OnClickListener mListener;
++    private final List<String> mItems = new ArrayList<>();
++
++    public EpgHistoryAdapter(OnClickListener listener) {
++        this.mListener = listener;
++    }
++
++    public interface OnClickListener {
++
++        void onTextClick(String item);
++
++        void onDeleteClick(String item);
++    }
++
++    public EpgHistoryAdapter addAll(List<String> items) {
++        mItems.clear();
++        mItems.addAll(items);
++        notifyDataSetChanged();
++        return this;
++    }
++
++    public int remove(String item) {
++        mItems.remove(item);
++        notifyDataSetChanged();
++        return getItemCount();
++    }
++
++    @Override
++    public int getItemCount() {
++        return mItems.size();
++    }
++
++    @NonNull
++    @Override
++    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
++        return new ViewHolder(AdapterConfigBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
++    }
++
++    @Override
++    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
++        String item = mItems.get(position);
++        holder.binding.text.setText(item);
++        holder.binding.text.setOnClickListener(v -> mListener.onTextClick(item));
++        holder.binding.delete.setOnClickListener(v -> mListener.onDeleteClick(item));
++    }
++
++    public static class ViewHolder extends RecyclerView.ViewHolder {
++
++        private final AdapterConfigBinding binding;
++
++        public ViewHolder(@NonNull AdapterConfigBinding binding) {
++            super(binding.getRoot());
++            this.binding = binding;
++        }
++    }
++}
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java
+new file mode 100644
+index 0000000..e15bc31
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java
+@@ -0,0 +1,73 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.app.Activity;
++import android.view.LayoutInflater;
++import android.view.WindowManager;
++
++import androidx.appcompat.app.AlertDialog;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.databinding.DialogHistoryBinding;
++import com.fongmi.android.tv.impl.EpgCallback;
++import com.fongmi.android.tv.ui.adapter.EpgHistoryAdapter;
++import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++public class EpgHistoryDialog implements EpgHistoryAdapter.OnClickListener {
++
++    private final DialogHistoryBinding binding;
++    private final EpgCallback callback;
++    private final EpgHistoryAdapter adapter;
++    private final AlertDialog dialog;
++
++    public static EpgHistoryDialog create(Activity activity) {
++        return new EpgHistoryDialog(activity);
++    }
++
++    public EpgHistoryDialog(Activity activity) {
++        this.callback = (EpgCallback) activity;
++        this.binding = DialogHistoryBinding.inflate(LayoutInflater.from(activity));
++        this.dialog = new MaterialAlertDialogBuilder(activity).setView(binding.getRoot()).create();
++        this.adapter = new EpgHistoryAdapter(this);
++    }
++
++    public void show() {
++        Setting.addEpgHistory(Setting.getEpg());
++        setRecyclerView();
++        setDialog();
++    }
++
++    private void setRecyclerView() {
++        binding.recycler.setHasFixedSize(true);
++        binding.recycler.setAdapter(adapter.addAll(Setting.getEpgHistory()));
++        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
++    }
++
++    private void setDialog() {
++        if (adapter.getItemCount() == 0) {
++            Notify.show(R.string.epg_history_empty);
++            return;
++        }
++        WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
++        params.width = (int) (ResUtil.getScreenWidth() * 0.4f);
++        dialog.getWindow().setAttributes(params);
++        dialog.getWindow().setDimAmount(0);
++        dialog.show();
++        binding.recycler.requestFocus();
++    }
++
++    @Override
++    public void onTextClick(String item) {
++        callback.setEpg(item);
++        dialog.dismiss();
++    }
++
++    @Override
++    public void onDeleteClick(String item) {
++        Setting.removeEpgHistory(item);
++        if (adapter.remove(item) == 0) dialog.dismiss();
++    }
++}
+diff --git a/app/src/leanback/res/layout/activity_setting.xml b/app/src/leanback/res/layout/activity_setting.xml
+index 4a2b1a7..6698717 100644
+--- a/app/src/leanback/res/layout/activity_setting.xml
++++ b/app/src/leanback/res/layout/activity_setting.xml
+@@ -141,31 +141,52 @@
+         </LinearLayout>
+ 
+         <LinearLayout
+-            android:id="@+id/epg"
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+             android:layout_marginTop="16dp"
+-            android:background="@drawable/selector_item"
+-            android:focusable="true"
++            android:gravity="center_vertical"
+             android:orientation="horizontal">
+ 
+-            <TextView
+-                android:layout_width="wrap_content"
++            <LinearLayout
++                android:id="@+id/epg"
++                android:layout_width="0dp"
+                 android:layout_height="wrap_content"
+                 android:layout_marginEnd="16dp"
+-                android:text="@string/setting_epg"
+-                android:textColor="@color/white"
+-                android:textSize="18sp" />
++                android:layout_weight="1"
++                android:background="@drawable/selector_item"
++                android:focusable="true"
++                android:orientation="horizontal">
+ 
+-            <TextView
+-                android:id="@+id/epgText"
+-                android:layout_width="match_parent"
++                <TextView
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginEnd="16dp"
++                    android:text="@string/setting_epg"
++                    android:textColor="@color/white"
++                    android:textSize="18sp" />
++
++                <TextView
++                    android:id="@+id/epgText"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:ellipsize="middle"
++                    android:gravity="end"
++                    android:singleLine="true"
++                    android:textColor="@color/white"
++                    android:textSize="18sp" />
++
++            </LinearLayout>
++
++            <ImageView
++                android:id="@+id/epgHistory"
++                android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
+-                android:ellipsize="middle"
+-                android:gravity="end"
+-                android:singleLine="true"
+-                android:textColor="@color/white"
+-                android:textSize="18sp" />
++                android:background="@drawable/selector_item"
++                android:focusable="true"
++                android:padding="8dp"
++                android:scaleType="fitCenter"
++                android:src="@drawable/ic_setting_history" />
+ 
+         </LinearLayout>
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/Constant.java b/app/src/main/java/com/fongmi/android/tv/Constant.java
+index 8b89812..d2ffbd9 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Constant.java
++++ b/app/src/main/java/com/fongmi/android/tv/Constant.java
+@@ -13,8 +13,8 @@ public class Constant {
+     public static final int TIMEOUT_LIVE = 30 * 1000;
+     //節目爬蟲時間
+     public static final int TIMEOUT_EPG = 5 * 1000;
+-    //節目爬蟲時間
+-    public static final int TIMEOUT_XML = 15 * 1000;
++    //EPG 後台靜默下載時間（當日首次加載，放寬到 3 分鐘）
++    public static final int TIMEOUT_XML = 180 * 1000;
+     //播放超時時間
+     public static final int TIMEOUT_PLAY = 15 * 1000;
+     //解析預設時間
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index c341724..4c965a6 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -8,6 +8,9 @@ import com.fongmi.android.tv.player.Players;
+ import com.fongmi.android.tv.utils.LanguageUtil;
+ import com.github.catvod.utils.Prefers;
+ 
++import java.util.ArrayList;
++import java.util.List;
++
+ public class Setting {
+ 
+     public static String getDoh() {
+@@ -384,7 +387,44 @@ public class Setting {
+     }
+ 
+     public static void putEpg(String epg) {
+-        Prefers.put("live_epg", epg == null ? "" : epg.trim());
++        String value = epg == null ? "" : epg.trim();
++        Prefers.put("live_epg", value);
++        if (!value.isEmpty()) addEpgHistory(value);
++    }
++
++    public static List<String> getEpgHistory() {
++        List<String> items = new ArrayList<>();
++        String value = Prefers.getString("live_epg_history");
++        if (value == null || value.isEmpty()) return items;
++        for (String item : value.split("\n")) {
++            item = item.trim();
++            if (!item.isEmpty() && !items.contains(item)) items.add(item);
++        }
++        return items;
++    }
++
++    public static void addEpgHistory(String epg) {
++        String value = epg == null ? "" : epg.trim();
++        if (value.isEmpty()) return;
++        List<String> items = getEpgHistory();
++        items.remove(value);
++        items.add(0, value);
++        while (items.size() > 10) items.remove(items.size() - 1);
++        saveEpgHistory(items);
++    }
++
++    public static void removeEpgHistory(String epg) {
++        List<String> items = getEpgHistory();
++        if (items.remove(epg)) saveEpgHistory(items);
++    }
++
++    private static void saveEpgHistory(List<String> items) {
++        StringBuilder builder = new StringBuilder();
++        for (String item : items) {
++            if (builder.length() > 0) builder.append('\n');
++            builder.append(item);
++        }
++        Prefers.put("live_epg_history", builder.toString());
+     }
+ 
+     public static float getThumbnail() {
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+index c4db431..13a4670 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+@@ -41,9 +41,12 @@ import java.util.Map;
+ import java.util.Set;
+ import java.util.TimeZone;
+ import java.util.TreeMap;
++import java.util.concurrent.TimeUnit;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ 
++import okhttp3.Call;
++import okhttp3.OkHttpClient;
+ import okhttp3.Response;
+ 
+ /**
+@@ -52,7 +55,7 @@ import okhttp3.Response;
+  *     <li>一次解析多天节目，按日期分组存入 Channel.dataList，界面通过 Channel.getData() 取当天（含跨午夜）；</li>
+  *     <li>支持 XMLTV 多种时间格式（yyyyMMddHHmmss / yyyyMMddHHmm / 无秒 / 带 Z、UTC、GMT、+08:00 偏移）；</li>
+  *     <li>频道匹配支持 tvg-id、tvg-name、频道名以及 XMLTV 的 display-name；</li>
+- *     <li>支持多个 XML/GZ 地址（url-tvg 逗号分隔）、gzip 魔数识别、缓存 6 小时并校验、失败回退重下；</li>
++ *     <li>支持多个 XML/GZ 地址（url-tvg 逗号分隔）、gzip 魔数识别、按天缓存并校验（当日首次加载时后台静默下载一次，当天后续直接复用）、失败回退重下；</li>
+  *     <li>支持 EPG 接口（{@code {date}} 模板）返回 JSON 或 XMLTV 文本。</li>
+  * </ul>
+  */
+@@ -60,7 +63,11 @@ public class EpgParser {
+ 
+     private static final String TAG = "EpgParser";
+     private static final Pattern XML_TIME = Pattern.compile("(\\d{4}(?:\\d{2}){0,5})(?:\\s*(Z|UTC|GMT|[+-]\\d{2}:?\\d{2}))?");
+-    private static final long CACHE_TTL = 6 * 60 * 60 * 1000L;
++    // 当日首次加载：稍作延时再后台静默下载，避免与起播抢占资源
++    private static final long DOWNLOAD_DELAY = 3 * 1000L;
++    // EPG 文件体积较大（可达数 MB），下载与解析都用更宽松的超时
++    private static final int CONNECT_TIMEOUT = 15 * 1000;
++    private static final int READ_TIMEOUT = 60 * 1000;
+ 
+     private static final Comparator<EpgData> START_TIME = new Comparator<EpgData>() {
+         @Override
+@@ -158,6 +165,7 @@ public class EpgParser {
+ 
+     private static XmlData loadXml(String url, File file) throws Exception {
+         if (isFresh(file)) {
++            Log.i(TAG, "cache hit url=" + url);
+             try {
+                 return parseXmlData(file);
+             } catch (Exception e) {
+@@ -165,11 +173,15 @@ public class EpgParser {
+                 Log.w(TAG, "Invalid EPG cache; retrying download");
+             }
+         }
++        delayBeforeDownload();
++        checkInterrupted();
++        Log.i(TAG, "download start url=" + url);
+         File download = File.createTempFile("epg-", ".download", Path.epg());
+         File xml = null;
+         try {
+             download(url, download);
+             checkInterrupted();
++            Log.i(TAG, "download done url=" + url + " bytes=" + download.length());
+             File source = download;
+             if (isGzip(download)) {
+                 xml = File.createTempFile("epg-", ".xml", Path.epg());
+@@ -191,22 +203,44 @@ public class EpgParser {
+         return data;
+     }
+ 
++    private static void delayBeforeDownload() throws InterruptedIOException {
++        try {
++            Thread.sleep(DOWNLOAD_DELAY);
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++            throw new InterruptedIOException();
++        }
++    }
++
+     private static void download(String url, File out) throws IOException {
+         if (url.startsWith("file")) {
+             Path.copy(Path.local(url), out);
+             return;
+         }
++        Call call = null;
+         Response response = null;
+         BufferedInputStream input = null;
+         FileOutputStream output = null;
+         try {
+-            response = OkHttp.newCall(url).execute();
++            OkHttpClient client = OkHttp.client().newBuilder()
++                    .connectTimeout(CONNECT_TIMEOUT, TimeUnit.MILLISECONDS)
++                    .readTimeout(READ_TIMEOUT, TimeUnit.MILLISECONDS)
++                    .writeTimeout(CONNECT_TIMEOUT, TimeUnit.MILLISECONDS)
++                    .build();
++            call = OkHttp.newCall(client, url);
++            response = call.execute();
+             if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+             input = new BufferedInputStream(response.body().byteStream());
+             output = new FileOutputStream(out);
+             byte[] buffer = new byte[8192];
+             int read;
+-            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
++            while ((read = input.read(buffer)) != -1) {
++                if (Thread.currentThread().isInterrupted()) {
++                    call.cancel();
++                    throw new InterruptedIOException();
++                }
++                output.write(buffer, 0, read);
++            }
+             output.flush();
+         } finally {
+             if (output != null) try {
+@@ -225,7 +259,8 @@ public class EpgParser {
+     }
+ 
+     private static boolean isFresh(File file) {
+-        return file != null && file.exists() && isToday(file.lastModified()) && System.currentTimeMillis() - file.lastModified() <= CACHE_TTL;
++        // 当日有效：当日首次加载时下载一次，当天其余时间直接复用缓存
++        return file != null && file.exists() && file.length() > 0 && isToday(file.lastModified());
+     }
+ 
+     private static boolean isToday(long millis) {
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 1d37cd6..d389968 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -142,6 +142,7 @@
+     <string name="epg_hint_url">http://example.com/epg.xml</string>
+     <string name="epg_hint">直播源未配置 EPG 时使用此地址。可填多个地址（英文逗号分隔），支持 XMLTV（.xml/.gz）和带 {date} 的接口模板；地址后加 serverTimeZone=Asia/Shanghai 可指定时区。</string>
+     <string name="epg_saved">EPG 已保存，重新进入直播生效</string>
++    <string name="epg_history_empty">暂无 EPG 历史记录</string>
+ 
+     <!-- Player -->
+     <string name="player">播放核心</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 1d67f8c..6c2f21b 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -142,6 +142,7 @@
+     <string name="epg_hint_url">http://example.com/epg.xml</string>
+     <string name="epg_hint">直播源未設定 EPG 時使用此位址。可填多個位址（英文逗號分隔），支援 XMLTV（.xml/.gz）和帶 {date} 的介面範本；位址後加 serverTimeZone=Asia/Shanghai 可指定時區。</string>
+     <string name="epg_saved">EPG 已儲存，重新進入直播生效</string>
++    <string name="epg_history_empty">暫無 EPG 歷史記錄</string>
+ 
+     <!-- Player -->
+     <string name="player">播放核心</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 5d3c503..bdac1a5 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -143,6 +143,7 @@
+     <string name="epg_hint_url">http://example.com/epg.xml</string>
+     <string name="epg_hint">Used when the live source has no EPG. Multiple URLs separated by commas; supports XMLTV (.xml/.gz) and API templates with {date}; append serverTimeZone=Asia/Shanghai to set the time zone.</string>
+     <string name="epg_saved">EPG saved. Re-enter Live TV to take effect.</string>
++    <string name="epg_history_empty">No EPG history</string>
+ 
+     <!-- Player -->
+     <string name="player">Player</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java b/app/src/mobile/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java
+new file mode 100644
+index 0000000..a7dc451
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/adapter/EpgHistoryAdapter.java
+@@ -0,0 +1,71 @@
++package com.fongmi.android.tv.ui.adapter;
++
++import android.view.LayoutInflater;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.recyclerview.widget.RecyclerView;
++
++import com.fongmi.android.tv.databinding.AdapterConfigBinding;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public class EpgHistoryAdapter extends RecyclerView.Adapter<EpgHistoryAdapter.ViewHolder> {
++
++    private final OnClickListener mListener;
++    private final List<String> mItems = new ArrayList<>();
++
++    public EpgHistoryAdapter(OnClickListener listener) {
++        this.mListener = listener;
++    }
++
++    public interface OnClickListener {
++
++        void onTextClick(String item);
++
++        void onDeleteClick(String item);
++    }
++
++    public EpgHistoryAdapter addAll(List<String> items) {
++        mItems.clear();
++        mItems.addAll(items);
++        notifyDataSetChanged();
++        return this;
++    }
++
++    public int remove(String item) {
++        mItems.remove(item);
++        notifyDataSetChanged();
++        return getItemCount();
++    }
++
++    @Override
++    public int getItemCount() {
++        return mItems.size();
++    }
++
++    @NonNull
++    @Override
++    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
++        return new ViewHolder(AdapterConfigBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
++    }
++
++    @Override
++    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
++        String item = mItems.get(position);
++        holder.binding.text.setText(item);
++        holder.binding.text.setOnClickListener(v -> mListener.onTextClick(item));
++        holder.binding.delete.setOnClickListener(v -> mListener.onDeleteClick(item));
++    }
++
++    public static class ViewHolder extends RecyclerView.ViewHolder {
++
++        private final AdapterConfigBinding binding;
++
++        public ViewHolder(@NonNull AdapterConfigBinding binding) {
++            super(binding.getRoot());
++            this.binding = binding;
++        }
++    }
++}
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java
+new file mode 100644
+index 0000000..8c05bb1
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgHistoryDialog.java
+@@ -0,0 +1,67 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.view.LayoutInflater;
++
++import androidx.appcompat.app.AlertDialog;
++import androidx.fragment.app.Fragment;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.databinding.DialogHistoryBinding;
++import com.fongmi.android.tv.impl.EpgCallback;
++import com.fongmi.android.tv.ui.adapter.EpgHistoryAdapter;
++import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
++import com.fongmi.android.tv.utils.Notify;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++public class EpgHistoryDialog implements EpgHistoryAdapter.OnClickListener {
++
++    private final DialogHistoryBinding binding;
++    private final EpgCallback callback;
++    private final EpgHistoryAdapter adapter;
++    private final AlertDialog dialog;
++
++    public static EpgHistoryDialog create(Fragment fragment) {
++        return new EpgHistoryDialog(fragment);
++    }
++
++    public EpgHistoryDialog(Fragment fragment) {
++        this.callback = (EpgCallback) fragment;
++        this.binding = DialogHistoryBinding.inflate(LayoutInflater.from(fragment.getContext()));
++        this.dialog = new MaterialAlertDialogBuilder(fragment.getActivity()).setView(binding.getRoot()).create();
++        this.adapter = new EpgHistoryAdapter(this);
++    }
++
++    public void show() {
++        Setting.addEpgHistory(Setting.getEpg());
++        setRecyclerView();
++        setDialog();
++    }
++
++    private void setRecyclerView() {
++        binding.recycler.setHasFixedSize(true);
++        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
++        binding.recycler.setAdapter(adapter.addAll(Setting.getEpgHistory()));
++    }
++
++    private void setDialog() {
++        if (adapter.getItemCount() == 0) {
++            Notify.show(R.string.epg_history_empty);
++            return;
++        }
++        dialog.getWindow().setDimAmount(0);
++        dialog.show();
++    }
++
++    @Override
++    public void onTextClick(String item) {
++        callback.setEpg(item);
++        dialog.dismiss();
++    }
++
++    @Override
++    public void onDeleteClick(String item) {
++        Setting.removeEpgHistory(item);
++        if (adapter.remove(item) == 0) dialog.dismiss();
++    }
++}
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+index 8669f0b..3cf4938 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+@@ -37,6 +37,7 @@ import com.fongmi.android.tv.ui.base.BaseFragment;
+ import com.fongmi.android.tv.ui.dialog.BackupDialog;
+ import com.fongmi.android.tv.ui.dialog.ConfigDialog;
+ import com.fongmi.android.tv.ui.dialog.EpgDialog;
++import com.fongmi.android.tv.ui.dialog.EpgHistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.LiveDialog;
+ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+@@ -140,6 +141,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
+         mBinding.doh.setOnClickListener(this::setDoh);
+         mBinding.epg.setOnClickListener(this::onEpg);
++        mBinding.epgHistory.setOnClickListener(this::onEpgHistory);
+         mBinding.custom.setOnClickListener(this::onCustom);
+         mBinding.about.setOnClickListener(this::onAbout);
+     }
+@@ -300,6 +302,10 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         EpgDialog.create(this).show();
+     }
+ 
++    private void onEpgHistory(View view) {
++        EpgHistoryDialog.create(this).show();
++    }
++
+     @Override
+     public void setEpg(String epg) {
+         Setting.putEpg(epg);
+diff --git a/app/src/mobile/res/layout/fragment_setting.xml b/app/src/mobile/res/layout/fragment_setting.xml
+index 641e530..d7a2089 100644
+--- a/app/src/mobile/res/layout/fragment_setting.xml
++++ b/app/src/mobile/res/layout/fragment_setting.xml
+@@ -186,30 +186,50 @@
+             </LinearLayout>
+ 
+             <LinearLayout
+-                android:id="@+id/epg"
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+                 android:layout_marginTop="16dp"
+-                android:background="@drawable/shape_item"
++                android:gravity="center_vertical"
+                 android:orientation="horizontal">
+ 
+-                <TextView
+-                    android:layout_width="wrap_content"
++                <LinearLayout
++                    android:id="@+id/epg"
++                    android:layout_width="0dp"
+                     android:layout_height="wrap_content"
+-                    android:layout_marginEnd="16dp"
+-                    android:text="@string/setting_epg"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp" />
++                    android:layout_marginEnd="12dp"
++                    android:layout_weight="1"
++                    android:background="@drawable/shape_item"
++                    android:orientation="horizontal">
+ 
+-                <TextView
+-                    android:id="@+id/epgText"
+-                    android:layout_width="match_parent"
++                    <TextView
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:layout_marginEnd="16dp"
++                        android:text="@string/setting_epg"
++                        android:textColor="@color/white"
++                        android:textSize="16sp" />
++
++                    <TextView
++                        android:id="@+id/epgText"
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:ellipsize="middle"
++                        android:gravity="end"
++                        android:singleLine="true"
++                        android:textColor="@color/white"
++                        android:textSize="16sp" />
++
++                </LinearLayout>
++
++                <ImageView
++                    android:id="@+id/epgHistory"
++                    android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+-                    android:ellipsize="middle"
+-                    android:gravity="end"
+-                    android:singleLine="true"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp" />
++                    android:background="@drawable/shape_item"
++                    android:padding="7dp"
++                    android:scaleType="fitCenter"
++                    android:src="@drawable/ic_setting_history" />
+ 
+             </LinearLayout>
+ 

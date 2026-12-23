@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；不改变播放/解析等核心功能）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；不改变播放/解析等核心功能）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -22,8 +22,9 @@
 | `0003-oktv-kitkat-vector-literal-colors.patch` | 79 | vector drawable 中颜色资源引用改为字面量 |
 | `0004-oktv-remove-updater-and-local-file-picker.patch` | 18 | 去掉应用自更新（Updater）；电视版配置对话框增加「选择文件」按钮；本地接口读取适配 Android 17 分区存储（SAF + 所有文件访问权限） |
 | `0005-oktv-kitkat-tv-single-click.patch` | 54 | 去掉电视版布局中导致触摸模式首次点击只聚焦的 `focusableInTouchMode="true"`，鼠标/飞鼠/触屏点按钮一次生效 |
+| `0006-oktv-kitkat-tv-touch-scroll.patch` | 22（新增 21） | 内置修改版 leanback-grid 源码，修复电视版列表触摸滑动松开后回弹到原焦点位置 |
 
-五个补丁按 0001 → 0002 → 0003 → 0004 → 0005 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+六个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -163,7 +164,23 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 七、验证记录（本机实测，2026-12-22）
+## 七、0006：电视版触摸滑动列表不再回弹（22 个文件，其中新增 21 个）
+
+**现象**：主页面列表用鼠标/飞鼠/触摸屏向上滑动、把屏幕下方的条目拉起后，一松手（或列表项图片加载触发重排时）列表弹回原来的焦点位置，刚拉上来的条目又缩回屏幕下方。
+
+**原因**：Leanback 的 `VerticalGridView`/`HorizontalGridView`（内部 `GridLayoutManager`）是面向遥控器焦点设计的。触摸拖动时焦点位置 `mFocusPosition` 不变，而滚动过程中列表项图片加载等 `requestLayout` 会触发 `onLayoutChildren()`；默认策略 `FOCUS_SCROLL_ALIGNED` 下 `scrollToFocus` 为真，`focusToViewInLayout()` 会把列表重新对齐回旧焦点，于是出现回弹。
+
+**改动**：
+1. 把与 `leanback:1.2.0-alpha04` 配套的 `androidx.leanback:leanback-grid:1.0.0-alpha03`（minSdk 19）的 20 个源码文件内置到 `app/src/leanback/java/androidx/leanback/widget/`；`app/build.gradle` 中 `leanbackImplementation('androidx.leanback:leanback:1.2.0-alpha04')` 排除 `leanback-grid`（避免重复类）。同时把该 AAR 的 styleable 资源内置为 `app/src/leanback/res/values/attrs_leanback_grid.xml`（`focusOutFront/focusOutEnd/focusOutSideStart/focusOutSideEnd/horizontalMargin/verticalMargin/rowHeight/numberOfRows/columnWidth/numberOfColumns`），三个引用 `R` 的类改为导入 `com.fongmi.android.tv.R`。
+2. 参考新版 androidx `leanback-grid` 的触摸修复，在 `GridLayoutManager` 回移最小改动：
+   - 新增 `PF_IN_DRAGGING_AND_SETTLING` / `PF_IN_MOTION_SCROLL` / `PF_IN_DRAGGING_OR_MOTION_SCROLL` 标记；覆写 `onScrollStateChanged`，在 `SCROLL_STATE_DRAGGING` 置位、`SCROLL_STATE_IDLE` 清除；拖动与 fling 落定期间 `onLayoutChildren` 的 `scrollToFocus` 为 false，布局刷新不再把列表拉回旧焦点。
+   - 拖动/fling 期间 `scrollDirectionPrimary()` 持续把 `mFocusPosition` 更新为最接近对齐位置的可见子项（GridView 有焦点时同步 `requestFocus()`），滚动静止后再派发选中回调；之后即使再有延迟的图片加载/重排，也对齐当前可见锚点，不会隔一会儿再回弹。
+   - `BaseGridView.onGenericMotionEvent` 在 `ACTION_SCROLL` 期间打开 `PF_IN_MOTION_SCROLL`，鼠标滚轮滚动同样不会回弹。
+3. 仅影响电视版（`app/src/leanback`）；手机版代码、依赖与 APK 均未改动，遥控器方向键 + 确定键的焦点对齐行为保持不变。
+
+---
+
+## 八、验证记录（本机实测，2026-12-22）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -187,6 +204,8 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0005 补丁对 0001→0004 状态 `git apply --check` 并比对 171 个 leanback 资源 XML（LF） | 通过，0 reject，与工作树一致 |
 | 0005 后布局检查 | `app/src/leanback/res` 中 `android:focusableInTouchMode="true"` 仅剩 1 处（`activity_search.xml` 的 `CustomSearchView` 输入框）；全部 leanback XML 解析通过 |
 | 0005 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL（1m52s）；`apksigner verify` v1+v2 通过；APK 82,240,620 B，sha256 `e4eab655f6bd3644e0be018545659595698d3d03fe15393bf8bc9b2d41dad318` |
+| 0006 补丁对 0001→0005 状态 `git apply --check` 并比对 22 个文件（LF） | 通过，0 reject，与工作树一致 |
+| 0006 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL（5m6s）；`apksigner verify` v1+v2 通过；APK 82,240,950 B，sha256 `ce0be639184d04bb4a0c2458576b09720b922235157aea72555fcd57761e093b` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -194,7 +213,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 八、Android 4.4 上的已知边界
+## 九、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

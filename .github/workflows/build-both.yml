@@ -1,9 +1,10 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 5 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 6 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
-# 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题），
+# 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
+# 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题），
 # 构建并（在打标签或指定 release_tag 时）发布 APK。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -128,6 +129,11 @@ jobs:
           # 0005: 电视版布局去掉 focusableInTouchMode="true"（触摸模式首次点击只聚焦，需点第二次），仅保留搜索输入框 1 处
           CNT=$(grep -rn 'android:focusableInTouchMode="true"' app/src/leanback/res | wc -l)
           [ "$CNT" -eq 1 ] || { echo "!! 0005 后电视版 focusableInTouchMode=true 数量应为 1，实际 $CNT"; exit 1; }
+          # 0006: 内置修改版 leanback-grid（排除 AAR，修复触摸滑动回弹）
+          grep -q "exclude group: 'androidx.leanback', module: 'leanback-grid'" app/build.gradle || { echo "!! 0006 未排除 leanback-grid"; exit 1; }
+          test -f app/src/leanback/java/androidx/leanback/widget/GridLayoutManager.java || { echo "!! 0006 缺少内置 GridLayoutManager"; exit 1; }
+          grep -q "PF_IN_DRAGGING_AND_SETTLING" app/src/leanback/java/androidx/leanback/widget/GridLayoutManager.java || { echo "!! 0006 触摸修复未生效"; exit 1; }
+          test -f app/src/leanback/res/values/attrs_leanback_grid.xml || { echo "!! 0006 缺少内置 grid 属性资源"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -409,6 +415,7 @@ jobs:
           - 开启 multidex（`androidx.multidex` + `MultiDex.install`）
           - 0004：去掉应用自更新（`Updater`/`my.t4tv.hz.cz`）；电视版配置增加「选择文件」按钮，本地接口读取适配分区存储（SAF + 所有文件访问权限）
           - 0005：修复电视版（leanback）用鼠标/飞鼠/触摸屏点击按钮时第一次只聚焦、第二次才生效的问题（移除布局中的 `focusableInTouchMode`）
+          - 0006：修复电视版列表触摸滑动松手后回弹到原焦点的问题（内置修改版 leanback-grid，拖动/fling 时不按旧焦点重排并跟随可见项）
 
           ### 产物说明
           - 文件名：`<mode>-<api>-<abi>.apk`
@@ -418,7 +425,7 @@ jobs:
           - `SHA256SUMS.txt`：所有 APK 的 SHA-256
 
           ### 源码
-          - 本仓库 `patches/kitkat/0001…0005` 为对上游的完整改动
+          - 本仓库 `patches/kitkat/0001…0006` 为对上游的完整改动
           - 工作流每次都会从上游固定提交拉取源码并应用补丁后构建，可完全复现
           - 上游 OK影视 遵循其仓库 LICENSE（详见上游 `LICENSE.md`）
           MD

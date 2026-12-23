@@ -1,0 +1,1558 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+index 3efbe06..c4db431 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+@@ -1,6 +1,6 @@
+ package com.fongmi.android.tv.api;
+ 
+-import android.net.Uri;
++import android.util.Log;
+ 
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+@@ -8,84 +8,489 @@ import com.fongmi.android.tv.bean.EpgData;
+ import com.fongmi.android.tv.bean.Group;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.bean.Tv;
+-import com.fongmi.android.tv.utils.Download;
+ import com.fongmi.android.tv.utils.FileUtil;
++import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Path;
+ import com.github.catvod.utils.Trans;
+ 
+ import org.simpleframework.xml.core.Persister;
++import org.simpleframework.xml.stream.InputNode;
++import org.simpleframework.xml.stream.NodeBuilder;
+ 
++import java.io.BufferedInputStream;
+ import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InterruptedIOException;
++import java.io.StringReader;
+ import java.text.SimpleDateFormat;
++import java.util.ArrayList;
+ import java.util.Calendar;
++import java.util.Collections;
++import java.util.Comparator;
+ import java.util.Date;
+ import java.util.HashMap;
+-import java.util.HashSet;
++import java.util.IdentityHashMap;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
++import java.util.LinkedHashSet;
++import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+ import java.util.Set;
++import java.util.TimeZone;
++import java.util.TreeMap;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
+ 
++import okhttp3.Response;
++
++/**
++ * EPG 解析（移植自影视 5.9.x，改写为 Android 4.4 可用的 Java 7 写法）：
++ * <ul>
++ *     <li>一次解析多天节目，按日期分组存入 Channel.dataList，界面通过 Channel.getData() 取当天（含跨午夜）；</li>
++ *     <li>支持 XMLTV 多种时间格式（yyyyMMddHHmmss / yyyyMMddHHmm / 无秒 / 带 Z、UTC、GMT、+08:00 偏移）；</li>
++ *     <li>频道匹配支持 tvg-id、tvg-name、频道名以及 XMLTV 的 display-name；</li>
++ *     <li>支持多个 XML/GZ 地址（url-tvg 逗号分隔）、gzip 魔数识别、缓存 6 小时并校验、失败回退重下；</li>
++ *     <li>支持 EPG 接口（{@code {date}} 模板）返回 JSON 或 XMLTV 文本。</li>
++ * </ul>
++ */
+ public class EpgParser {
+ 
++    private static final String TAG = "EpgParser";
++    private static final Pattern XML_TIME = Pattern.compile("(\\d{4}(?:\\d{2}){0,5})(?:\\s*(Z|UTC|GMT|[+-]\\d{2}:?\\d{2}))?");
++    private static final long CACHE_TTL = 6 * 60 * 60 * 1000L;
++
++    private static final Comparator<EpgData> START_TIME = new Comparator<EpgData>() {
++        @Override
++        public int compare(EpgData a, EpgData b) {
++            return Long.compare(a.getStartTime(), b.getStartTime());
++        }
++    };
++
+     public static boolean start(Live live) throws Exception {
+-        if (!live.getEpg().endsWith(".xml") && !live.getEpg().endsWith(".gz")) return false;
+-        File file = Path.epg(Uri.parse(live.getEpg()).getLastPathSegment());
+-        if (shouldDownload(file)) Download.create(live.getEpg(), file).start();
+-        if (file.getName().endsWith(".gz")) readGzip(live, file);
+-        else readXml(live, file);
+-        return true;
++        List<String> urls = live.getEpgXml();
++        if (urls.isEmpty()) return false;
++        TimeZone zone = live.getEpgTimeZone();
++        boolean result = false;
++        for (String url : urls) {
++            checkInterrupted();
++            try {
++                start(live, url, zone);
++                result = true;
++            } catch (InterruptedIOException e) {
++                throw e;
++            } catch (Exception e) {
++                Log.w(TAG, "start failed url=" + url + " msg=" + e.getMessage());
++            }
++        }
++        return result;
+     }
+ 
+-    private static boolean shouldDownload(File file) {
+-        return !file.exists() || !isToday(file.lastModified());
++    public static synchronized void start(Live live, String url, TimeZone zone) throws Exception {
++        checkInterrupted();
++        if (zone == null) zone = TimeZone.getDefault();
++        long t0 = System.currentTimeMillis();
++        XmlData data = loadXml(url, Path.epg(com.github.catvod.utils.Util.md5(url) + ".xml"));
++        Map<String, List<Channel>> aliasMap = prepareLiveChannels(live);
++        Map<Channel, TreeMap<String, Epg>> epgMap = new IdentityHashMap<>();
++        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
++        dateFormat.setTimeZone(zone);
++        for (String xmlId : data.ids) {
++            checkInterrupted();
++            processChannel(data, aliasMap, zone, dateFormat, xmlId, epgMap);
++        }
++        bindChannels(epgMap);
++        Log.i(TAG, "start done url=" + url + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+     }
+ 
+-    private static boolean isToday(Date date) {
+-        return isToday(date.getTime());
++    /**
++     * 解析 EPG 接口返回的 XMLTV 文本，返回指定日期（为空取第一天）的节目表。
++     */
++    public static Epg getEpg(String xml, String key, String date, TimeZone zone) {
++        if (zone == null) zone = TimeZone.getDefault();
++        try {
++            XmlData data = parseXmlData(NodeBuilder.read(new StringReader(xml)));
++            String xmlId = resolveXmlId(data, key);
++            if (xmlId == null) return new Epg();
++            List<EpgData> entries = getProgrammeData(data.programmes.get(xmlId), zone);
++            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
++            dateFormat.setTimeZone(zone);
++            TreeMap<String, Epg> days = new TreeMap<>();
++            for (EpgData entry : entries) {
++                String day = dateFormat.format(new Date(entry.getStartTime()));
++                Epg epg = days.get(day);
++                if (epg == null) {
++                    epg = Epg.create(key, day);
++                    days.put(day, epg);
++                }
++                addIfAbsent(epg.getList(), entry);
++            }
++            if (days.isEmpty()) return new Epg();
++            Epg result = date == null ? days.values().iterator().next() : days.get(date);
++            if (result == null) return new Epg();
++            Collections.sort(result.getList(), START_TIME);
++            return result;
++        } catch (Exception e) {
++            Log.w(TAG, "getEpg failed key=" + key + " msg=" + e.getMessage());
++            return new Epg();
++        }
++    }
++
++    private static String resolveXmlId(XmlData data, String key) {
++        if (key == null) key = "";
++        if (data.ids.contains(key)) return key;
++        for (Map.Entry<String, List<Tv.Channel>> entry : data.channels.entrySet()) {
++            for (Tv.Channel channel : entry.getValue()) {
++                for (Tv.DisplayName name : channel.getDisplayName()) {
++                    if (name.getText().equals(key)) return entry.getKey();
++                }
++            }
++        }
++        if (data.programmes.size() == 1) return data.programmes.keySet().iterator().next();
++        return null;
++    }
++
++    private static void checkInterrupted() throws InterruptedIOException {
++        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
++    }
++
++    private static XmlData loadXml(String url, File file) throws Exception {
++        if (isFresh(file)) {
++            try {
++                return parseXmlData(file);
++            } catch (Exception e) {
++                checkInterrupted();
++                Log.w(TAG, "Invalid EPG cache; retrying download");
++            }
++        }
++        File download = File.createTempFile("epg-", ".download", Path.epg());
++        File xml = null;
++        try {
++            download(url, download);
++            checkInterrupted();
++            File source = download;
++            if (isGzip(download)) {
++                xml = File.createTempFile("epg-", ".xml", Path.epg());
++                FileUtil.extractGzip(download, xml);
++                if (xml.length() <= 0) throw new IOException("Invalid EPG gzip");
++                source = xml;
++            }
++            return cacheXml(source, file);
++        } finally {
++            Path.clear(download);
++            Path.clear(xml);
++        }
++    }
++
++    private static XmlData cacheXml(File source, File file) throws Exception {
++        XmlData data = parseXmlData(source);
++        checkInterrupted();
++        Path.move(source, file);
++        return data;
++    }
++
++    private static void download(String url, File out) throws IOException {
++        if (url.startsWith("file")) {
++            Path.copy(Path.local(url), out);
++            return;
++        }
++        Response response = null;
++        BufferedInputStream input = null;
++        FileOutputStream output = null;
++        try {
++            response = OkHttp.newCall(url).execute();
++            if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
++            input = new BufferedInputStream(response.body().byteStream());
++            output = new FileOutputStream(out);
++            byte[] buffer = new byte[8192];
++            int read;
++            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
++            output.flush();
++        } finally {
++            if (output != null) try {
++                output.close();
++            } catch (IOException ignored) {
++            }
++            if (input != null) try {
++                input.close();
++            } catch (IOException ignored) {
++            }
++            if (response != null) try {
++                response.close();
++            } catch (Exception ignored) {
++            }
++        }
++    }
++
++    private static boolean isFresh(File file) {
++        return file != null && file.exists() && isToday(file.lastModified()) && System.currentTimeMillis() - file.lastModified() <= CACHE_TTL;
+     }
+ 
+     private static boolean isToday(long millis) {
+-        Calendar calendar = Calendar.getInstance();
+-        calendar.setTimeInMillis(millis);
+-        return calendar.get(Calendar.DAY_OF_MONTH) == Calendar.getInstance().get(Calendar.DAY_OF_MONTH);
+-    }
+-
+-    private static void readGzip(Live live, File file) throws Exception {
+-        File xml = Path.epg(file.getName().replace(".gz", ""));
+-        if (!xml.exists()) FileUtil.extractGzip(file, xml);
+-        readXml(live, xml);
+-    }
+-
+-    private static void readXml(Live live, File file) throws Exception {
+-        Set<String> exist = new HashSet<>();
+-        Map<String, Epg> epgMap = new HashMap<>();
+-        Map<String, String> mapping = new HashMap<>();
+-        SimpleDateFormat formatTime = new SimpleDateFormat("HH:mm", Locale.getDefault());
+-        SimpleDateFormat formatDate = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+-        SimpleDateFormat formatFull = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.getDefault());
+-        String today = formatDate.format(new Date());
+-        Tv tv = new Persister().read(Tv.class, Path.read(file), false);
+-        for (Group group : live.getGroups()) for (Channel channel : group.getChannel()) exist.add(channel.getTvgName());
+-        for (Tv.Channel channel : tv.getChannel()) mapping.put(channel.getId(), channel.getDisplayName());
+-        for (Tv.Programme programme : tv.getProgramme()) {
+-            String key = mapping.get(programme.getChannel());
+-            Date startDate = formatFull.parse(programme.getStart());
+-            Date endDate = formatFull.parse(programme.getStop());
+-            if (!exist.contains(key)) continue;
+-            if (!isToday(startDate) && !isToday(endDate)) continue;
+-            if (!epgMap.containsKey(key)) epgMap.put(key, Epg.create(key, today));
+-            EpgData epgData = new EpgData();
+-            epgData.setTitle(Trans.s2t(programme.getTitle()));
+-            epgData.setStart(formatTime.format(startDate));
+-            epgData.setEnd(formatTime.format(endDate));
+-            epgData.setStartTime(startDate.getTime());
+-            epgData.setEndTime(endDate.getTime());
+-            epgMap.get(key).getList().add(epgData);
++        Calendar now = Calendar.getInstance();
++        Calendar time = Calendar.getInstance();
++        time.setTimeInMillis(millis);
++        return now.get(Calendar.YEAR) == time.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == time.get(Calendar.DAY_OF_YEAR);
++    }
++
++    private static boolean isGzip(File file) {
++        FileInputStream fis = null;
++        try {
++            fis = new FileInputStream(file);
++            int b0 = fis.read();
++            int b1 = fis.read();
++            return b0 == 0x1F && b1 == 0x8B;
++        } catch (IOException e) {
++            return false;
++        } finally {
++            if (fis != null) try {
++                fis.close();
++            } catch (IOException ignored) {
++            }
++        }
++    }
++
++    private static XmlData parseXmlData(File file) throws Exception {
++        BufferedInputStream input = new BufferedInputStream(new FileInputStream(file));
++        try {
++            return parseXmlData(NodeBuilder.read(input));
++        } finally {
++            try {
++                input.close();
++            } catch (IOException ignored) {
++            }
+         }
++    }
++
++    private static XmlData parseXmlData(InputNode root) throws Exception {
++        if (root == null || !"tv".equals(root.getName())) throw new IOException("Invalid XMLTV root");
++        return new XmlData(new Persister().read(Tv.class, root, false));
++    }
++
++    private static Map<String, List<Channel>> prepareLiveChannels(Live live) {
++        Map<String, List<Channel>> map = new HashMap<>();
+         for (Group group : live.getGroups()) {
+             for (Channel channel : group.getChannel()) {
+-                channel.setData(epgMap.get(channel.getTvgName()));
++                addAlias(map, channel.getTvgId(), channel);
++                addAlias(map, channel.getTvgName(), channel);
++                addAlias(map, channel.getName(), channel);
++            }
++        }
++        return map;
++    }
++
++    private static void addAlias(Map<String, List<Channel>> map, String alias, Channel channel) {
++        if (alias == null || alias.isEmpty()) return;
++        List<Channel> list = map.get(alias);
++        if (list == null) {
++            list = new ArrayList<>();
++            map.put(alias, list);
++        }
++        if (!containsIdentity(list, channel)) list.add(channel);
++    }
++
++    private static void processChannel(XmlData data, Map<String, List<Channel>> aliasMap, TimeZone zone, SimpleDateFormat dateFormat, String xmlId, Map<Channel, TreeMap<String, Epg>> epgMap) throws InterruptedIOException {
++        List<Channel> targets = new ArrayList<>();
++        List<Channel> direct = aliasMap.get(xmlId);
++        if (direct != null) addTargets(targets, direct, false, data);
++        List<Tv.Channel> xmlChannels = data.channels.get(xmlId);
++        if (xmlChannels != null) {
++            for (Tv.Channel xmlChannel : xmlChannels) {
++                for (Tv.DisplayName name : xmlChannel.getDisplayName()) {
++                    List<Channel> aliased = aliasMap.get(name.getText());
++                    if (aliased != null) addTargets(targets, aliased, true, data);
++                }
++            }
++        }
++        if (targets.isEmpty()) return;
++        List<EpgData> entries = getProgrammeData(data.programmes.get(xmlId), zone);
++        if (entries.isEmpty()) return;
++        String src = getChannelSource(data, xmlId);
++        for (Channel channel : targets) {
++            if (!src.isEmpty() && channel.getLogo().isEmpty()) channel.setLogo(src);
++            addProgrammeEntries(epgMap, channel, entries, dateFormat);
++        }
++    }
++
++    private static void addTargets(List<Channel> targets, List<Channel> source, boolean byAlias, XmlData data) {
++        for (Channel channel : source) {
++            if (byAlias && data.ids.contains(channel.getTvgId())) continue;
++            if (!containsIdentity(targets, channel)) targets.add(channel);
++        }
++    }
++
++    private static boolean containsIdentity(List<Channel> list, Channel channel) {
++        for (Channel item : list) if (item == channel) return true;
++        return false;
++    }
++
++    private static String getChannelSource(XmlData data, String xmlId) {
++        List<Tv.Channel> channels = data.channels.get(xmlId);
++        if (channels == null) return "";
++        for (Tv.Channel channel : channels) if (channel.hasSrc()) return channel.getSrc();
++        return "";
++    }
++
++    private static void addProgrammeEntries(Map<Channel, TreeMap<String, Epg>> epgMap, Channel channel, List<EpgData> entries, SimpleDateFormat dateFormat) {
++        TreeMap<String, Epg> days = epgMap.get(channel);
++        if (days == null) {
++            days = new TreeMap<>();
++            epgMap.put(channel, days);
++        }
++        for (EpgData entry : entries) {
++            String day = dateFormat.format(new Date(entry.getStartTime()));
++            Epg epg = days.get(day);
++            if (epg == null) {
++                epg = Epg.create(channel.getTvgName(), day);
++                days.put(day, epg);
++            }
++            addIfAbsent(epg.getList(), copyEntry(entry));
++        }
++    }
++
++    private static void bindChannels(Map<Channel, TreeMap<String, Epg>> epgMap) {
++        for (Map.Entry<Channel, TreeMap<String, Epg>> entry : epgMap.entrySet()) {
++            Channel channel = entry.getKey();
++            for (Epg epg : entry.getValue().values()) {
++                Collections.sort(epg.getList(), START_TIME);
++                channel.setData(epg);
++            }
++        }
++    }
++
++    private static void addIfAbsent(List<EpgData> list, EpgData entry) {
++        for (EpgData item : list) if (sameEntry(item, entry)) return;
++        list.add(entry);
++    }
++
++    private static boolean sameEntry(EpgData a, EpgData b) {
++        return a.getStartTime() == b.getStartTime() && a.getEndTime() == b.getEndTime() && a.getTitle().equals(b.getTitle());
++    }
++
++    private static EpgData copyEntry(EpgData entry) {
++        EpgData copy = new EpgData();
++        copy.setTitle(entry.getTitle());
++        copy.setStart(entry.getStart());
++        copy.setEnd(entry.getEnd());
++        copy.setStartTime(entry.getStartTime());
++        copy.setEndTime(entry.getEndTime());
++        return copy;
++    }
++
++    private static List<EpgData> getProgrammeData(List<Tv.Programme> programmes, TimeZone zone) throws InterruptedIOException {
++        List<EpgData> entries = new ArrayList<>();
++        if (programmes != null) {
++            for (Tv.Programme programme : programmes) {
++                checkInterrupted();
++                EpgData entry = parseProgramme(programme, zone);
++                if (entry != null) entries.add(entry);
++            }
++        }
++        Collections.sort(entries, START_TIME);
++        setEndTimes(entries, zone);
++        Iterator<EpgData> iterator = entries.iterator();
++        while (iterator.hasNext()) {
++            EpgData entry = iterator.next();
++            if (entry.getEndTime() <= entry.getStartTime()) iterator.remove();
++        }
++        return entries;
++    }
++
++    private static EpgData parseProgramme(Tv.Programme programme, TimeZone zone) {
++        Date start = parseTime(programme.getStart(), zone);
++        String stopText = programme.getStop();
++        Date end = stopText.isEmpty() ? null : parseTime(stopText, zone);
++        if (start == null) return null;
++        if (!stopText.isEmpty() && (end == null || !end.after(start))) return null;
++        EpgData data = new EpgData();
++        data.setTitle(Trans.s2t(programme.getTitle()));
++        data.setStart(formatTime(start.getTime(), "HH:mm", zone));
++        data.setStartTime(start.getTime());
++        if (end != null) data.setEndTime(end.getTime());
++        return data;
++    }
++
++    private static void setEndTimes(List<EpgData> entries, TimeZone zone) {
++        long nextStart = 0;
++        for (int i = entries.size() - 1; i >= 0; i--) {
++            EpgData entry = entries.get(i);
++            if (i + 1 < entries.size() && entry.getStartTime() < entries.get(i + 1).getStartTime()) nextStart = entries.get(i + 1).getStartTime();
++            if (entry.getEndTime() == 0) entry.setEndTime(nextStart);
++            if (entry.getEndTime() > entry.getStartTime()) entry.setEnd(formatTime(entry.getEndTime(), "HH:mm", zone));
++        }
++    }
++
++    private static String formatTime(long millis, String pattern, TimeZone zone) {
++        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ROOT);
++        if (zone != null) format.setTimeZone(zone);
++        return format.format(new Date(millis));
++    }
++
++    /**
++     * 解析 XMLTV 时间：yyyyMMddHHmmss[ Z|UTC|GMT|+08:00]，可缺省分、秒、日、月。
++     */
++    private static Date parseTime(String source, TimeZone zone) {
++        if (source == null) return null;
++        String text = source.trim();
++        if (text.isEmpty()) return null;
++        try {
++            Matcher matcher = XML_TIME.matcher(text);
++            if (!matcher.matches()) return null;
++            String time = matcher.group(1);
++            String full = time + "0101000000".substring(time.length() - 4);
++            SimpleDateFormat format = new SimpleDateFormat("yyyyMMddHHmmss", Locale.ROOT);
++            format.setLenient(false);
++            String offset = matcher.group(2);
++            if (offset == null) {
++                format.setTimeZone(zone);
++                return format.parse(full);
++            }
++            format.setTimeZone(TimeZone.getTimeZone("UTC"));
++            Date date = format.parse(full);
++            return new Date(date.getTime() - offsetMillis(offset));
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static long offsetMillis(String offset) {
++        if (offset.equals("Z") || offset.equals("UTC") || offset.equals("GMT")) return 0;
++        int sign = offset.charAt(0) == '-' ? -1 : 1;
++        String digits = offset.substring(1).replace(":", "");
++        int hours = Integer.parseInt(digits.substring(0, 2));
++        int minutes = digits.length() >= 4 ? Integer.parseInt(digits.substring(2, 4)) : 0;
++        return sign * (hours * 60L + minutes) * 60000L;
++    }
++
++    private static class XmlData {
++
++        final Map<String, List<Tv.Channel>> channels = new LinkedHashMap<>();
++        final Map<String, List<Tv.Programme>> programmes = new LinkedHashMap<>();
++        final Set<String> ids = new LinkedHashSet<>();
++
++        XmlData(Tv tv) {
++            for (Tv.Channel channel : tv.getChannel()) {
++                String id = channel.getId();
++                List<Tv.Channel> list = channels.get(id);
++                if (list == null) {
++                    list = new ArrayList<>();
++                    channels.put(id, list);
++                }
++                list.add(channel);
++            }
++            for (Tv.Programme programme : tv.getProgramme()) {
++                String id = programme.getChannel();
++                List<Tv.Programme> list = programmes.get(id);
++                if (list == null) {
++                    list = new ArrayList<>();
++                    programmes.put(id, list);
++                }
++                list.add(programme);
+             }
++            ids.addAll(channels.keySet());
++            ids.addAll(programmes.keySet());
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java b/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
+index f8bf212..a331b09 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
+@@ -16,7 +16,6 @@ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.Path;
+ 
+-import java.util.Arrays;
+ import java.util.HashMap;
+ import java.util.Map;
+ import java.util.regex.Matcher;
+@@ -24,17 +23,23 @@ import java.util.regex.Pattern;
+ 
+ public class LiveParser {
+ 
++    private static final Pattern HTTP_USER_AGENT = Pattern.compile(".*http-user-agent=\"(.?|.+?)\".*");
++    private static final Pattern CATCHUP_REPLACE = Pattern.compile(".*catchup-replace=\"(.?|.+?)\".*");
+     private static final Pattern CATCHUP_SOURCE = Pattern.compile(".*catchup-source=\"(.?|.+?)\".*");
+     private static final Pattern CATCHUP = Pattern.compile(".*catchup=\"(.?|.+?)\".*");
++    private static final Pattern TVG_CHNO = Pattern.compile(".*tvg-chno=\"(.?|.+?)\".*");
+     private static final Pattern TVG_NAME = Pattern.compile(".*tvg-name=\"(.?|.+?)\".*");
+     private static final Pattern TVG_LOGO = Pattern.compile(".*tvg-logo=\"(.?|.+?)\".*");
++    private static final Pattern TVG_ID = Pattern.compile(".*tvg-id=\"(.?|.+?)\".*");
+     private static final Pattern TVG_URL = Pattern.compile(".*x-tvg-url=\"(.?|.+?)\".*");
++    private static final Pattern TVG_URL2 = Pattern.compile(".*tvg-url=\"(.?|.+?)\".*");
++    private static final Pattern URL_TVG = Pattern.compile(".*url-tvg=\"(.?|.+?)\".*");
+     private static final Pattern GROUP = Pattern.compile(".*group-title=\"(.?|.+?)\".*");
+     private static final Pattern NAME = Pattern.compile(".*,(.+?)$");
+ 
+     private static String extract(String line, Pattern pattern) {
+         Matcher matcher = pattern.matcher(line.trim());
+-        if (matcher.matches()) return matcher.group(1);
++        if (matcher.matches()) return matcher.group(1).trim();
+         return "";
+     }
+ 
+@@ -48,12 +53,12 @@ public class LiveParser {
+     public static void text(Live live, String text) {
+         int number = 0;
+         if (live.getGroups().size() > 0) return;
+-        text = text.replace("\r\n", "\n");
++        text = text.replace("\r\n", "\n").replace("\r", "");
+         if (text.contains("#EXTM3U")) m3u(live, text);
+         else txt(live, text);
+         for (Group group : live.getGroups()) {
+             for (Channel channel : group.getChannel()) {
+-                channel.setNumber(++number);
++                if (channel.getNumber().isEmpty()) channel.setNumber(++number);
+                 channel.live(live);
+             }
+         }
+@@ -85,20 +90,28 @@ public class LiveParser {
+             } else if (line.startsWith("#EXTM3U")) {
+                 catchup.setType(extract(line, CATCHUP));
+                 catchup.setSource(extract(line, CATCHUP_SOURCE));
+-                if (live.getEpg().isEmpty()) live.setEpg(extract(line, TVG_URL));
++                catchup.setReplace(extract(line, CATCHUP_REPLACE));
++                if (live.getEpg().isEmpty()) live.setEpg(extract(line, TVG_URL).replace("\"", ""));
++                if (live.getEpg().isEmpty()) live.setEpg(extract(line, URL_TVG).replace("\"", ""));
++                if (live.getEpg().isEmpty()) live.setEpg(extract(line, TVG_URL2).replace("\"", ""));
+             } else if (line.startsWith("#EXTINF:")) {
+                 Group group = live.find(Group.create(extract(line, GROUP), live.isPass()));
+                 channel = group.find(Channel.create(extract(line, NAME)));
++                channel.setUa(extract(line, HTTP_USER_AGENT));
+                 channel.setTvgName(extract(line, TVG_NAME));
+                 channel.setLogo(extract(line, TVG_LOGO));
++                channel.setTvgId(extract(line, TVG_ID));
++                String chno = extract(line, TVG_CHNO);
++                if (!chno.isEmpty()) channel.setNumber(chno);
+                 Catchup unknown = Catchup.create();
+                 unknown.setType(extract(line, CATCHUP));
+                 unknown.setSource(extract(line, CATCHUP_SOURCE));
++                unknown.setReplace(extract(line, CATCHUP_REPLACE));
+                 channel.setCatchup(Catchup.decide(unknown, catchup));
+             } else if (!line.startsWith("#") && line.contains("://")) {
+-                String[] split = line.split("\\|");
+-                if (split.length > 1) setting.headers(Arrays.copyOfRange(split, 1, split.length));
+-                channel.getUrls().add(split[0]);
++                String[] parts = line.split("\\|", 2);
++                if (parts.length > 1) setting.headers(parts[1]);
++                channel.getUrls().add(parts[0]);
+                 setting.copy(channel).clear();
+             }
+         }
+@@ -108,8 +121,7 @@ public class LiveParser {
+         Setting setting = Setting.create();
+         for (String line : text.split("\n")) {
+             if (Thread.interrupted()) break;
+-            String[] split = line.split(",");
+-            int index = line.indexOf(",") + 1;
++            String[] split = line.split(",", 2);
+             if (setting.find(line)) setting.check(line);
+             if (line.contains("#genre#")) setting.clear();
+             if (line.contains("#genre#")) live.getGroups().add(Group.create(split[0], live.isPass()));
+@@ -117,8 +129,12 @@ public class LiveParser {
+             if (split.length > 1 && split[1].contains("://")) {
+                 Group group = live.getGroups().get(live.getGroups().size() - 1);
+                 Channel channel = group.find(Channel.create(split[0]));
+-                channel.addUrls(line.substring(index).split("#"));
+-                setting.copy(channel);
++                for (String url : split[1].split("#")) {
++                    String[] parts = url.split("\\|", 2);
++                    if (parts.length > 1) setting.headers(parts[1]);
++                    channel.getUrls().add(parts[0]);
++                    setting.copy(channel);
++                }
+             }
+         }
+     }
+@@ -146,14 +162,21 @@ public class LiveParser {
+         private String referer;
+         private Integer parse;
+         private Integer player;
++        private boolean forceKey;
+         private Map<String, String> header;
++        private Map<String, String> drmHeader;
+ 
+         public static Setting create() {
+             return new Setting();
+         }
+ 
++        public Setting() {
++            header = new HashMap<>();
++            drmHeader = new HashMap<>();
++        }
++
+         public boolean find(String line) {
+-            return line.startsWith("ua") || line.startsWith("parse") || line.startsWith("click") || line.startsWith("player") || line.startsWith("header") || line.startsWith("format") || line.startsWith("origin") || line.startsWith("referer") || line.startsWith("#EXTHTTP:") || line.startsWith("#EXTVLCOPT:") || line.startsWith("#KODIPROP:");
++            return line.startsWith("ua") || line.startsWith("parse") || line.startsWith("click") || line.startsWith("player") || line.startsWith("header") || line.startsWith("format") || line.startsWith("origin") || line.startsWith("referer") || line.startsWith("forceKey") || line.startsWith("#EXTHTTP:") || line.startsWith("#EXTVLCOPT:") || line.startsWith("#KODIPROP:");
+         }
+ 
+         public void check(String line) {
+@@ -165,14 +188,19 @@ public class LiveParser {
+             else if (line.startsWith("format")) format(line);
+             else if (line.startsWith("origin")) origin(line);
+             else if (line.startsWith("referer")) referer(line);
++            else if (line.startsWith("forceKey")) forceKey(line);
+             else if (line.startsWith("#EXTHTTP:")) header(line);
++            else if (line.startsWith("#EXTVLCOPT:http-cookie")) cookie(line);
+             else if (line.startsWith("#EXTVLCOPT:http-origin")) origin(line);
+             else if (line.startsWith("#EXTVLCOPT:http-user-agent")) ua(line);
+-            else if (line.startsWith("#EXTVLCOPT:http-referrer")) referer(line);
++            else if (line.startsWith("#EXTVLCOPT:http-referrer")) referrer(line);
++            else if (line.startsWith("#EXTVLCOPT:http-referer")) referer(line);
+             else if (line.startsWith("#KODIPROP:inputstream.adaptive.license_key")) key(line);
+             else if (line.startsWith("#KODIPROP:inputstream.adaptive.license_type")) type(line);
++            else if (line.startsWith("#KODIPROP:inputstream.adaptive.drm_legacy")) drmLegacy(line);
+             else if (line.startsWith("#KODIPROP:inputstream.adaptive.manifest_type")) format(line);
+             else if (line.startsWith("#KODIPROP:inputstream.adaptive.stream_headers")) headers(line);
++            else if (line.startsWith("#KODIPROP:inputstream.adaptive.common_headers")) headers(line);
+         }
+ 
+         public Setting copy(Channel channel) {
+@@ -183,8 +211,12 @@ public class LiveParser {
+             if (origin != null) channel.setOrigin(origin);
+             if (referer != null) channel.setReferer(referer);
+             if (player != null) channel.setPlayerType(player);
+-            if (header != null) channel.setHeader(Json.toObject(header));
+-            if (key != null && type != null) channel.setDrm(Drm.create(key, type));
++            if (!header.isEmpty()) {
++                Map<String, String> merged = Json.toMap(channel.getHeader());
++                merged.putAll(header);
++                channel.setHeader(Json.toObject(merged));
++            }
++            if (key != null && type != null) channel.setDrm(Drm.create(key, type, drmHeader, forceKey));
+             return this;
+         }
+ 
+@@ -205,6 +237,14 @@ public class LiveParser {
+             }
+         }
+ 
++        private void referrer(String line) {
++            try {
++                referer = line.split("(?i)referrer=")[1].trim().replace("\"", "");
++            } catch (Exception e) {
++                referer = null;
++            }
++        }
++
+         private void parse(String line) {
+             try {
+                 parse = Integer.parseInt(line.split("parse=")[1].trim());
+@@ -240,6 +280,13 @@ public class LiveParser {
+             }
+         }
+ 
++        private void cookie(String line) {
++            try {
++                header.put("Cookie", line.split("(?i)cookie=")[1].trim().replace("\"", ""));
++            } catch (Exception ignored) {
++            }
++        }
++
+         private void origin(String line) {
+             try {
+                 origin = line.split("(?i)origin=")[1].trim();
+@@ -250,8 +297,9 @@ public class LiveParser {
+ 
+         private void key(String line) {
+             try {
+-                key = line.split("license_key=")[1].trim();
+-                if (!key.startsWith("http")) convert();
++                key = line.contains("license_key=") ? line.split("license_key=")[1].trim() : line;
++                if (key.startsWith("http")) httpKey();
++                else localKey();
+             } catch (Exception e) {
+                 key = null;
+             } finally {
+@@ -261,7 +309,7 @@ public class LiveParser {
+ 
+         private void type(String line) {
+             try {
+-                type = line.split("license_type=")[1].trim();
++                type = line.contains("license_type=") ? line.split("license_type=")[1].trim() : line;
+             } catch (Exception e) {
+                 type = null;
+             } finally {
+@@ -269,31 +317,70 @@ public class LiveParser {
+             }
+         }
+ 
+-        private void header(String line) {
++        private void drmLegacy(String line) {
+             try {
+-                if (line.contains("#EXTHTTP:")) header = Json.toMap(Json.parse(line.split("#EXTHTTP:")[1].trim()));
+-                if (line.contains("header=")) header = Json.toMap(Json.parse(line.split("header=")[1].trim()));
++                line = line.split("drm_legacy=")[1].trim();
++                String[] split = line.split("\\|", 2);
++                type(split[0].trim());
++                key(split[1].trim());
+             } catch (Exception e) {
+-                header = null;
++                type = null;
++                key = null;
++            }
++        }
++
++        private void header(String line) {
++            try {
++                if (line.contains("#EXTHTTP:")) header.putAll(Json.toMap(Json.parse(line.split("#EXTHTTP:")[1].trim())));
++                if (line.contains("header=")) header.putAll(Json.toMap(Json.parse(line.split("header=")[1].trim())));
++            } catch (Exception ignored) {
+             }
+         }
+ 
+         private void headers(String line) {
+             try {
+-                headers(line.split("headers=")[1].trim().split("&"));
++                if (line.contains("headers=")) headers(header, line.split("headers=")[1].trim().split("&"));
++                else if (line.contains("|")) for (String text : line.split("\\|")) headers(header, text.trim().split("&"));
++                else headers(header, line.trim().split("&"));
+             } catch (Exception ignored) {
+             }
+         }
+ 
+-        private void headers(String[] params) {
+-            if (header == null) header = new HashMap<>();
++        private void drmHeaders(String line) {
++            try {
++                if (line.contains("|")) for (String text : line.split("\\|")) drmHeaders(text);
++                else headers(drmHeader, line.trim().split("&"));
++            } catch (Exception ignored) {
++            }
++        }
++
++        private void headers(Map<String, String> map, String[] params) {
+             for (String param : params) {
+-                String[] a = param.split("=");
+-                header.put(a[0].trim(), a[1].trim().replace("\"", ""));
++                if (!param.contains("=")) continue;
++                String[] a = param.split("=", 2);
++                String k = a[0].trim().replace("\"", "");
++                String v = a[1].trim().replace("\"", "");
++                if (k.isEmpty()) continue;
++                if ("drmScheme".equals(k)) type(v);
++                else if ("drmLicense".equals(k)) key(v);
++                else map.put(k, v);
++            }
++        }
++
++        private void forceKey(String line) {
++            try {
++                forceKey = Boolean.parseBoolean(line.split("forceKey=")[1].trim());
++            } catch (Exception ignored) {
+             }
+         }
+ 
+-        private void convert() {
++        private void httpKey() {
++            String[] parts = key.split("\\|", 2);
++            if (parts.length > 1) drmHeaders(parts[1]);
++            key = parts[0].trim();
++        }
++
++        private void localKey() {
+             try {
+                 ClearKey.objectFrom(key);
+             } catch (Exception e) {
+@@ -308,10 +395,12 @@ public class LiveParser {
+             parse = null;
+             click = null;
+             player = null;
+-            header = null;
+             format = null;
+             origin = null;
+             referer = null;
++            forceKey = false;
++            header = new HashMap<>();
++            drmHeader = new HashMap<>();
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Catchup.java b/app/src/main/java/com/fongmi/android/tv/bean/Catchup.java
+index 3144294..3693a38 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Catchup.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Catchup.java
+@@ -5,11 +5,18 @@ import android.text.TextUtils;
+ 
+ import com.google.gson.annotations.SerializedName;
+ 
++import java.text.SimpleDateFormat;
++import java.util.Date;
++import java.util.Locale;
++import java.util.TimeZone;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ 
+ public class Catchup {
+ 
++    private static final Pattern TOKEN_PATTERN = Pattern.compile("(\\$?\\{[^}]*\\})");
++    private static final Pattern TAG_PATTERN = Pattern.compile("\\{([^}]+)\\}");
++
+     @SerializedName("type")
+     private String type;
+     @SerializedName("days")
+@@ -18,12 +25,15 @@ public class Catchup {
+     private String regex;
+     @SerializedName("source")
+     private String source;
++    @SerializedName("replace")
++    private String replace;
+ 
+     public static Catchup PLTV() {
+         Catchup item = new Catchup();
+         item.setDays("7");
+         item.setType("append");
+         item.setRegex("/PLTV/");
++        item.setReplace("/PLTV/,/TVOD/");
+         item.setSource("?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}");
+         return item;
+     }
+@@ -62,6 +72,14 @@ public class Catchup {
+         this.regex = regex;
+     }
+ 
++    public String getReplace() {
++        return TextUtils.isEmpty(replace) ? "" : replace;
++    }
++
++    public void setReplace(String replace) {
++        this.replace = replace;
++    }
++
+     public String getSource() {
+         return TextUtils.isEmpty(source) ? "" : source;
+     }
+@@ -78,25 +96,55 @@ public class Catchup {
+         return getSource().isEmpty();
+     }
+ 
+-    private boolean isAppend() {
+-        return getType().equals("append");
+-    }
+-
+     private boolean isDefault() {
+         return getType().equals("default");
+     }
+ 
+-    private String format(String url, String result) {
++    private String append(String url, String result) {
++        String replace = getReplace();
++        if (!replace.isEmpty()) {
++            String[] splits = replace.split(",", 2);
++            if (splits.length == 2) {
++                try {
++                    url = url.replaceAll(splits[0], splits[1]);
++                } catch (Exception ignored) {
++                }
++            }
++        }
+         if (!TextUtils.isEmpty(Uri.parse(url).getQuery())) result = result.replace("?", "&");
+-        if (url.contains("/PLTV/")) url = url.replace("/PLTV/", "/TVOD/");
+         return url + result;
+     }
+ 
+     public String format(String url, EpgData data) {
+-        String result = getSource();
+         if (data.isInRange()) return url;
+-        Matcher matcher = Pattern.compile("(\\$\\{[^}]*\\})").matcher(result);
+-        while (matcher.find()) result = result.replace(matcher.group(1), data.format(matcher.group(1)));
+-        return isDefault() ? result : format(url, result);
++        String result = getSource();
++        Matcher matcher = TOKEN_PATTERN.matcher(result);
++        while (matcher.find()) result = result.replace(matcher.group(1), format(matcher.group(1), data.getStartTime(), data.getEndTime()));
++        return isDefault() ? result : append(url, result);
++    }
++
++    private String formatTime(long millis, String fmt) {
++        boolean utc = fmt.endsWith("|UTC");
++        if (utc) fmt = fmt.substring(0, fmt.length() - 4);
++        if (fmt.equals("timestamp")) return String.valueOf(millis / 1000);
++        try {
++            SimpleDateFormat format = new SimpleDateFormat(fmt, Locale.getDefault());
++            if (utc) format.setTimeZone(TimeZone.getTimeZone("UTC"));
++            return format.format(new Date(millis));
++        } catch (Exception e) {
++            return "";
++        }
++    }
++
++    private String format(String group, long start, long end) {
++        Matcher matcher = TAG_PATTERN.matcher(group);
++        if (!matcher.find()) return "";
++        String tag = matcher.group(1);
++        int paren = tag.indexOf(')');
++        if (tag.startsWith("(b") && paren >= 0) return formatTime(start, tag.substring(paren + 1));
++        if (tag.startsWith("(e") && paren >= 0) return formatTime(end, tag.substring(paren + 1));
++        if (tag.startsWith("utcend:")) return String.valueOf(end / 1000);
++        if (tag.startsWith("utc:")) return String.valueOf(start / 1000);
++        return "";
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index b9a2812..e584ead 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -13,8 +13,12 @@ import com.google.common.net.HttpHeaders;
+ import com.google.gson.JsonElement;
+ import com.google.gson.annotations.SerializedName;
+ 
++import java.text.SimpleDateFormat;
+ import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.Collections;
++import java.util.Comparator;
++import java.util.Date;
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+@@ -23,6 +27,8 @@ public class Channel {
+ 
+     @SerializedName("urls")
+     private List<String> urls;
++    @SerializedName("tvgId")
++    private String tvgId;
+     @SerializedName("tvgName")
+     private String tvgName;
+     @SerializedName("number")
+@@ -59,6 +65,7 @@ public class Channel {
+     private String url;
+     private String msg;
+     private Epg data;
++    private List<Epg> dataList;
+     private int line;
+ 
+     public static Channel objectFrom(JsonElement element) {
+@@ -90,6 +97,14 @@ public class Channel {
+         this.name = name;
+     }
+ 
++    public String getTvgId() {
++        return TextUtils.isEmpty(tvgId) ? getTvgName() : tvgId;
++    }
++
++    public void setTvgId(String tvgId) {
++        this.tvgId = tvgId;
++    }
++
+     public String getTvgName() {
+         return TextUtils.isEmpty(tvgName) ? getName() : tvgName;
+     }
+@@ -247,13 +262,91 @@ public class Channel {
+     }
+ 
+     public Epg getData() {
+-        return data == null ? new Epg() : data;
++        return getData(today());
++    }
++
++    public String today() {
++        return new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
++    }
++
++    private Epg getData(String date) {
++        List<Epg> days = getDataList();
++        Epg today = null;
++        for (Epg epg : days) {
++            if (epg.equal(date)) {
++                today = epg;
++                break;
++            }
++        }
++        long midnight = dayStart(date);
++        List<EpgData> extra = new ArrayList<>();
++        for (Epg epg : days) {
++            if (epg.equal(date)) continue;
++            for (EpgData item : epg.getList()) {
++                if (item.getStartTime() < midnight && item.getEndTime() > midnight) extra.add(item);
++            }
++        }
++        if (extra.isEmpty()) return today == null ? Epg.create(getTvgName(), date) : today;
++        Epg result = Epg.create(getTvgName(), date);
++        List<EpgData> list = new ArrayList<>(extra);
++        if (today != null) list.addAll(today.getList());
++        Collections.sort(list, new Comparator<EpgData>() {
++            @Override
++            public int compare(EpgData a, EpgData b) {
++                return Long.compare(a.getStartTime(), b.getStartTime());
++            }
++        });
++        result.setList(list);
++        return result;
++    }
++
++    private long dayStart(String date) {
++        try {
++            return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).parse(date.concat(" 00:00")).getTime();
++        } catch (Exception e) {
++            return 0;
++        }
+     }
+ 
+     public void setData(Epg data) {
++        if (data == null) return;
++        if (dataList == null) dataList = new ArrayList<>();
++        Epg exist = null;
++        for (Epg epg : dataList) {
++            if (epg.equal(data.getDate())) {
++                exist = epg;
++                break;
++            }
++        }
++        if (exist == null) {
++            dataList.add(data);
++        } else if (exist != data) {
++            List<EpgData> list = new ArrayList<>(exist.getList());
++            for (EpgData item : data.getList()) if (!list.contains(item)) list.add(item);
++            Collections.sort(list, new Comparator<EpgData>() {
++                @Override
++                public int compare(EpgData a, EpgData b) {
++                    return Long.compare(a.getStartTime(), b.getStartTime());
++                }
++            });
++            exist.setList(list);
++        }
+         this.data = data;
+     }
+ 
++    public List<Epg> getDataList() {
++        return dataList == null ? Collections.emptyList() : dataList;
++    }
++
++    public void setDataList(List<Epg> list) {
++        this.dataList = list == null ? null : new ArrayList<>(list);
++    }
++
++    public boolean hasEpg(String date) {
++        for (Epg epg : getDataList()) if (epg.equal(date)) return true;
++        return false;
++    }
++
+     public int getLine() {
+         return line;
+     }
+@@ -336,7 +429,7 @@ public class Channel {
+         if (!live.getCatchup().isEmpty() && getCatchup().isEmpty()) setCatchup(live.getCatchup());
+         if (!live.getReferer().isEmpty() && getReferer().isEmpty()) setReferer(live.getReferer());
+         if (live.getPlayerType() != -1 && getPlayerType() == -1) setPlayerType(live.getPlayerType());
+-        if (live.getEpg().contains("{") && !getEpg().startsWith("http")) setEpg(live.getEpg().replace("{name}", getTvgName()).replace("{epg}", getEpg()));
++        if (live.getEpg().contains("{") && !getEpg().startsWith("http")) setEpg(live.getEpgApi().replace("{name}", getTvgName()).replace("{epg}", getEpg()));
+         if (live.getLogo().contains("{") && !getLogo().startsWith("http")) setLogo(live.getLogo().replace("{name}", getTvgName()).replace("{logo}", getLogo()));
+     }
+ 
+@@ -357,6 +450,7 @@ public class Channel {
+         setCatchup(item.getCatchup());
+         setReferer(item.getReferer());
+         setTvgName(item.getTvgName());
++        tvgId = item.tvgId;
+         setHeader(item.getHeader());
+         setNumber(item.getNumber());
+         setOrigin(item.getOrigin());
+@@ -366,7 +460,7 @@ public class Channel {
+         setLogo(item.getLogo());
+         setName(item.getName());
+         setUrls(item.getUrls());
+-        setData(item.getData());
++        setDataList(item.getDataList());
+         setDrm(item.getDrm());
+         setEpg(item.getEpg());
+         setUa(item.getUa());
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Drm.java b/app/src/main/java/com/fongmi/android/tv/bean/Drm.java
+index 1b64846..7d45fe3 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Drm.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Drm.java
+@@ -7,6 +7,9 @@ import androidx.media3.common.MediaItem;
+ 
+ import com.google.gson.annotations.SerializedName;
+ 
++import java.util.HashMap;
++import java.util.Locale;
++import java.util.Map;
+ import java.util.UUID;
+ 
+ public class Drm {
+@@ -15,32 +18,54 @@ public class Drm {
+     private String key;
+     @SerializedName("type")
+     private String type;
++    @SerializedName("forceKey")
++    private boolean forceKey;
++    @SerializedName("header")
++    private Map<String, String> header;
+ 
+     public static Drm create(String key, String type) {
+-        return new Drm(key, type);
++        return create(key, type, null, false);
+     }
+ 
+-    private Drm(String key, String type) {
++    public static Drm create(String key, String type, Map<String, String> header, boolean forceKey) {
++        return new Drm(key, type, header, forceKey);
++    }
++
++    private Drm(String key, String type, Map<String, String> header, boolean forceKey) {
+         this.key = key;
+         this.type = type;
++        this.header = header;
++        this.forceKey = forceKey;
+     }
+ 
+-    private String getKey() {
++    public String getKey() {
+         return TextUtils.isEmpty(key) ? "" : key;
+     }
+ 
+-    private String getType() {
++    public String getType() {
+         return TextUtils.isEmpty(type) ? "" : type;
+     }
+ 
+-    private UUID getUUID() {
+-        if (getType().contains("playready")) return C.PLAYREADY_UUID;
+-        if (getType().contains("widevine")) return C.WIDEVINE_UUID;
+-        if (getType().contains("clearkey")) return C.CLEARKEY_UUID;
++    public boolean isForceKey() {
++        return forceKey;
++    }
++
++    public Map<String, String> getHeader() {
++        return header == null ? new HashMap<>() : header;
++    }
++
++    public UUID getUUID() {
++        String type = getType().toLowerCase(Locale.ROOT);
++        if (type.contains("playready")) return C.PLAYREADY_UUID;
++        if (type.contains("widevine")) return C.WIDEVINE_UUID;
++        if (type.contains("clearkey")) return C.CLEARKEY_UUID;
+         return C.UUID_NIL;
+     }
+ 
+     public MediaItem.DrmConfiguration get() {
+-        return new MediaItem.DrmConfiguration.Builder(getUUID()).setLicenseUri(getKey()).build();
++        MediaItem.DrmConfiguration.Builder builder = new MediaItem.DrmConfiguration.Builder(getUUID()).setLicenseUri(getKey());
++        if (!getHeader().isEmpty()) builder.setLicenseRequestHeaders(getHeader());
++        if (forceKey) builder.setForceDefaultLicenseUri(true);
++        return builder.build();
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Epg.java b/app/src/main/java/com/fongmi/android/tv/bean/Epg.java
+index ec98d03..0f74986 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Epg.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Epg.java
+@@ -3,7 +3,9 @@ package com.fongmi.android.tv.bean;
+ import android.text.TextUtils;
+ 
+ import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.api.EpgParser;
+ import com.fongmi.android.tv.utils.Util;
++import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.Trans;
+ import com.google.gson.annotations.SerializedName;
+ 
+@@ -25,8 +27,19 @@ public class Epg {
+     private int width;
+ 
+     public static Epg objectFrom(String str, String key, SimpleDateFormat format) {
++        return objectFrom(str, key, null, format);
++    }
++
++    /**
++     * 支持 JSON（{@code {"epg_data":[...]}}）与 XMLTV 文本两种返回。
++     *
++     * @param date 期望的日期（yyyy-MM-dd），为空时取 XML/JSON 中的日期
++     */
++    public static Epg objectFrom(String str, String key, String date, SimpleDateFormat format) {
++        if (!Json.valid(str)) return EpgParser.getEpg(str, key, date, format.getTimeZone());
+         try {
+             Epg item = App.gson().fromJson(str, Epg.class);
++            if (TextUtils.isEmpty(item.getDate()) && !TextUtils.isEmpty(date)) item.setDate(date);
+             item.setTime(format);
+             item.setKey(key);
+             return item;
+@@ -81,11 +94,14 @@ public class Epg {
+ 
+     private void setTime(SimpleDateFormat format) {
+         setList(new ArrayList<>(new LinkedHashSet<>(getList())));
+-        for (EpgData item : getList()) {
+-            item.setStartTime(Util.format(format, getDate().concat(item.getStart())));
+-            item.setEndTime(Util.format(format, getDate().concat(item.getEnd())));
+-            item.setTitle(Trans.s2t(item.getTitle()));
+-        }
++        for (EpgData item : getList()) setTime(item, format);
++    }
++
++    private void setTime(EpgData item, SimpleDateFormat format) {
++        item.setStartTime(Util.format(format, getDate().concat(item.getStart())));
++        item.setEndTime(Util.format(format, getDate().concat(item.getEnd())));
++        if (item.getStartTime() > 0 && item.getEndTime() > 0 && item.getEndTime() < item.getStartTime()) item.checkDay();
++        item.setTitle(Trans.s2t(item.getTitle()));
+     }
+ 
+     public String getEpg() {
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/EpgData.java b/app/src/main/java/com/fongmi/android/tv/bean/EpgData.java
+index 5cbdd31..359dd1f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/EpgData.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/EpgData.java
+@@ -9,6 +9,7 @@ import com.fongmi.android.tv.utils.ResUtil;
+ import com.google.gson.annotations.SerializedName;
+ 
+ import java.text.SimpleDateFormat;
++import java.util.Calendar;
+ import java.util.Locale;
+ 
+ public class EpgData {
+@@ -77,13 +78,27 @@ public class EpgData {
+     }
+ 
+     public boolean isInRange() {
+-        return getStartTime() <= System.currentTimeMillis() && System.currentTimeMillis() <= getEndTime();
++        return isInRange(System.currentTimeMillis());
++    }
++
++    public boolean isInRange(long now) {
++        return getStartTime() <= now && now < getEndTime();
+     }
+ 
+     public boolean isFuture() {
+         return getStartTime() > System.currentTimeMillis();
+     }
+ 
++    /**
++     * 结束时间早于开始时间（跨午夜节目），把结束时间顺延到次日。
++     */
++    public void checkDay() {
++        Calendar calendar = Calendar.getInstance();
++        calendar.setTimeInMillis(getEndTime());
++        calendar.add(Calendar.DAY_OF_MONTH, 1);
++        setEndTime(calendar.getTimeInMillis());
++    }
++
+     public String format(String group) {
+         String pattern = group.split("\\)")[1].split("\\}")[0];
+         if (group.contains("(b)")) return new SimpleDateFormat(pattern, Locale.getDefault()).format(getStartTime());
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Live.java b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+index 760ba24..d70654d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Live.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+@@ -1,5 +1,6 @@
+ package com.fongmi.android.tv.bean;
+ 
++import android.net.Uri;
+ import android.text.TextUtils;
+ 
+ import androidx.annotation.NonNull;
+@@ -26,6 +27,7 @@ import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.List;
+ import java.util.Map;
++import java.util.TimeZone;
+ 
+ @Entity
+ public class Live {
+@@ -192,6 +194,47 @@ public class Live {
+         this.epg = epg;
+     }
+ 
++    /**
++     * 多个 EPG 地址中以逗号分隔；返回第一个带 {name}/{id}/{date} 等占位符的接口模板地址。
++     */
++    public String getEpgApi() {
++        for (String url : getEpg().split(",")) if (url.contains("{")) return url.trim();
++        return getEpg();
++    }
++
++    /**
++     * 返回所有 XML/GZ 类型的 EPG 地址（多个地址以逗号分隔）。
++     */
++    public List<String> getEpgXml() {
++        List<String> items = new ArrayList<>();
++        for (String epg : getEpg().split(",")) {
++            String url = epg.trim();
++            if (url.isEmpty() || url.contains("{")) continue;
++            if (url.contains("xml") || url.contains("gz")) items.add(url);
++        }
++        return items;
++    }
++
++    /**
++     * EPG 地址中 serverTimeZone= 指定的时区，未指定时用系统默认时区。
++     */
++    public TimeZone getEpgTimeZone() {
++        try {
++            String epg = getEpg();
++            int idx = epg.indexOf("serverTimeZone=");
++            if (idx >= 0) {
++                String value = epg.substring(idx + "serverTimeZone=".length());
++                int end = value.indexOf('&');
++                if (end < 0) end = value.indexOf(',');
++                if (end < 0) end = value.length();
++                value = Uri.decode(value.substring(0, end).trim());
++                if (!value.isEmpty()) return TimeZone.getTimeZone(value);
++            }
++        } catch (Exception ignored) {
++        }
++        return TimeZone.getDefault();
++    }
++
+     public String getUa() {
+         return TextUtils.isEmpty(ua) ? "" : ua;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Tv.java b/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
+index dff8154..fef2240 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
+@@ -6,19 +6,28 @@ import org.simpleframework.xml.Attribute;
+ import org.simpleframework.xml.Element;
+ import org.simpleframework.xml.ElementList;
+ import org.simpleframework.xml.Root;
++import org.simpleframework.xml.Text;
+ 
++import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.List;
+ 
+ @Root(name = "tv", strict = false)
+ public class Tv {
+ 
++    @Attribute(name = "date", required = false)
++    private String date;
++
+     @ElementList(entry = "channel", required = false, inline = true)
+     private List<Channel> channel;
+ 
+     @ElementList(entry = "programme", required = false, inline = true)
+     private List<Programme> programme;
+ 
++    public String getDate() {
++        return TextUtils.isEmpty(date) ? "" : date;
++    }
++
+     public List<Channel> getChannel() {
+         return channel == null ? Collections.emptyList() : channel;
+     }
+@@ -33,15 +42,30 @@ public class Tv {
+         @Attribute(name = "id", required = false)
+         private String id;
+ 
+-        @Element(name = "display-name", required = false)
+-        private String displayName;
++        @Element(name = "icon", required = false)
++        private Icon icon;
++
++        @ElementList(entry = "display-name", required = false, inline = true)
++        private List<DisplayName> displayName;
+ 
+         public String getId() {
+             return TextUtils.isEmpty(id) ? "" : id;
+         }
+ 
+-        public String getDisplayName() {
+-            return TextUtils.isEmpty(displayName) ? "" : displayName;
++        private Icon getIcon() {
++            return icon == null ? new Icon() : icon;
++        }
++
++        public List<DisplayName> getDisplayName() {
++            return displayName == null ? new ArrayList<>() : displayName;
++        }
++
++        public String getSrc() {
++            return getIcon().getSrc();
++        }
++
++        public boolean hasSrc() {
++            return !getIcon().getSrc().isEmpty();
+         }
+     }
+ 
+@@ -57,8 +81,8 @@ public class Tv {
+         @Attribute(name = "channel", required = false)
+         private String channel;
+ 
+-        @Element(name = "title", required = false)
+-        private String title;
++        @ElementList(entry = "title", required = false, inline = true)
++        private List<Title> title;
+ 
+         public String getStart() {
+             return TextUtils.isEmpty(start) ? "" : start;
+@@ -73,7 +97,46 @@ public class Tv {
+         }
+ 
+         public String getTitle() {
+-            return TextUtils.isEmpty(title) ? "" : title;
++            if (title == null) return "";
++            for (Title item : title) {
++                if (item == null) continue;
++                String text = item.getText();
++                if (!text.isEmpty()) return text;
++            }
++            return "";
++        }
++    }
++
++    @Root(name = "title", strict = false)
++    public static class Title {
++
++        @Text(required = false)
++        private String text;
++
++        public String getText() {
++            return TextUtils.isEmpty(text) ? "" : text;
++        }
++    }
++
++    @Root(name = "icon")
++    public static class Icon {
++
++        @Attribute(name = "src", required = false)
++        private String src;
++
++        public String getSrc() {
++            return TextUtils.isEmpty(src) ? "" : src;
++        }
++    }
++
++    @Root(name = "display-name")
++    public static class DisplayName {
++
++        @Text(required = false)
++        private String text;
++
++        public String getText() {
++            return TextUtils.isEmpty(text) ? "" : text;
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+index 8e95824..866675d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+@@ -20,7 +20,7 @@ import com.fongmi.android.tv.player.Source;
+ import com.github.catvod.net.OkHttp;
+ 
+ import java.text.SimpleDateFormat;
+-import java.util.Date;
++import java.util.Calendar;
+ import java.util.Iterator;
+ import java.util.Locale;
+ import java.util.TimeZone;
+@@ -72,10 +72,19 @@ public class LiveViewModel extends ViewModel {
+     }
+ 
+     public void getEpg(Channel item) {
+-        String date = formatDate.format(new Date());
+-        String url = item.getEpg().replace("{date}", date);
+         execute(EPG, () -> {
+-            if (!item.getData().equal(date)) item.setData(Epg.objectFrom(OkHttp.string(url), item.getTvgName(), formatTime));
++            String base = item.getEpg();
++            boolean template = base.contains("{date}");
++            int start = template ? -1 : 0;
++            int end = template ? 1 : 0;
++            for (int i = start; i <= end; i++) {
++                Calendar calendar = Calendar.getInstance();
++                calendar.add(Calendar.DAY_OF_MONTH, i);
++                String date = formatDate.format(calendar.getTime());
++                if (item.hasEpg(date)) continue;
++                String url = base.replace("{date}", date);
++                item.setData(Epg.objectFrom(OkHttp.string(url), item.getTvgName(), date, formatTime));
++            }
+             return item.getData().selected();
+         });
+     }

@@ -1,16 +1,17 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 7 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 8 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
-# 0007 合并上游 java/python 两个 api flavor 为单一通用包 universal），
+# 0007 合并上游 java/python 两个 api flavor 为单一通用包 universal；
+# 0008 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强与直播源解析增强），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
-# 改造范围: 仅 Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
-#           修复 API 21+ 运行期调用），不包含任何功能改进或 UI 改动。
+# 改造范围: Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
+#           修复 API 21+ 运行期调用）+ 使用体验修复（0004-0007）+ 直播 EPG/源解析增强（0008）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -141,6 +142,14 @@ jobs:
           if grep -Eq '^[[:space:]]+(java|python) \{' app/build.gradle; then
             echo "!! 0007 仍存在旧 java/python flavor"; exit 1
           fi
+          # 0008: 多日 EPG/XMLTV 增强 + 直播源解析增强（移植自影视 5.9.x，API 19 可编译）
+          grep -q 'getEpgXml' app/src/main/java/com/fongmi/android/tv/bean/Live.java || { echo "!! 0008 缺少 Live.getEpgXml"; exit 1; }
+          grep -q 'dataList' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0008 缺少 Channel.dataList（多日 EPG）"; exit 1; }
+          grep -q 'XML_TIME' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0008 EpgParser 多日/多格式解析未生效"; exit 1; }
+          grep -q 'TVG_ID' app/src/main/java/com/fongmi/android/tv/api/LiveParser.java || { echo "!! 0008 LiveParser 缺少 tvg-id 解析"; exit 1; }
+          grep -q 'CATCHUP_REPLACE' app/src/main/java/com/fongmi/android/tv/api/LiveParser.java || { echo "!! 0008 LiveParser 缺少 catchup-replace"; exit 1; }
+          grep -q 'forceKey' app/src/main/java/com/fongmi/android/tv/bean/Drm.java || { echo "!! 0008 Drm 缺少 forceKey/header"; exit 1; }
+          grep -q '"replace"' app/src/main/java/com/fongmi/android/tv/bean/Catchup.java || { echo "!! 0008 Catchup 缺少 replace"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -445,6 +454,7 @@ jobs:
           - 0005：修复电视版（leanback）用鼠标/飞鼠/触摸屏点击按钮时第一次只聚焦、第二次才生效的问题
           - 0006：修复电视版列表触摸滑动松手后回弹到原焦点的问题（内置修改版 leanback-grid）
           - 0007：合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal`（2.5.8 已移除 Python 引擎，原两包源码/依赖完全一致）
+          - 0008：移植影视 5.9.x 多日 EPG / XMLTV 解析增强（多天节目、多种时间格式与时区、`tvg-id`/`display-name` 别名匹配、多 XML/GZ、跨午夜节目、接口 JSON/XML 双格式）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey` 等）
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -456,7 +466,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0007` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0008` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

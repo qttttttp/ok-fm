@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 八个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal；不改变播放/解析等核心功能）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -24,8 +24,9 @@
 | `0005-oktv-kitkat-tv-single-click.patch` | 54 | 去掉电视版布局中导致触摸模式首次点击只聚焦的 `focusableInTouchMode="true"`，鼠标/飞鼠/触屏点按钮一次生效 |
 | `0006-oktv-kitkat-tv-touch-scroll.patch` | 22（新增 21） | 内置修改版 leanback-grid 源码，修复电视版列表触摸滑动松开后回弹到原焦点位置 |
 | `0007-oktv-kitkat-single-universal-flavor.patch` | 1 | 合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal` |
+| `0008-oktv-kitkat-epg-live-parser.patch` | 10 | 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强（多天、多时间格式/时区、`tvg-id`/`display-name` 别名、多 XML/GZ、跨午夜、接口 JSON/XML）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey`） |
 
-七个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+八个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -201,7 +202,38 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 九、验证记录（本机实测，2026-12-22）
+## 九、0008：多日 EPG/XMLTV 解析与直播源解析增强（10 个文件）
+
+> 移植自影视（FongMi/TV）5.9.x 的 EPG 与直播源解析改进（A1+A2），按 Android 4.4（API 19）可用的 Java 7 写法改写，不使用 `java.time` / `record` / `List.of` / `stream` / Java 8 集合默认方法。
+
+### 9.1 多日 EPG / XMLTV（A1）
+
+原版 `api/EpgParser.java`（90 行）只解析「当天」：`yyyyMMddHHmmss Z` 单一时间格式、只按 `display-name == tvgName` 匹配、单文件、只保留当天条目，跨午夜节目在次日不显示。
+
+改动后：
+
+- **多日解析**：一次解析 XMLTV 中所有日期节目，按 `yyyy-MM-dd` 分组存入 `Channel.dataList`（`Channel.setData(Epg)` 同日期合并去重）；`Channel.getData()` 返回「今天」视图，自动并入前一天开始、跨午夜仍在播的节目（`start < 今天0点 < end`）并按开始时间排序。leanback/mobile `LiveActivity` 无需改动即可显示当天节目表，且不丢跨午夜内容。
+- **多种时间格式**：`yyyyMMddHHmmss`、`yyyyMMddHHmm`、缺省日/月/年，以及 ` Z` / ` UTC` / ` GMT` / `+08:00` / `+0800` / `-0500` 等时区偏移；无偏移按系统时区解析（`live.getEpg()` 含 `serverTimeZone=` 时按该时区）。
+- **频道匹配**：新增 `Channel.tvgId`（`tvg-id`）；匹配时先用 XMLTV `channel id` 直配 `tvg-id` / `tvg-name` / 频道名，再用 `display-name`（支持多个）匹配；`<icon src>` 在频道无 logo 时补全。
+- **多 XML / gzip / 缓存**：`Live.getEpgXml()` 解析逗号分隔的多个 EPG 地址（`url-tvg` / `x-tvg-url` / `tvg-url`）；按 gzip 魔数识别 `.gz`（不依赖后缀）；缓存文件按 URL md5 命名，当天且 6 小时内有效，缓存损坏自动重下；单个地址失败不影响其他地址。
+- **接口 EPG 兼容 JSON 与 XML**：`LiveViewModel.getEpg` 对含 `{date}` 的 EPG 接口模板拉取「昨天/今天/明天」三天并缓存到 `dataList`（已有日期不重复请求）；`Epg.objectFrom` 在响应不是 JSON 时按 XMLTV 文本解析（`EpgParser.getEpg`）。
+- **其他**：`Tv` 模型支持 `<tv date>`、多个 `display-name`、`<icon src>`、多语言 `title`；`EpgData` 跨午夜结束时间顺延（`checkDay`）；`isInRange` 改为 `start <= now < end` 半开区间。
+
+### 9.2 直播源解析增强（A2）
+
+`api/LiveParser.java` 在保留原逻辑的基础上补齐：
+
+- M3U 属性：`tvg-id`、`tvg-chno`（保留指定频道号，不再被自动编号覆盖）、`http-user-agent`（频道级 UA）、`catchup-replace`、`tvg-url` / `url-tvg`（逗号分隔多个 EPG 地址）；`#EXTM3U` 与 `#EXTINF` 均支持 `catchup` / `catchup-source` / `catchup-replace`。
+- 设置行：`forceKey=`；`#EXTVLCOPT:http-cookie`、`#EXTVLCOPT:http-referrer`；`#KODIPROP:inputstream.adaptive.drm_legacy=type|key`（兼容 `widevine|http://license|Header=..`）；`#KODIPROP:inputstream.adaptive.common_headers`；`#EXTHTTP:` / `header=` 与 `stream_headers` 累加合并而不是覆盖。
+- URL 行与 TXT 每行的 `|` 头信息：支持 `User-Agent=..&Referer=..`、多个 `|` 分段，以及 `drmScheme=` / `drmLicense=` 内联 DRM 头；TXT 多个源以 `#` 分隔时逐个解析（不再把 `|` 头拼进播放地址）。
+- `Catchup`：新增 `replace` 字段（append 回看时先按 `源,目标` 正则替换，替代写死的 `/PLTV/ → /TVOD/`）；`${(b)格式}` / `${(e)格式}` 使用开始/结束时间戳格式化，支持 `|UTC` 后缀、`timestamp` 及 `${utc:..}` / `${utcend:..}` 占位。
+- `Drm`：新增 `forceKey`、`header`；`Drm.get()` 把 header 作为 `setLicenseRequestHeaders`、`forceKey` 作为 `setForceDefaultLicenseUri(true)` 传给 media3（1.4.1 均支持）；旧签名 `Drm.create(key, type)` 保留。
+
+**影响面**：仅直播 EPG / 频道解析与数据 bean；不新增依赖、不改 UI、不改 Room 数据库结构（`Channel` 不是 Room 实体，新增字段只影响配置 JSON 序列化，缺字段按空处理，旧配置兼容）。
+
+---
+
+## 十、验证记录（本机实测，2026-12-22）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -230,6 +262,11 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0007 补丁对 0001→0006 状态 `git apply --check` 并比对 `app/build.gradle`（LF） | 通过，0 reject，与工作树一致 |
 | 0007 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名，一次 Gradle 调用共 9m25s） | 两个任务均 BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`versionName='2.5.8'` |
 | 新 universal APK | `leanback-universal-armeabi_v7a.apk` 82,240,973 B，sha256 `7d4492b040c9de13ac19bab0b2710b59552a4da3ceac6048cb17d5d8ef733864`；`mobile-universal-armeabi_v7a.apk` 35,425,005 B，sha256 `01dc4d8fef6cc03368eeacaf07be54ec43cdd318c9ba98d964fefdc55c97f2a0` |
+| 0008 补丁对 0001→0007 状态 `git apply --check` 并比对 10 个文件（LF） | 通过，0 reject，与工作树一致 |
+| 0008 后 JVM 验证 SimpleXML（`Tv` 新模型）与时间格式解析 | `Tv` 的 `<tv date>`、多 `display-name`、`<icon src>`、多语言 `title` 解析正确；时间解析 11 组用例（`yyyyMMddHHmmss`/缺秒/缺日/缺月/缺年、` +0800`/` -0500`/` UTC`/` +0000`/`Z`、非法输入）全部通过，非法输入返回 null |
+| 0008 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m13s） |
+| 0008 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名，一次 Gradle 调用共 7m24s） | 两个任务均 BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`versionName='2.5.8'` |
+| 0008 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,247,153 B，sha256 `c7c6ed7ceb04f18431016344fc0cf6ea12345a42a6996f5617e7f9a44b59f43d`；`mobile-universal-armeabi_v7a.apk` 35,428,344 B，sha256 `0d6e90eb836710adcfc8fe58af7e5fcb5ba687c4b69c2eefb5d8c52c70a47357` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -237,7 +274,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十、Android 4.4 上的已知边界
+## 十一、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

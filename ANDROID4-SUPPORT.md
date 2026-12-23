@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 四个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；不改变播放/解析等核心功能）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；不改变播放/解析等核心功能）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -21,8 +21,9 @@
 | `0002-oktv-kitkat-api19-source-compat.patch` | 20 | 运行期 API 兼容修复（Java 源码，含新增 1 个类） |
 | `0003-oktv-kitkat-vector-literal-colors.patch` | 79 | vector drawable 中颜色资源引用改为字面量 |
 | `0004-oktv-remove-updater-and-local-file-picker.patch` | 18 | 去掉应用自更新（Updater）；电视版配置对话框增加「选择文件」按钮；本地接口读取适配 Android 17 分区存储（SAF + 所有文件访问权限） |
+| `0005-oktv-kitkat-tv-single-click.patch` | 54 | 去掉电视版布局中导致触摸模式首次点击只聚焦的 `focusableInTouchMode="true"`，鼠标/飞鼠/触屏点按钮一次生效 |
 
-四个补丁按 0001 → 0002 → 0003 → 0004 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+五个补丁按 0001 → 0002 → 0003 → 0004 → 0005 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -150,13 +151,25 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 六、验证记录（本机实测，2026-12-22）
+## 六、0005：电视版按钮单击即生效（54 个布局文件）
+
+**现象**：电视盒子/电视接鼠标、飞鼠或触摸屏时，电视版（leanback）按钮第一次点击只让按钮获得焦点（出现选中态），要再点一次才真正触发；遥控器方向键 + 确定键不受影响。
+
+**原因**：`app/src/leanback/res` 下的布局几乎在所有可点击控件上都写了 `android:focusableInTouchMode="true"`（166 处）。触摸模式下，带该属性的 View 首次点击会被系统用于 `requestFocus()`（`View.onTouchEvent` 的 ACTION_UP 分支里 `focusTaken` 为真时跳过本次 `performClick`），于是第一次只聚焦、第二次才点击。手机版（mobile）布局没有这个属性，所以没有该现象。
+
+**改动**：删除 `app/src/leanback/res` 布局中 162 处 `android:focusableInTouchMode="true"`，保留 `android:focusable="true"`，遥控器 D-pad 焦点导航与选中样式不变；仅保留 `activity_search.xml` 中搜索输入框 `CustomSearchView` 的 1 处（文本输入需要触摸时获得焦点弹出键盘，且 `EditText` 默认即 `focusableInTouchMode=true`）；`adapter_buttons` / `adapter_display` / `adapter_site` 中原有的 3 处 `focusableInTouchMode="false"` 未改动。
+
+**影响面**：仅电视版布局资源；Java 源码、手机版（mobile）、配置对话框逻辑、播放/解析逻辑均未改动。
+
+---
+
+## 七、验证记录（本机实测，2026-12-22）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
 | 验证项 | 结果 |
 |---|---|
-| 四个补丁对上游 commit `2362d684` 依次 `git apply --check` 并逐字节比对（LF） | 全部通过，0 fuzz / 0 reject，与工作树一致 |
+| 补丁 0001–0004 对上游 commit `2362d684` 依次 `git apply --check` 并逐字节比对（LF） | 全部通过，0 fuzz / 0 reject，与工作树一致 |
 | `:app:assembleLeanbackJavaArmeabi_v7aDebug` | BUILD SUCCESSFUL（初版编译 209 tasks） |
 | `:app:assembleMobileJavaArmeabi_v7aDebug` | BUILD SUCCESSFUL（材质手机版编译通过） |
 | `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL；APK 约 79 MB，`minSdkVersion:'19'`，`versionName='2.5.8'` |
@@ -171,6 +184,9 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0004 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease` / `:app:assembleMobileJavaArmeabi_v7aRelease` | BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过 |
 | 新 release APK 检查 | 已无 `Lcom/fongmi/android/tv/Updater;` 类与 `my.t4tv.hz.cz` 字符串；Manifest 含 `MANAGE_EXTERNAL_STORAGE`；`minSdkVersion:'19'`、`versionName:'2.5.8'` |
 | GitHub Actions 首次实跑（`build_log_20`，2026-12-22） | 上游 `git fetch` 检出成功、4 个补丁 `git apply` 成功、结构校验通过、JDK/SDK/`local.properties`（Secrets 签名）均正常；在第一个变体 `:app:assembleLeanbackJavaArmeabi_v7aRelease` 处报 `ci-gradle.sh: line 10: ./gradlew: Permission denied`（退出码 126）——上游 `gradlew` 的 git 权限位是 `100644`，checkout 后无执行位 |
+| 0005 补丁对 0001→0004 状态 `git apply --check` 并比对 171 个 leanback 资源 XML（LF） | 通过，0 reject，与工作树一致 |
+| 0005 后布局检查 | `app/src/leanback/res` 中 `android:focusableInTouchMode="true"` 仅剩 1 处（`activity_search.xml` 的 `CustomSearchView` 输入框）；全部 leanback XML 解析通过 |
+| 0005 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL（1m52s）；`apksigner verify` v1+v2 通过；APK 82,240,620 B，sha256 `e4eab655f6bd3644e0be018545659595698d3d03fe15393bf8bc9b2d41dad318` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -178,7 +194,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 七、Android 4.4 上的已知边界
+## 八、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

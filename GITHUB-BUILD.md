@@ -1,10 +1,10 @@
 # 在 GitHub Actions 构建 OK影视 2.5.8 Android 4.4（KitKat）兼容版
 
-本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与两处使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验并（打标签/指定 `release_tag` 时）发布 APK。
+本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与三处使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验并（打标签/指定 `release_tag` 时）发布 APK。
 
 - 上游：`okcaptain/TV`（应用名 **OK影视**，不是 FongMi/TV）
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`（`versionName 2.5.8` / `versionCode 258`）
-- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储）
+- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效
 - 构建：AGP 8.5.0 + Gradle 8.8 + JDK 17 + Android SDK 35
 
 ---
@@ -18,7 +18,8 @@ ok-tv-build-both.zip
 │   ├── 0001-oktv-kitkat-build-config.patch          # 15 文件  minSdk/依赖/multidex/签名读取/AndroidManifest 放行
 │   ├── 0002-oktv-kitkat-api19-source-compat.patch   # 20 文件  API 21+/Java 9 运行期兼容修复（含新增 1 类）
 │   ├── 0003-oktv-kitkat-vector-literal-colors.patch # 79 文件  vector drawable 颜色引用改字面量
-│   └── 0004-oktv-remove-updater-and-local-file-picker.patch # 18 文件 去掉自更新 + 电视版选文件 + 安卓17存储适配
+│   ├── 0004-oktv-remove-updater-and-local-file-picker.patch # 18 文件 去掉自更新 + 电视版选文件 + 安卓17存储适配
+│   └── 0005-oktv-kitkat-tv-single-click.patch        # 54 文件 电视版布局去掉 focusableInTouchMode，鼠标/触屏单击即生效
 ├── GITHUB-BUILD.md                                  # 本文件
 └── ANDROID4-SUPPORT.md                              # 改造内容、逐项依据、验证记录与已知边界
 ```
@@ -26,7 +27,7 @@ ok-tv-build-both.zip
 补丁仓库体积很小（< 200 KB），不需要把 180 MB 的上游源码/大资源（`x5.tbs.apk`、`go_proxy_video`）放进仓库；工作流每次从上游固定提交拉取，结果可完全复现。
 
 > 如果你希望手动构建：clone `okcaptain/TV` 并检出 `2362d6845f4b91b7846b5cd77f947cd5884e0894`，依次
-> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch`，然后按下方“本地构建”一节执行。
+> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch`，然后按下方“本地构建”一节执行。
 
 ---
 
@@ -35,7 +36,7 @@ ok-tv-build-both.zip
 `build-both.yml` 的 `build` job 共 8 步：
 
 1. 检出本补丁仓库。
-2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 四个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入）。
+2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 五个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处）。
 3. 安装 JDK 17（temurin，Gradle 缓存）。
 4. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
 5. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
@@ -146,6 +147,7 @@ export JAVA_HOME=/path/to/jdk-17
 | 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第七节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
 | 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 申请安装应用/存储等权限**的启发式告警。源码是本仓库公开补丁构建，无恶意行为；正式发布请用自己的 keystore（`KEYSTORE_BASE64` 等 Secrets）签名，避免每次构建 `CN=CI` 临时自签证书；0004 已移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）。仍被拦截时请按机型将安装来源/应用加入信任，或向安全引擎申诉误报 |
 | Android 17 电视版选择本地接口 | 配置对话框已新增「选择文件」按钮：优先调起系统文件选择器（SAF，不必先给存储权限），选完后如仍无法读取 `/sdcard` 原始路径会跳转「所有文件访问权限」页；授权返回后自动加载。Android 4.4–16 沿用 `WRITE_EXTERNAL_STORAGE` 授权即可 |
+| 电视版鼠标/飞鼠/触屏点按钮要两次 | 已由 0005 修复：删除 leanback 布局中 162 处 `android:focusableInTouchMode="true"`（触摸模式下首次点击只 `requestFocus` 不触发 click），仅保留搜索输入框 1 处；遥控器方向键 + 确定键不受影响 |
 | 本地资源包 `spider.jar` 无法加载 | 需保证 `api.json` 与 `spider.jar` 在同一目录且应用可读；Android 11+ 需授予「所有文件访问权限」（Android 17 上旧版存储已失效，必须此权限） |
 | 想构建更多 ABI | Run workflow 时 `abis` 填 `armeabi_v7a,arm64_v8a,x86` |
 | 发布标签报 `must start with v` | `release_tag` 必须 `v` 开头，如 `v1.0.0` |

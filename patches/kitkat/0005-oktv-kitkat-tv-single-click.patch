@@ -1,0 +1,1515 @@
+diff --git a/app/src/leanback/res/layout/activity_search.xml b/app/src/leanback/res/layout/activity_search.xml
+index ff0c2bb..de7b3e3 100644
+--- a/app/src/leanback/res/layout/activity_search.xml
++++ b/app/src/leanback/res/layout/activity_search.xml
+@@ -51,7 +51,6 @@
+             android:layout_height="36dp"
+             android:layout_marginEnd="12dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusLeft="@id/record"
+             android:scaleType="fitCenter"
+             android:src="@drawable/ic_search_mic" />
+diff --git a/app/src/leanback/res/layout/activity_setting.xml b/app/src/leanback/res/layout/activity_setting.xml
+index e3322f7..b7766f3 100644
+--- a/app/src/leanback/res/layout/activity_setting.xml
++++ b/app/src/leanback/res/layout/activity_setting.xml
+@@ -27,7 +27,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -61,7 +60,6 @@
+                 android:layout_marginEnd="16dp"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+                 android:src="@drawable/ic_setting_home" />
+@@ -72,7 +70,6 @@
+                 android:layout_height="wrap_content"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+                 android:src="@drawable/ic_setting_history" />
+@@ -94,7 +91,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -128,7 +124,6 @@
+                 android:layout_marginEnd="16dp"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+                 android:src="@drawable/ic_setting_home" />
+@@ -139,7 +134,6 @@
+                 android:layout_height="wrap_content"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+                 android:src="@drawable/ic_setting_history" />
+@@ -161,7 +155,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/player"
+                 android:orientation="horizontal">
+ 
+@@ -196,7 +189,6 @@
+                 android:layout_marginEnd="16dp"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/player"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+@@ -208,7 +200,6 @@
+                 android:layout_height="wrap_content"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/player"
+                 android:padding="8dp"
+                 android:scaleType="fitCenter"
+@@ -230,7 +221,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -250,7 +240,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -278,7 +267,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -298,7 +286,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -336,7 +323,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -365,7 +351,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -393,7 +378,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -422,7 +406,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -459,7 +442,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -488,7 +470,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+diff --git a/app/src/leanback/res/layout/activity_setting_custom.xml b/app/src/leanback/res/layout/activity_setting_custom.xml
+index f99e033..58fc428 100644
+--- a/app/src/leanback/res/layout/activity_setting_custom.xml
++++ b/app/src/leanback/res/layout/activity_setting_custom.xml
+@@ -26,7 +26,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -55,7 +54,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -93,7 +91,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -122,7 +119,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -162,7 +158,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -191,7 +186,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -229,7 +223,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -249,7 +242,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -278,7 +270,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -307,7 +298,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -344,7 +334,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -373,7 +362,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -411,7 +399,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -440,7 +427,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -479,7 +465,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -508,7 +493,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -544,7 +528,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -574,7 +557,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -612,7 +594,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+@@ -641,7 +622,6 @@
+                 android:layout_weight="1"
+                 android:background="@drawable/selector_item"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:orientation="horizontal">
+ 
+                 <TextView
+diff --git a/app/src/leanback/res/layout/activity_setting_danmu.xml b/app/src/leanback/res/layout/activity_setting_danmu.xml
+index e9d3bb5..3ba8809 100644
+--- a/app/src/leanback/res/layout/activity_setting_danmu.xml
++++ b/app/src/leanback/res/layout/activity_setting_danmu.xml
+@@ -19,7 +19,6 @@
+             android:layout_height="wrap_content"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -48,7 +47,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -77,7 +75,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -115,7 +112,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -153,7 +149,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+diff --git a/app/src/leanback/res/layout/activity_setting_player.xml b/app/src/leanback/res/layout/activity_setting_player.xml
+index a1a0d6e..b2c644e 100644
+--- a/app/src/leanback/res/layout/activity_setting_player.xml
++++ b/app/src/leanback/res/layout/activity_setting_player.xml
+@@ -19,7 +19,6 @@
+             android:layout_height="wrap_content"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -48,7 +47,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -77,7 +75,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -106,7 +103,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -135,7 +131,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -164,7 +159,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -193,7 +187,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -222,7 +215,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -251,7 +243,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -289,7 +280,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+@@ -318,7 +308,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_item"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:orientation="horizontal">
+ 
+             <TextView
+diff --git a/app/src/leanback/res/layout/activity_video.xml b/app/src/leanback/res/layout/activity_video.xml
+index 546c086..e8a832d 100644
+--- a/app/src/leanback/res/layout/activity_video.xml
++++ b/app/src/leanback/res/layout/activity_video.xml
+@@ -16,7 +16,6 @@
+         android:layout_marginBottom="12dp"
+         android:background="@color/black"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:foreground="@drawable/selector_video"
+         android:nextFocusLeft="@id/video"
+         android:nextFocusRight="@id/desc"
+@@ -202,7 +201,6 @@
+             android:background="@drawable/selector_item"
+             android:drawablePadding="6dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:nextFocusDown="@id/flag"
+             android:singleLine="true"
+@@ -219,7 +217,6 @@
+             android:background="@drawable/selector_item"
+             android:drawablePadding="6dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:nextFocusDown="@id/flag"
+             android:singleLine="true"
+@@ -235,7 +232,6 @@
+             android:background="@drawable/selector_item"
+             android:drawablePadding="6dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:nextFocusRight="@id/change1"
+             android:nextFocusDown="@id/flag"
+diff --git a/app/src/leanback/res/layout/adapter_array.xml b/app/src/leanback/res/layout/adapter_array.xml
+index bbff758..b03fbad 100644
+--- a/app/src/leanback/res/layout/adapter_array.xml
++++ b/app/src/leanback/res/layout/adapter_array.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_item"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:textColor="@color/white"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_backup.xml b/app/src/leanback/res/layout/adapter_backup.xml
+index 896a64c..84a96ef 100644
+--- a/app/src/leanback/res/layout/adapter_backup.xml
++++ b/app/src/leanback/res/layout/adapter_backup.xml
+@@ -13,7 +13,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="middle"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/white"
+@@ -27,7 +26,6 @@
+         android:layout_marginStart="12dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:scaleType="fitCenter"
+         android:src="@drawable/ic_setting_delete" />
+diff --git a/app/src/leanback/res/layout/adapter_buttons.xml b/app/src/leanback/res/layout/adapter_buttons.xml
+index 91d01e7..be1b77f 100644
+--- a/app/src/leanback/res/layout/adapter_buttons.xml
++++ b/app/src/leanback/res/layout/adapter_buttons.xml
+@@ -12,7 +12,6 @@
+         android:layout_weight="1"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center_vertical"
+         android:orientation="horizontal">
+         <TextView
+@@ -46,7 +45,6 @@
+         android:layout_marginLeft="10dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:src="@drawable/ic_action_down"  />
+ 
+@@ -57,7 +55,6 @@
+         android:layout_marginLeft="10dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:src="@drawable/ic_action_up"  />
+ 
+diff --git a/app/src/leanback/res/layout/adapter_cache_dir.xml b/app/src/leanback/res/layout/adapter_cache_dir.xml
+index dc351b4..6e707df 100644
+--- a/app/src/leanback/res/layout/adapter_cache_dir.xml
++++ b/app/src/leanback/res/layout/adapter_cache_dir.xml
+@@ -12,7 +12,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="middle"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/white"
+diff --git a/app/src/leanback/res/layout/adapter_channel.xml b/app/src/leanback/res/layout/adapter_channel.xml
+index 37401a3..72a6337 100644
+--- a/app/src/leanback/res/layout/adapter_channel.xml
++++ b/app/src/leanback/res/layout/adapter_channel.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="56dp"
+     android:background="@drawable/selector_channel"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:orientation="horizontal"
+     android:paddingStart="20dp"
+diff --git a/app/src/leanback/res/layout/adapter_config.xml b/app/src/leanback/res/layout/adapter_config.xml
+index eef0b9a..29d3a83 100644
+--- a/app/src/leanback/res/layout/adapter_config.xml
++++ b/app/src/leanback/res/layout/adapter_config.xml
+@@ -13,7 +13,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="middle"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/white"
+@@ -27,7 +26,6 @@
+         android:layout_marginStart="12dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:scaleType="fitCenter"
+         android:src="@drawable/ic_setting_delete" />
+diff --git a/app/src/leanback/res/layout/adapter_display.xml b/app/src/leanback/res/layout/adapter_display.xml
+index ba81855..0b68d65 100644
+--- a/app/src/leanback/res/layout/adapter_display.xml
++++ b/app/src/leanback/res/layout/adapter_display.xml
+@@ -12,7 +12,6 @@
+         android:layout_weight="1"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center_vertical"
+         android:orientation="horizontal">
+         <TextView
+diff --git a/app/src/leanback/res/layout/adapter_doh.xml b/app/src/leanback/res/layout/adapter_doh.xml
+index 35faeb7..e4b3031 100644
+--- a/app/src/leanback/res/layout/adapter_doh.xml
++++ b/app/src/leanback/res/layout/adapter_doh.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="40dp"
+     android:background="@drawable/selector_text"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:singleLine="true"
+     android:textColor="@color/text"
+diff --git a/app/src/leanback/res/layout/adapter_epg_data.xml b/app/src/leanback/res/layout/adapter_epg_data.xml
+index 9bb7bcc..2abf85a 100644
+--- a/app/src/leanback/res/layout/adapter_epg_data.xml
++++ b/app/src/leanback/res/layout/adapter_epg_data.xml
+@@ -6,7 +6,6 @@
+     android:layout_margin="1.5dp"
+     android:background="@drawable/selector_epg"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:orientation="vertical"
+     android:paddingStart="20dp"
+     android:paddingTop="12dp"
+diff --git a/app/src/leanback/res/layout/adapter_episode.xml b/app/src/leanback/res/layout/adapter_episode.xml
+index 42bd7f8..d94c08a 100644
+--- a/app/src/leanback/res/layout/adapter_episode.xml
++++ b/app/src/leanback/res/layout/adapter_episode.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:singleLine="true"
+     android:textColor="@color/text"
+diff --git a/app/src/leanback/res/layout/adapter_filter.xml b/app/src/leanback/res/layout/adapter_filter.xml
+index 9227ec8..184cd53 100644
+--- a/app/src/leanback/res/layout/adapter_filter.xml
++++ b/app/src/leanback/res/layout/adapter_filter.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_item_round"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:textColor="@color/text"
+     android:textSize="16sp"
+     tools:text="全部" />
+\ No newline at end of file
+diff --git a/app/src/leanback/res/layout/adapter_flag.xml b/app/src/leanback/res/layout/adapter_flag.xml
+index cc86983..be8e0f2 100644
+--- a/app/src/leanback/res/layout/adapter_flag.xml
++++ b/app/src/leanback/res/layout/adapter_flag.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_item"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:textColor="@color/text"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_func.xml b/app/src/leanback/res/layout/adapter_func.xml
+index abdfb01..cbf5131 100644
+--- a/app/src/leanback/res/layout/adapter_func.xml
++++ b/app/src/leanback/res/layout/adapter_func.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="100dp"
+     android:background="@drawable/selector_item"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:orientation="vertical">
+ 
+diff --git a/app/src/leanback/res/layout/adapter_func_horizontal.xml b/app/src/leanback/res/layout/adapter_func_horizontal.xml
+index d27d711..293dbff 100644
+--- a/app/src/leanback/res/layout/adapter_func_horizontal.xml
++++ b/app/src/leanback/res/layout/adapter_func_horizontal.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="68dp"
+     android:background="@drawable/selector_item"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:orientation="horizontal">
+ 
+diff --git a/app/src/leanback/res/layout/adapter_group.xml b/app/src/leanback/res/layout/adapter_group.xml
+index 9e70063..dfa6c9d 100644
+--- a/app/src/leanback/res/layout/adapter_group.xml
++++ b/app/src/leanback/res/layout/adapter_group.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="56dp"
+     android:background="@drawable/selector_group"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:orientation="horizontal"
+     android:paddingStart="20dp"
+diff --git a/app/src/leanback/res/layout/adapter_keyboard_icon.xml b/app/src/leanback/res/layout/adapter_keyboard_icon.xml
+index 2fa324c..9a8c581 100644
+--- a/app/src/leanback/res/layout/adapter_keyboard_icon.xml
++++ b/app/src/leanback/res/layout/adapter_keyboard_icon.xml
+@@ -7,5 +7,4 @@
+     android:background="@drawable/selector_keyboard"
+     android:focusable="true"
+     android:scaleType="center"
+-    android:focusableInTouchMode="true"
+     tools:src="@drawable/ic_keyboard_back" />
+\ No newline at end of file
+diff --git a/app/src/leanback/res/layout/adapter_keyboard_text.xml b/app/src/leanback/res/layout/adapter_keyboard_text.xml
+index ecd3e52..a46abbe 100644
+--- a/app/src/leanback/res/layout/adapter_keyboard_text.xml
++++ b/app/src/leanback/res/layout/adapter_keyboard_text.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="40dp"
+     android:background="@drawable/selector_keyboard"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:textColor="@color/white"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_language.xml b/app/src/leanback/res/layout/adapter_language.xml
+index dc351b4..6e707df 100644
+--- a/app/src/leanback/res/layout/adapter_language.xml
++++ b/app/src/leanback/res/layout/adapter_language.xml
+@@ -12,7 +12,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="middle"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/white"
+diff --git a/app/src/leanback/res/layout/adapter_live.xml b/app/src/leanback/res/layout/adapter_live.xml
+index 99a79f2..5e689cc 100644
+--- a/app/src/leanback/res/layout/adapter_live.xml
++++ b/app/src/leanback/res/layout/adapter_live.xml
+@@ -13,7 +13,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="marquee"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/text"
+@@ -27,7 +26,6 @@
+         android:layout_marginStart="12dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:scaleType="fitCenter"
+         android:src="@drawable/ic_live_pass" />
+@@ -39,7 +37,6 @@
+         android:layout_marginStart="12dp"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:scaleType="fitCenter"
+         android:src="@drawable/ic_live_boot" />
+diff --git a/app/src/leanback/res/layout/adapter_menu.xml b/app/src/leanback/res/layout/adapter_menu.xml
+index dc351b4..6e707df 100644
+--- a/app/src/leanback/res/layout/adapter_menu.xml
++++ b/app/src/leanback/res/layout/adapter_menu.xml
+@@ -12,7 +12,6 @@
+         android:background="@drawable/selector_text"
+         android:ellipsize="middle"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:textColor="@color/white"
+diff --git a/app/src/leanback/res/layout/adapter_parse.xml b/app/src/leanback/res/layout/adapter_parse.xml
+index c990008..7f89e57 100644
+--- a/app/src/leanback/res/layout/adapter_parse.xml
++++ b/app/src/leanback/res/layout/adapter_parse.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_text"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:textColor="@color/text"
+     android:textSize="14sp"
+diff --git a/app/src/leanback/res/layout/adapter_part.xml b/app/src/leanback/res/layout/adapter_part.xml
+index c568c6e..586e733 100644
+--- a/app/src/leanback/res/layout/adapter_part.xml
++++ b/app/src/leanback/res/layout/adapter_part.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:singleLine="true"
+     android:textColor="@color/white"
+diff --git a/app/src/leanback/res/layout/adapter_player.xml b/app/src/leanback/res/layout/adapter_player.xml
+index 18e264d..850ba64 100644
+--- a/app/src/leanback/res/layout/adapter_player.xml
++++ b/app/src/leanback/res/layout/adapter_player.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:singleLine="true"
+     android:gravity="center"
+     android:textColor="@color/text"
+diff --git a/app/src/leanback/res/layout/adapter_quality.xml b/app/src/leanback/res/layout/adapter_quality.xml
+index fa189df..b40fc06 100644
+--- a/app/src/leanback/res/layout/adapter_quality.xml
++++ b/app/src/leanback/res/layout/adapter_quality.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:nextFocusUp="@id/flag"
+     android:singleLine="true"
+diff --git a/app/src/leanback/res/layout/adapter_quick.xml b/app/src/leanback/res/layout/adapter_quick.xml
+index 78885a4..0558cc2 100644
+--- a/app/src/leanback/res/layout/adapter_quick.xml
++++ b/app/src/leanback/res/layout/adapter_quick.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_item"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:nextFocusUp="@id/part"
+     android:orientation="vertical">
+ 
+diff --git a/app/src/leanback/res/layout/adapter_search_record.xml b/app/src/leanback/res/layout/adapter_search_record.xml
+index cdd7b41..3a6d545 100644
+--- a/app/src/leanback/res/layout/adapter_search_record.xml
++++ b/app/src/leanback/res/layout/adapter_search_record.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item_round"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:singleLine="true"
+     android:textColor="@color/white"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_search_word.xml b/app/src/leanback/res/layout/adapter_search_word.xml
+index 47e894d..b6700ae 100644
+--- a/app/src/leanback/res/layout/adapter_search_word.xml
++++ b/app/src/leanback/res/layout/adapter_search_word.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item_round"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:singleLine="true"
+     android:textColor="@color/white"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_site.xml b/app/src/leanback/res/layout/adapter_site.xml
+index 1141361..b101875 100644
+--- a/app/src/leanback/res/layout/adapter_site.xml
++++ b/app/src/leanback/res/layout/adapter_site.xml
+@@ -5,7 +5,6 @@
+     android:layout_height="40dp"
+     android:background="@drawable/selector_text"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center_vertical"
+     android:orientation="horizontal">
+ 
+diff --git a/app/src/leanback/res/layout/adapter_track.xml b/app/src/leanback/res/layout/adapter_track.xml
+index 72fe075..505bb60 100644
+--- a/app/src/leanback/res/layout/adapter_track.xml
++++ b/app/src/leanback/res/layout/adapter_track.xml
+@@ -7,7 +7,6 @@
+     android:background="@drawable/selector_item"
+     android:ellipsize="marquee"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:singleLine="true"
+     android:textColor="@color/text"
+     android:textSize="14sp"
+diff --git a/app/src/leanback/res/layout/adapter_type.xml b/app/src/leanback/res/layout/adapter_type.xml
+index bcc8f58..fc0eb40 100644
+--- a/app/src/leanback/res/layout/adapter_type.xml
++++ b/app/src/leanback/res/layout/adapter_type.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/selector_item_round"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:gravity="center"
+     android:textColor="@color/white"
+     android:textSize="16sp"
+diff --git a/app/src/leanback/res/layout/adapter_vod.xml b/app/src/leanback/res/layout/adapter_vod.xml
+index 70c86a0..275d433 100644
+--- a/app/src/leanback/res/layout/adapter_vod.xml
++++ b/app/src/leanback/res/layout/adapter_vod.xml
+@@ -5,7 +5,7 @@
+     android:layout_width="150dp"
+     android:layout_height="200dp"
+     android:focusable="true"
+-    android:focusableInTouchMode="true">
++>
+ 
+     <com.google.android.material.imageview.ShapeableImageView
+         android:id="@+id/image"
+diff --git a/app/src/leanback/res/layout/adapter_vod_list.xml b/app/src/leanback/res/layout/adapter_vod_list.xml
+index c314c77..40b1738 100644
+--- a/app/src/leanback/res/layout/adapter_vod_list.xml
++++ b/app/src/leanback/res/layout/adapter_vod_list.xml
+@@ -6,7 +6,6 @@
+     android:layout_height="wrap_content"
+     android:background="@drawable/shape_vod_list"
+     android:focusable="true"
+-    android:focusableInTouchMode="true"
+     android:foreground="@drawable/selector_vod">
+ 
+     <LinearLayout
+diff --git a/app/src/leanback/res/layout/adapter_vod_oval.xml b/app/src/leanback/res/layout/adapter_vod_oval.xml
+index a2ba508..3fd91f4 100644
+--- a/app/src/leanback/res/layout/adapter_vod_oval.xml
++++ b/app/src/leanback/res/layout/adapter_vod_oval.xml
+@@ -5,7 +5,7 @@
+     android:layout_width="wrap_content"
+     android:layout_height="wrap_content"
+     android:focusable="true"
+-    android:focusableInTouchMode="true">
++>
+ 
+     <com.google.android.material.imageview.ShapeableImageView
+         android:id="@+id/image"
+diff --git a/app/src/leanback/res/layout/adapter_vod_rect.xml b/app/src/leanback/res/layout/adapter_vod_rect.xml
+index 9ddf445..e397206 100644
+--- a/app/src/leanback/res/layout/adapter_vod_rect.xml
++++ b/app/src/leanback/res/layout/adapter_vod_rect.xml
+@@ -5,7 +5,7 @@
+     android:layout_width="150dp"
+     android:layout_height="200dp"
+     android:focusable="true"
+-    android:focusableInTouchMode="true">
++>
+ 
+     <com.google.android.material.imageview.ShapeableImageView
+         android:id="@+id/image"
+diff --git a/app/src/leanback/res/layout/dialog_config.xml b/app/src/leanback/res/layout/dialog_config.xml
+index d01f284..d42e377 100644
+--- a/app/src/leanback/res/layout/dialog_config.xml
++++ b/app/src/leanback/res/layout/dialog_config.xml
+@@ -64,7 +64,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_choose_file"
+@@ -79,7 +78,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/setting_storage"
+@@ -94,7 +92,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_positive"
+@@ -108,7 +105,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_negative"
+diff --git a/app/src/leanback/res/layout/dialog_pass.xml b/app/src/leanback/res/layout/dialog_pass.xml
+index 522aa19..c334e6f 100644
+--- a/app/src/leanback/res/layout/dialog_pass.xml
++++ b/app/src/leanback/res/layout/dialog_pass.xml
+@@ -26,7 +26,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_text"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:gravity="center"
+         android:singleLine="true"
+         android:text="@string/dialog_positive"
+diff --git a/app/src/leanback/res/layout/dialog_player.xml b/app/src/leanback/res/layout/dialog_player.xml
+index 2c7575d..cd9e028 100644
+--- a/app/src/leanback/res/layout/dialog_player.xml
++++ b/app/src/leanback/res/layout/dialog_player.xml
+@@ -30,7 +30,6 @@
+             android:background="@drawable/selector_image"
+             android:padding="4dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:src="@drawable/ic_action_share"
+             android:visibility="visible" />
+ 
+diff --git a/app/src/leanback/res/layout/dialog_proxy.xml b/app/src/leanback/res/layout/dialog_proxy.xml
+index a9a0c54..fc9d53e 100644
+--- a/app/src/leanback/res/layout/dialog_proxy.xml
++++ b/app/src/leanback/res/layout/dialog_proxy.xml
+@@ -58,7 +58,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_positive"
+@@ -72,7 +71,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_negative"
+diff --git a/app/src/leanback/res/layout/dialog_restore.xml b/app/src/leanback/res/layout/dialog_restore.xml
+index 8ba2450..d51b943 100644
+--- a/app/src/leanback/res/layout/dialog_restore.xml
++++ b/app/src/leanback/res/layout/dialog_restore.xml
+@@ -26,7 +26,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:text="@string/dialog_positive"
+             android:textColor="@color/white" />
+@@ -38,7 +37,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:text="@string/dialog_negative"
+             android:textColor="@color/white" />
+diff --git a/app/src/leanback/res/layout/dialog_site.xml b/app/src/leanback/res/layout/dialog_site.xml
+index 14e9ebd..88c86df 100644
+--- a/app/src/leanback/res/layout/dialog_site.xml
++++ b/app/src/leanback/res/layout/dialog_site.xml
+@@ -31,7 +31,6 @@
+             android:layout_height="40dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusUp="@id/search"
+             android:nextFocusDown="@id/change"
+             android:padding="8dp"
+@@ -45,7 +44,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusUp="@id/search"
+             android:nextFocusDown="@id/select"
+             android:padding="8dp"
+@@ -59,7 +57,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusUp="@id/change"
+             android:nextFocusDown="@id/cancel"
+             android:padding="8dp"
+@@ -72,7 +69,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusUp="@id/select"
+             android:nextFocusDown="@id/mode"
+             android:padding="8dp"
+@@ -85,7 +81,6 @@
+             android:layout_marginTop="16dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusUp="@id/none"
+             android:nextFocusDown="@id/mode"
+             android:padding="8dp"
+diff --git a/app/src/leanback/res/layout/dialog_subtitle.xml b/app/src/leanback/res/layout/dialog_subtitle.xml
+index 51725fc..acf0208 100644
+--- a/app/src/leanback/res/layout/dialog_subtitle.xml
++++ b/app/src/leanback/res/layout/dialog_subtitle.xml
+@@ -11,7 +11,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_image"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:layout_marginEnd="8dp"
+         android:src="@drawable/ic_subtitle_large" />
+@@ -22,7 +21,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_image"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:layout_marginEnd="8dp"
+         android:src="@drawable/ic_subtitle_small" />
+@@ -33,7 +31,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_image"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:layout_marginEnd="8dp"
+         android:src="@drawable/ic_subtitle_up" />
+@@ -44,7 +41,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_image"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:layout_marginEnd="8dp"
+         android:src="@drawable/ic_subtitle_down" />
+@@ -55,7 +51,6 @@
+         android:layout_height="wrap_content"
+         android:background="@drawable/selector_image"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:padding="8dp"
+         android:src="@drawable/ic_subtitle_reset" />
+ 
+diff --git a/app/src/leanback/res/layout/dialog_track.xml b/app/src/leanback/res/layout/dialog_track.xml
+index ba6a026..5cfafbf 100644
+--- a/app/src/leanback/res/layout/dialog_track.xml
++++ b/app/src/leanback/res/layout/dialog_track.xml
+@@ -30,7 +30,6 @@
+             android:background="@drawable/selector_image"
+             android:padding="4dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:src="@drawable/ic_action_choose"
+             android:visibility="gone"
+             tools:visibility="visible" />
+@@ -42,7 +41,6 @@
+             android:background="@drawable/selector_image"
+             android:padding="4dp"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:src="@drawable/ic_action_subtitle"
+             android:visibility="gone"
+             tools:visibility="visible" />
+diff --git a/app/src/leanback/res/layout/dialog_ua.xml b/app/src/leanback/res/layout/dialog_ua.xml
+index 018a366..961095d 100644
+--- a/app/src/leanback/res/layout/dialog_ua.xml
++++ b/app/src/leanback/res/layout/dialog_ua.xml
+@@ -58,7 +58,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_positive"
+@@ -72,7 +71,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:singleLine="true"
+             android:text="@string/dialog_negative"
+diff --git a/app/src/leanback/res/layout/dialog_x5webview.xml b/app/src/leanback/res/layout/dialog_x5webview.xml
+index 1d74982..b4bb0fd 100644
+--- a/app/src/leanback/res/layout/dialog_x5webview.xml
++++ b/app/src/leanback/res/layout/dialog_x5webview.xml
+@@ -44,7 +44,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:text="@string/dialog_positive"
+             android:textColor="@color/white" />
+@@ -56,7 +55,6 @@
+             android:layout_weight="1"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:gravity="center"
+             android:text="@string/dialog_negative"
+             android:textColor="@color/white" />
+diff --git a/app/src/leanback/res/layout/view_control_cast.xml b/app/src/leanback/res/layout/view_control_cast.xml
+index ec31325..cfada92 100644
+--- a/app/src/leanback/res/layout/view_control_cast.xml
++++ b/app/src/leanback/res/layout/view_control_cast.xml
+@@ -31,7 +31,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusLeft="@id/video"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+@@ -45,7 +44,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -58,7 +56,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -71,7 +68,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -84,7 +80,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -97,7 +92,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="3"
+                 android:text="@string/play_track_text"
+@@ -113,7 +107,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="1"
+                 android:text="@string/play_track_audio"
+@@ -129,7 +122,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusRight="@id/reset"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="2"
+diff --git a/app/src/leanback/res/layout/view_control_live.xml b/app/src/leanback/res/layout/view_control_live.xml
+index e3fa46e..1532201 100644
+--- a/app/src/leanback/res/layout/view_control_live.xml
++++ b/app/src/leanback/res/layout/view_control_live.xml
+@@ -24,7 +24,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusLeft="@id/change"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+@@ -37,7 +36,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             tools:text="硬解" />
+@@ -49,7 +47,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             android:visibility="gone"
+@@ -63,7 +60,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             tools:text="預設" />
+@@ -75,7 +71,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             tools:text="首頁" />
+@@ -87,7 +82,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             android:visibility="gone"
+@@ -101,7 +95,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:tag="3"
+             android:text="@string/play_track_text"
+             android:textColor="@color/white"
+@@ -116,7 +109,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:tag="1"
+             android:text="@string/play_track_audio"
+             android:textColor="@color/white"
+@@ -131,7 +123,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:tag="2"
+             android:text="@string/play_track_video"
+             android:textColor="@color/white"
+@@ -146,7 +137,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:text="@string/play_invert"
+             android:textColor="@color/text"
+             android:textSize="14sp" />
+@@ -158,7 +148,6 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:text="@string/play_across"
+             android:textColor="@color/text"
+             android:textSize="14sp" />
+@@ -169,7 +158,6 @@
+             android:layout_height="wrap_content"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:focusableInTouchMode="true"
+             android:nextFocusRight="@id/player"
+             android:text="@string/play_change"
+             android:textColor="@color/text"
+diff --git a/app/src/leanback/res/layout/view_control_seek.xml b/app/src/leanback/res/layout/view_control_seek.xml
+index 08fbb0c..3a9e1d2 100644
+--- a/app/src/leanback/res/layout/view_control_seek.xml
++++ b/app/src/leanback/res/layout/view_control_seek.xml
+@@ -23,7 +23,6 @@
+         android:layout_marginEnd="8dp"
+         android:layout_weight="1"
+         android:focusable="true"
+-        android:focusableInTouchMode="true"
+         android:nextFocusLeft="@id/timeBar"
+         android:nextFocusRight="@id/timeBar"
+         android:nextFocusUp="@id/next"
+diff --git a/app/src/leanback/res/layout/view_control_vod.xml b/app/src/leanback/res/layout/view_control_vod.xml
+index 3421da7..05f9e8d 100644
+--- a/app/src/leanback/res/layout/view_control_vod.xml
++++ b/app/src/leanback/res/layout/view_control_vod.xml
+@@ -41,7 +41,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusLeft="@id/loop"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_next"
+@@ -55,7 +54,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_prev"
+                 android:textColor="@color/white"
+@@ -68,7 +66,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_episodes"
+                 android:textColor="@color/white"
+@@ -82,7 +79,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -95,7 +91,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -108,7 +103,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -121,7 +115,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -134,7 +127,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -147,7 +139,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="3"
+                 android:text="@string/play_track_text"
+@@ -163,7 +154,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="1"
+                 android:text="@string/play_track_audio"
+@@ -179,7 +169,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:tag="2"
+                 android:text="@string/play_track_video"
+@@ -195,7 +184,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -208,7 +196,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:textColor="@color/white"
+                 android:textSize="14sp"
+@@ -221,7 +208,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_danmu"
+                 android:textColor="@color/text"
+@@ -233,7 +219,6 @@
+                 android:layout_height="wrap_content"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:focusableInTouchMode="true"
+                 android:nextFocusRight="@id/next"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_loop"

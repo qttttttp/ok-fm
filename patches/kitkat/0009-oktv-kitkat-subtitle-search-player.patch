@@ -1,0 +1,4156 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 4c1539e..4b72e7a 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -51,6 +51,7 @@ import com.fongmi.android.tv.bean.Parse;
+ import com.fongmi.android.tv.bean.Part;
+ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.bean.Site;
++import com.fongmi.android.tv.bean.SkipSegment;
+ import com.fongmi.android.tv.bean.Sub;
+ import com.fongmi.android.tv.bean.Track;
+ import com.fongmi.android.tv.bean.Vod;
+@@ -74,7 +75,9 @@ import com.fongmi.android.tv.ui.custom.CustomMovement;
+ import com.fongmi.android.tv.ui.dialog.DescDialog;
+ import com.fongmi.android.tv.ui.dialog.EpisodeDialog;
+ import com.fongmi.android.tv.ui.dialog.FileChooserDialog;
++import com.fongmi.android.tv.ui.dialog.OffsetDialog;
+ import com.fongmi.android.tv.ui.dialog.PlayerDialog;
++import com.fongmi.android.tv.ui.dialog.SubtitleSearchDialog;
+ import com.fongmi.android.tv.ui.dialog.SubtitleDialog;
+ import com.fongmi.android.tv.ui.dialog.TrackDialog;
+ import com.fongmi.android.tv.ui.presenter.ArrayPresenter;
+@@ -144,6 +147,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private List<String> mBroken;
+     private History mHistory;
+     private Players mPlayers;
++    private List<SkipSegment> mSkipSegments = Collections.emptyList();
+     private boolean background;
+     private boolean fullscreen;
+     private boolean initTrack;
+@@ -347,6 +351,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         setDanmuView();
+         setViewModel();
+         checkCast();
++        mBinding.control.repeat.setActivated(Setting.isRepeatOne());
+         checkId();
+     }
+ 
+@@ -370,6 +375,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         mBinding.control.text.setUpListener(this::onSubtitleClick);
+         mBinding.control.text.setDownListener(this::onSubtitleClick);
+         mBinding.control.loop.setOnClickListener(view -> onLoop());
++        mBinding.control.repeat.setOnClickListener(view -> onRepeat());
+         mBinding.control.danmu.setOnClickListener(view -> onDanmu());
+         mBinding.control.danmu.setUpListener(this::onDanmuAdd);
+         mBinding.control.danmu.setDownListener(this::onDanmuSub);
+@@ -556,6 +562,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         mViewModel.playerContent(getKey(), flag.getFlag(), episode.getUrl());
+         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+         updateHistory(episode, replay);
++        mSkipSegments = Collections.emptyList();
+         mPlayers.clear();
+         mPlayers.stop();
+         showProgress();
+@@ -567,6 +574,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private void setPlayer(Result result) {
+         result.getUrl().set(mQualityAdapter.getPosition());
+         setUseParse(VodConfig.hasParse() && ((result.getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(result.getFlag())) || result.getJx() == 1));
++        mSkipSegments = result.getSkipSegments();
+         mPlayers.start(result, isUseParse(), getSite().isChangeable() ? getSite().getTimeout() : -1);
+         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
+         setQualityVisible(result.getUrl().isMulti());
+@@ -692,7 +700,6 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+             if (length > episodeNameLength) episodeNameLength = length;
+         }
+         int numColumns = 10;
+-        if (episodeNameLength > 40) numColumns = 1;
+         if (episodeNameLength > 30) numColumns = 2;
+         else if (episodeNameLength > 15) numColumns = 3;
+         else if (episodeNameLength > 10) numColumns = 4;
+@@ -744,6 +751,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+ 
+     private void setQualityActivated(Result result) {
+         try {
++            mSkipSegments = result.getSkipSegments();
+             mPlayers.start(result, isUseParse(), getSite().isChangeable() ? getSite().getTimeout() : -1);
+             mBinding.danmaku.hide();
+         } catch (Exception e) {
+@@ -904,6 +912,11 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         mBinding.control.loop.setActivated(!mBinding.control.loop.isActivated());
+     }
+ 
++    private void onRepeat() {
++        Setting.putRepeatOne(!Setting.isRepeatOne());
++        mBinding.control.repeat.setActivated(Setting.isRepeatOne());
++    }
++
+     private void onDanmu() {
+         Setting.putDanmu(!Setting.isDanmu());
+         mBinding.control.danmu.setActivated(Setting.isDanmu());
+@@ -1325,6 +1338,31 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         App.post(() -> SubtitleDialog.create().view(subtitleView).full(isFullscreen()).show(this), 200);
+     }
+ 
++    @Override
++    public void onSubtitleSearchClick() {
++        SubtitleSearchDialog.create().keyword(mHistory.getVodName()).episode(getEpisode().getName()).show(this, new SubtitleSearchDialog.Listener() {
++            @Override
++            public void onSubtitleSelected(Sub sub) {
++                if (!mPlayers.isExo()) {
++                    Notify.show(R.string.subtitle_search_need_exo);
++                    return;
++                }
++                mPlayers.setSub(sub);
++                Notify.show(R.string.subtitle_search_applied);
++            }
++        });
++    }
++
++    @Override
++    public void onOffsetClick() {
++        OffsetDialog.create().listener(new OffsetDialog.Listener() {
++            @Override
++            public void onOffsetChanged() {
++                mPlayers.refreshSubtitle();
++            }
++        }).show(this);
++    }
++
+     @Override
+     public void onTimeChanged() {
+         onTimeChangeDisplaySpeed();
+@@ -1335,7 +1373,35 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         if (mHistory.getEnding() > 0 && duration > 0 && mHistory.getEnding() + position >= duration) {
+             mClock.setCallback(null);
+             checkNext();
++            return;
++        }
++        if (position >= 0 && duration > 0) skipSegment(position, duration);
++    }
++
++    private void skipSegment(long position, long duration) {
++        SkipSegment segment = findSkipSegment(position);
++        if (segment == null) return;
++        if (segment.isEnding() && (segment.isToEnd() || segment.getEnd() >= duration - 1000)) {
++            mClock.setCallback(null);
++            checkNext();
++            return;
++        }
++        long target = segment.isToEnd() ? duration : segment.getEnd();
++        target = Math.min(target, Math.max(0, duration - 500));
++        if (target > position) mPlayers.seekTo(target);
++    }
++
++    private SkipSegment findSkipSegment(long position) {
++        if (mSkipSegments == null || mSkipSegments.isEmpty()) return null;
++        boolean autoOpening = mHistory.getOpening() == 0;
++        boolean autoEnding = mHistory.getEnding() == 0;
++        for (SkipSegment segment : mSkipSegments) {
++            if (segment == null || !segment.isValid() || !segment.contains(position)) continue;
++            if (segment.isMiddle()) return segment;
++            if (segment.isOpening() && autoOpening) return segment;
++            if (segment.isEnding() && autoEnding) return segment;
+         }
++        return null;
+     }
+ 
+     @Subscribe(threadMode = ThreadMode.MAIN)
+@@ -1395,7 +1461,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     }
+ 
+     private void checkEnded() {
+-        if (mBinding.control.loop.isActivated()) {
++        if (Setting.isRepeatOne() || mBinding.control.loop.isActivated()) {
+             onReset(true);
+         } else {
+             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+diff --git a/app/src/leanback/res/drawable/ic_action_offset.xml b/app/src/leanback/res/drawable/ic_action_offset.xml
+new file mode 100644
+index 0000000..6bc40b5
+--- /dev/null
++++ b/app/src/leanback/res/drawable/ic_action_offset.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:tint="@color/white"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M7,6C7,4.34 8.34,3 10,3C11.31,3 12.42,3.84 12.83,5H20V7H12.83C12.42,8.16 11.31,9 10,9C8.34,9 7,7.66 7,6ZM4,5H6V7H4V5ZM10,5C9.45,5 9,5.45 9,6C9,6.55 9.45,7 10,7C10.55,7 11,6.55 11,6C11,5.45 10.55,5 10,5ZM14,12C14,10.34 15.34,9 17,9C18.31,9 19.42,9.84 19.83,11H20V13H19.83C19.42,14.16 18.31,15 17,15C15.34,15 14,13.66 14,12ZM4,11H13V13H4V11ZM17,11C16.45,11 16,11.45 16,12C16,12.55 16.45,13 17,13C17.55,13 18,12.55 18,12C18,11.45 17.55,11 17,11ZM7,18C7,16.34 8.34,15 10,15C11.31,15 12.42,15.84 12.83,17H20V19H12.83C12.42,20.16 11.31,21 10,21C8.34,21 7,19.66 7,18ZM4,17H6V19H4V17ZM10,17C9.45,17 9,17.45 9,18C9,18.55 9.45,19 10,19C10.55,19 11,18.55 11,18C11,17.45 10.55,17 10,17Z" />
++</vector>
+diff --git a/app/src/leanback/res/drawable/ic_action_search.xml b/app/src/leanback/res/drawable/ic_action_search.xml
+new file mode 100644
+index 0000000..50e7402
+--- /dev/null
++++ b/app/src/leanback/res/drawable/ic_action_search.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:tint="#FFFFFF"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
++</vector>
+diff --git a/app/src/leanback/res/layout/adapter_subtitle.xml b/app/src/leanback/res/layout/adapter_subtitle.xml
+new file mode 100644
+index 0000000..5b7b369
+--- /dev/null
++++ b/app/src/leanback/res/layout/adapter_subtitle.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<TextView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:id="@+id/text"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:background="@drawable/selector_item"
++    android:ellipsize="marquee"
++    android:focusable="true"
++    android:singleLine="true"
++    android:textColor="@color/text"
++    android:textSize="14sp"
++    tools:text="Subtitle.srt - zh" />
+diff --git a/app/src/leanback/res/layout/dialog_offset.xml b/app/src/leanback/res/layout/dialog_offset.xml
+new file mode 100644
+index 0000000..8c36049
+--- /dev/null
++++ b/app/src/leanback/res/layout/dialog_offset.xml
+@@ -0,0 +1,108 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/offset_setting"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++    <TextView
++        android:id="@+id/textLabel"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="16dp"
++        android:text="@string/offset_text"
++        android:textColor="@color/white_60"
++        android:textSize="13sp" />
++
++    <TextView
++        android:id="@+id/textValue"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:gravity="center"
++        android:textColor="@color/white"
++        android:textSize="26sp"
++        tools:text="+0 ms" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:gravity="center"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/minus"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="-0.1s"
++            android:textColor="@color/white"
++            android:textSize="15sp" />
++
++        <TextView
++            android:id="@+id/plus"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="+0.1s"
++            android:textColor="@color/white"
++            android:textSize="15sp" />
++
++        <TextView
++            android:id="@+id/reset"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="@string/offset_reset"
++            android:textColor="@color/white"
++            android:textSize="15sp" />
++
++    </LinearLayout>
++
++    <TextView
++        android:id="@+id/hint"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:text="@string/offset_audio_unsupported"
++        android:textColor="@color/white_60"
++        android:textSize="12sp" />
++
++    <TextView
++        android:id="@+id/close"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="@drawable/selector_text"
++        android:focusable="true"
++        android:gravity="center"
++        android:padding="10dp"
++        android:text="@string/offset_confirm"
++        android:textColor="@color/white"
++        android:textSize="15sp" />
++
++</LinearLayout>
+diff --git a/app/src/leanback/res/layout/dialog_subtitle.xml b/app/src/leanback/res/layout/dialog_subtitle.xml
+index acf0208..8f88f45 100644
+--- a/app/src/leanback/res/layout/dialog_subtitle.xml
++++ b/app/src/leanback/res/layout/dialog_subtitle.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="wrap_content"
+     android:layout_height="wrap_content"
+     android:orientation="horizontal"
+@@ -54,4 +55,19 @@
+         android:padding="8dp"
+         android:src="@drawable/ic_subtitle_reset" />
+ 
++
++    <TextView
++        android:id="@+id/percent"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_gravity="center_vertical"
++        android:gravity="center"
++        android:minWidth="52dp"
++        android:paddingStart="4dp"
++        android:paddingEnd="4dp"
++        android:focusable="false"
++        android:textColor="@color/white"
++        android:textSize="14sp"
++        tools:text="100%" />
++
+ </LinearLayout>
+\ No newline at end of file
+diff --git a/app/src/leanback/res/layout/dialog_subtitle_search.xml b/app/src/leanback/res/layout/dialog_subtitle_search.xml
+new file mode 100644
+index 0000000..a689ebd
+--- /dev/null
++++ b/app/src/leanback/res/layout/dialog_subtitle_search.xml
+@@ -0,0 +1,118 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/subtitle_search"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++    <EditText
++        android:id="@+id/keyword"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:hint="@string/subtitle_search_keyword"
++        android:imeOptions="actionSearch"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textColor="@color/white"
++        android:textColorHint="@color/white_50"
++        android:textSize="15sp" />
++
++    <EditText
++        android:id="@+id/episode"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:hint="@string/subtitle_search_episode"
++        android:imeOptions="actionSearch"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textColor="@color/white"
++        android:textColorHint="@color/white_50"
++        android:textSize="15sp" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/source"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_source_all"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/services"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_services"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/search"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_action"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++    </LinearLayout>
++
++    <ProgressBar
++        android:id="@+id/progress"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_gravity="center"
++        android:layout_marginTop="8dp"
++        android:visibility="gone" />
++
++    <TextView
++        android:id="@+id/status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:gravity="center"
++        android:textColor="@color/white_60"
++        android:textSize="13sp" />
++
++    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
++        android:id="@+id/recycler"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:clipChildren="false"
++        android:clipToPadding="false"
++        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
++        app:maxHeight="240dp"
++        tools:listitem="@layout/adapter_subtitle" />
++
++</LinearLayout>
+diff --git a/app/src/leanback/res/layout/dialog_subtitle_services.xml b/app/src/leanback/res/layout/dialog_subtitle_services.xml
+new file mode 100644
+index 0000000..aec8deb
+--- /dev/null
++++ b/app/src/leanback/res/layout/dialog_subtitle_services.xml
+@@ -0,0 +1,42 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/subtitle_service_title"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++    <ScrollView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp">
++
++        <LinearLayout
++            android:id="@+id/container"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical" />
++
++    </ScrollView>
++
++    <TextView
++        android:id="@+id/save"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="@drawable/selector_text"
++        android:focusable="true"
++        android:gravity="center"
++        android:padding="10dp"
++        android:text="@string/subtitle_service_save"
++        android:textColor="@color/white"
++        android:textSize="15sp" />
++
++</LinearLayout>
+diff --git a/app/src/leanback/res/layout/dialog_track.xml b/app/src/leanback/res/layout/dialog_track.xml
+index 5cfafbf..6f55284 100644
+--- a/app/src/leanback/res/layout/dialog_track.xml
++++ b/app/src/leanback/res/layout/dialog_track.xml
+@@ -22,6 +22,30 @@
+             android:textSize="16sp"
+             tools:text="選擇字幕" />
+ 
++        <ImageView
++            android:id="@+id/search"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="@drawable/selector_image"
++            android:focusable="true"
++            android:padding="4dp"
++            android:src="@drawable/ic_action_search"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
++        <ImageView
++            android:id="@+id/offset"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="@drawable/selector_image"
++            android:focusable="true"
++            android:padding="4dp"
++            android:src="@drawable/ic_action_offset"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
+         <ImageView
+             android:id="@+id/choose"
+             android:layout_width="wrap_content"
+diff --git a/app/src/leanback/res/layout/item_subtitle_service.xml b/app/src/leanback/res/layout/item_subtitle_service.xml
+new file mode 100644
+index 0000000..1b19662
+--- /dev/null
++++ b/app/src/leanback/res/layout/item_subtitle_service.xml
+@@ -0,0 +1,32 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:gravity="center_vertical"
++    android:orientation="horizontal"
++    android:paddingTop="4dp"
++    android:paddingBottom="4dp">
++
++    <CheckBox
++        android:id="@+id/check"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:focusable="true"
++        android:textColor="@color/white"
++        android:textSize="15sp" />
++
++    <EditText
++        android:id="@+id/token"
++        android:layout_width="0dp"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="8dp"
++        android:layout_weight="1"
++        android:hint="@string/subtitle_service_token_hint"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textColor="@color/white"
++        android:textColorHint="@color/white_50"
++        android:textSize="13sp" />
++
++</LinearLayout>
+diff --git a/app/src/leanback/res/layout/view_control_vod.xml b/app/src/leanback/res/layout/view_control_vod.xml
+index 05f9e8d..5fcc568 100644
+--- a/app/src/leanback/res/layout/view_control_vod.xml
++++ b/app/src/leanback/res/layout/view_control_vod.xml
+@@ -217,14 +217,27 @@
+                 android:id="@+id/loop"
+                 android:layout_width="wrap_content"
+                 android:layout_height="wrap_content"
++                android:layout_marginEnd="12dp"
+                 android:background="@drawable/selector_text"
+                 android:focusable="true"
+-                android:nextFocusRight="@id/next"
++                android:nextFocusRight="@id/repeat"
+                 android:nextFocusDown="@id/timeBar"
+                 android:text="@string/play_loop"
+                 android:textColor="@color/text"
+                 android:textSize="14sp" />
+ 
++            <TextView
++                android:id="@+id/repeat"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:background="@drawable/selector_text"
++                android:focusable="true"
++                android:nextFocusRight="@id/next"
++                android:nextFocusDown="@id/timeBar"
++                android:text="@string/play_repeat"
++                android:textColor="@color/text"
++                android:textSize="14sp" />
++
+         </LinearLayout>
+     </HorizontalScrollView>
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index 322148c..63e0aba 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -347,6 +347,37 @@ public class Setting {
+         Prefers.put("subtitle_bottom_padding", value);
+     }
+ 
++    public static final float MIN_SUBTITLE_SCALE = 0.5f;
++    public static final float MAX_SUBTITLE_SCALE = 4.0f;
++
++    public static float getSubtitleScale() {
++        float value = Prefers.getFloat("subtitle_scale", 1.0f);
++        return Math.max(MIN_SUBTITLE_SCALE, Math.min(MAX_SUBTITLE_SCALE, value));
++    }
++
++    public static void putSubtitleScale(float value) {
++        Prefers.put("subtitle_scale", Math.max(MIN_SUBTITLE_SCALE, Math.min(MAX_SUBTITLE_SCALE, value)));
++    }
++
++    public static final int MAX_TEXT_OFFSET_MS = 10000;
++
++    public static int getTextOffsetMs() {
++        int value = Prefers.getInt("subtitle_text_offset_ms");
++        return Math.max(-MAX_TEXT_OFFSET_MS, Math.min(MAX_TEXT_OFFSET_MS, value));
++    }
++
++    public static void putTextOffsetMs(int value) {
++        Prefers.put("subtitle_text_offset_ms", Math.max(-MAX_TEXT_OFFSET_MS, Math.min(MAX_TEXT_OFFSET_MS, value)));
++    }
++
++    public static boolean isRepeatOne() {
++        return Prefers.getBoolean("play_repeat_one");
++    }
++
++    public static void putRepeatOne(boolean repeat) {
++        Prefers.put("play_repeat_one", repeat);
++    }
++
+     public static float getThumbnail() {
+         return 0.3f * getQuality() + 0.4f;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/AssrtSource.java b/app/src/main/java/com/fongmi/android/tv/api/AssrtSource.java
+new file mode 100644
+index 0000000..ff5d7d6
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/AssrtSource.java
+@@ -0,0 +1,209 @@
++package com.fongmi.android.tv.api;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.bean.AssrtResponse;
++import com.fongmi.android.tv.bean.SubtitleSearchItem;
++import com.fongmi.android.tv.bean.SubtitleSearchPage;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Option;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.SubtitleArchive;
++import com.github.catvod.utils.Json;
++import com.github.catvod.utils.Trans;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParser;
++
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.regex.Pattern;
++
++import okhttp3.HttpUrl;
++import okhttp3.Request;
++import okhttp3.Response;
++
++final class AssrtSource {
++
++    private static final int PAGE_SIZE = 15;
++    private static final String BACKUP_HOST = "api.makedie.me";
++    private static final Pattern HTML_DOCUMENT = Pattern.compile("\\s*<(?:!doctype\\s+html|html)(?=[\\s>])", Pattern.CASE_INSENSITIVE);
++
++    private static final HttpUrl SEARCH = HttpUrl.get("https://api.assrt.net/v1/sub/search");
++    private static final HttpUrl DETAIL = HttpUrl.get("https://api.assrt.net/v1/sub/detail");
++
++    private AssrtSource() {
++    }
++
++    static List<SubtitleRequest<SubtitleSearchPage>> search(Option option, String keyword, final int pos) {
++        if (!hasCredentials(option)) return Collections.emptyList();
++        HttpUrl url = SEARCH.newBuilder().addQueryParameter("q", Trans.t2s(false, keyword))
++                .addQueryParameter("cnt", String.valueOf(PAGE_SIZE)).addQueryParameter("pos", String.valueOf(pos))
++                .addQueryParameter("filelist", "1").build();
++        return requests(option, url, new SubtitleRequest.Parser<SubtitleSearchPage>() {
++            @Override
++            public SubtitleSearchPage parse(Response response) throws IOException {
++                return parseSearch(response, pos);
++            }
++        });
++    }
++
++    static List<SubtitleRequest<List<SubtitleSearchItem>>> detail(Option option, final int subtitleId) {
++        if (!hasCredentials(option)) return Collections.emptyList();
++        HttpUrl url = DETAIL.newBuilder().addQueryParameter("id", String.valueOf(subtitleId)).build();
++        return requests(option, url, new SubtitleRequest.Parser<List<SubtitleSearchItem>>() {
++            @Override
++            public List<SubtitleSearchItem> parse(Response response) throws IOException {
++                return parseDetail(response, subtitleId);
++            }
++        });
++    }
++
++    private static <T> List<SubtitleRequest<T>> requests(Option option, HttpUrl url, SubtitleRequest.Parser<T> parser) {
++        List<SubtitleRequest<T>> list = new ArrayList<>();
++        if (!hasCredentials(option)) return list;
++        Request primary = new Request.Builder().url(url).header("Authorization", "Bearer " + option.token()).build();
++        Request backup = primary.newBuilder().url(url.newBuilder().host(BACKUP_HOST).build()).build();
++        list.add(new SubtitleRequest<>(primary, parser));
++        list.add(new SubtitleRequest<>(backup, parser));
++        return list;
++    }
++
++    static boolean hasCredentials(Option option) {
++        return option != null && option.service() == Service.ASSRT && !option.token().trim().isEmpty();
++    }
++
++    private static SubtitleSearchPage parseSearch(Response response, int pos) throws IOException {
++        JsonObject root = readResult(response);
++        JsonElement rows = subtitleRows(root);
++        int count = rows != null && rows.isJsonArray() ? rows.getAsJsonArray().size() : 0;
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        for (AssrtResponse.Subtitle subtitle : AssrtResponse.from(root).getSubtitles()) {
++            SubtitleSearchItem item = searchItem(subtitle);
++            if (item != null) items.add(item);
++        }
++        return SubtitleSearchPage.from(items, count >= PAGE_SIZE ? pos + count : 0);
++    }
++
++    private static List<SubtitleSearchItem> parseDetail(Response response, int subtitleId) throws IOException {
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        for (AssrtResponse.Subtitle subtitle : AssrtResponse.from(readResult(response)).getSubtitles()) {
++            if (subtitle.getId() == subtitleId) addDetailItems(items, subtitle);
++        }
++        return items;
++    }
++
++    private static JsonObject readResult(Response response) throws IOException {
++        SubtitleRequest.checkResponse(response);
++        String body = response.body().string();
++        if (body.isEmpty()) throw new IOException(ResUtil.getString(R.string.error_empty));
++        JsonObject root = readObject(body);
++        if (root == null && isHtmlDocument(body)) throw new IOException("Unexpected HTML from ASSRT API");
++        Integer status = apiStatus(root);
++        if (status != null && status != 0) throw new IOException(apiMessage(root, status));
++        JsonElement rows = status == null ? null : subtitleRows(root);
++        if (rows == null || (!rows.isJsonArray() && !rows.isJsonObject())) throw new IOException("Invalid ASSRT response");
++        return root;
++    }
++
++    private static boolean isHtmlDocument(String text) {
++        return HTML_DOCUMENT.matcher(text).lookingAt();
++    }
++
++    private static JsonObject readObject(String text) {
++        try {
++            JsonElement value = JsonParser.parseString(text);
++            return value.isJsonObject() ? value.getAsJsonObject() : null;
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static Integer apiStatus(JsonObject root) {
++        if (root == null) return null;
++        try {
++            return Integer.valueOf(Json.safeString(root, "status"));
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static String apiMessage(JsonObject root, int status) {
++        return first(Json.safeString(root, "errmsg"), Json.safeString(root, "message"), String.valueOf(status));
++    }
++
++    private static JsonElement subtitleRows(JsonObject root) {
++        if (root == null) return null;
++        JsonElement sub = root.get("sub");
++        return sub == null || !sub.isJsonObject() ? null : sub.getAsJsonObject().get("subs");
++    }
++
++    private static SubtitleSearchItem searchItem(AssrtResponse.Subtitle subtitle) {
++        int id = subtitle.getId();
++        if (id <= 0 || !hasSearchFiles(subtitle)) return null;
++        String name = first(subtitle.getNativeName(), subtitle.getTitle(), subtitle.getFileName(), subtitle.getVideoName());
++        return SubtitleSearchItem.result(Service.ASSRT, id, name, "", subtitle.getLanguage());
++    }
++
++    private static void addDetailItems(List<SubtitleSearchItem> items, AssrtResponse.Subtitle subtitle) {
++        String name = first(subtitle.getFileName(), subtitle.getNativeName(), subtitle.getTitle(), subtitle.getVideoName());
++        for (AssrtResponse.SubtitleFile file : subtitle.getFiles()) {
++            if (TextUtils.isEmpty(file.getUrl())) continue;
++            addDetailItem(items, subtitle, first(file.getName(), name), file.getUrl());
++        }
++        String url = subtitle.getUrl();
++        if (items.isEmpty() || SubtitleArchive.isZip(name, url)) addDetailItem(items, subtitle, name, url);
++    }
++
++    private static void addDetailItem(List<SubtitleSearchItem> items, AssrtResponse.Subtitle subtitle, String name, String url) {
++        HttpUrl download = downloadUrl(HttpUrl.parse(url));
++        if (download == null || subtitleId(download) != subtitle.getId() || !SubtitleArchive.isSupported(name, url)) return;
++        items.add(SubtitleSearchItem.result(Service.ASSRT, subtitle.getId(), name, url, subtitle.getLanguage()));
++    }
++
++    private static boolean hasSearchFiles(AssrtResponse.Subtitle subtitle) {
++        if (!subtitle.hasFileList()) return true;
++        for (AssrtResponse.SubtitleFile file : subtitle.getFiles()) if (SubtitleArchive.isSupported(file.getName(), "")) return true;
++        return false;
++    }
++
++    private static String first(String... values) {
++        for (String value : values) if (!TextUtils.isEmpty(value)) return value;
++        return "";
++    }
++
++    // --- ASSRT download URL validation (ports the subset of AssrtDownloadSource we need) ---
++
++    static HttpUrl downloadUrl(HttpUrl url) {
++        if (url == null || url.port() != HttpUrl.defaultPort(url.scheme()) || !url.username().isEmpty() || !url.password().isEmpty() || subtitleId(url) == 0) return null;
++        String host = url.host();
++        if (!"file0.assrt.net".equals(host) && !"file1.assrt.net".equals(host)) return null;
++        if (!isPackage(url) && !isArchiveMember(url)) return null;
++        return url.newBuilder().scheme("https").port(443).build();
++    }
++
++    private static int subtitleId(HttpUrl url) {
++        if (url.pathSize() < 2) return 0;
++        try {
++            int id = Integer.parseInt(url.pathSegments().get(1));
++            return id > 0 ? id : 0;
++        } catch (Exception e) {
++            return 0;
++        }
++    }
++
++    private static boolean isPackage(HttpUrl url) {
++        return url.pathSize() == 3 && url.pathSegments().get(0).equals("download") && !filename(url).isEmpty();
++    }
++
++    private static boolean isArchiveMember(HttpUrl url) {
++        return url.pathSize() == 5 && url.pathSegments().get(0).equals("onthefly") && !filename(url).isEmpty();
++    }
++
++    static String filename(HttpUrl url) {
++        return url.pathSegments().get(url.pathSize() - 1);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/SubtitleApi.java b/app/src/main/java/com/fongmi/android/tv/api/SubtitleApi.java
+new file mode 100644
+index 0000000..604a2cf
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/SubtitleApi.java
+@@ -0,0 +1,349 @@
++package com.fongmi.android.tv.api;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.bean.SubtitleSearchItem;
++import com.fongmi.android.tv.bean.SubtitleSearchPage;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Option;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.SubtitleArchive;
++import com.github.catvod.net.OkHttp;
++
++import java.io.File;
++import java.io.IOException;
++import java.io.InterruptedIOException;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.EnumMap;
++import java.util.EnumSet;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import okhttp3.Call;
++import okhttp3.HttpUrl;
++import okhttp3.Request;
++import okhttp3.Response;
++
++public final class SubtitleApi {
++
++    private static final int LOOKUP_TIMEOUT_MS = 8 * 1000;
++    private static final int DOWNLOAD_TIMEOUT_MS = 20 * 1000;
++
++    public interface Callback<T> {
++
++        void onSuccess(T value);
++
++        void onError(Exception e);
++    }
++
++    public static final class SearchResult {
++
++        private final List<SubtitleSearchItem> items;
++        private final Map<Service, Integer> offsets;
++        private final List<Service> failedSources;
++
++        SearchResult(List<SubtitleSearchItem> items, Map<Service, Integer> offsets, List<Service> failedSources) {
++            this.items = items;
++            this.offsets = offsets;
++            this.failedSources = failedSources;
++        }
++
++        static SearchResult empty() {
++            return new SearchResult(Collections.<SubtitleSearchItem>emptyList(), Collections.<Service, Integer>emptyMap(), Collections.<Service>emptyList());
++        }
++
++        public List<SubtitleSearchItem> getItems() {
++            return items;
++        }
++
++        public Map<Service, Integer> getOffsets() {
++            return offsets;
++        }
++
++        public List<Service> getFailedSources() {
++            return failedSources;
++        }
++    }
++
++    private final AtomicInteger requestId = new AtomicInteger();
++    private final List<Call> calls = Collections.synchronizedList(new ArrayList<Call>());
++
++    public SubtitleApi() {
++    }
++
++    public void cancel() {
++        requestId.incrementAndGet();
++        synchronized (calls) {
++            for (Call call : calls) call.cancel();
++            calls.clear();
++        }
++    }
++
++    public void search(List<Option> options, SubtitleQuery query, Map<Service, Integer> offsets, final Callback<SearchResult> callback) {
++        final int id = begin();
++        final List<Option> sources = new ArrayList<>();
++        for (Option option : options) {
++            if (option.service() == Service.ASSRT && !AssrtSource.hasCredentials(option)) continue;
++            if (!offsets.isEmpty() && !offsets.containsKey(option.service())) continue;
++            sources.add(option);
++        }
++        if (sources.isEmpty()) {
++            callback.onSuccess(SearchResult.empty());
++            return;
++        }
++        final SearchBatch batch = new SearchBatch(sources, callback);
++        for (final Option option : sources) {
++            Service service = option.service();
++            int pos = offsets.containsKey(service) ? offsets.get(service) : 0;
++            switch (service) {
++                case ASSRT:
++                    searchAssrt(id, option, query, pos, batch);
++                    break;
++                case SHOOTER:
++                    enqueuePage(id, SubtitleServiceSource.shooterSearch(query.getTitle()), Service.SHOOTER, batch);
++                    break;
++                case XUNLEI:
++                    enqueuePage(id, SubtitleServiceSource.xunleiSearch(query), Service.XUNLEI, batch);
++                    break;
++                case SUBTITLEDB:
++                    enqueuePage(id, SubtitleServiceSource.subtitleDbSearch(query, pos, ""), Service.SUBTITLEDB, batch);
++                    break;
++            }
++        }
++    }
++
++    private void enqueuePage(int id, SubtitleRequest<SubtitleSearchPage> request, final Service service, final SearchBatch batch) {
++        enqueue(id, request, new Callback<SubtitleSearchPage>() {
++            @Override
++            public void onSuccess(SubtitleSearchPage page) {
++                batch.onPage(service, page);
++            }
++
++            @Override
++            public void onError(Exception e) {
++                batch.onError(service);
++            }
++        });
++    }
++
++    private void searchAssrt(int id, Option option, SubtitleQuery query, int pos, final SearchBatch batch) {
++        List<SubtitleRequest<SubtitleSearchPage>> requests = AssrtSource.search(option, query.getTitle(), pos);
++        if (requests.isEmpty()) {
++            batch.onError(Service.ASSRT);
++            return;
++        }
++        enqueueAssrt(id, requests, 0, new Callback<SubtitleSearchPage>() {
++            @Override
++            public void onSuccess(SubtitleSearchPage page) {
++                batch.onPage(Service.ASSRT, page);
++            }
++
++            @Override
++            public void onError(Exception e) {
++                batch.onError(Service.ASSRT);
++            }
++        });
++    }
++
++    public void detail(final Option option, final int subtitleId, final Callback<List<SubtitleSearchItem>> callback) {
++        final int id = begin();
++        if (!AssrtSource.hasCredentials(option)) {
++            callback.onError(new IOException("ASSRT API credentials unavailable"));
++            return;
++        }
++        List<SubtitleRequest<List<SubtitleSearchItem>>> requests = AssrtSource.detail(option, subtitleId);
++        if (requests.isEmpty()) {
++            callback.onError(new IOException("ASSRT API credentials unavailable"));
++            return;
++        }
++        enqueueAssrt(id, requests, 0, new Callback<List<SubtitleSearchItem>>() {
++            @Override
++            public void onSuccess(List<SubtitleSearchItem> files) {
++                if (files.isEmpty()) callback.onError(new IOException(ResUtil.getString(R.string.subtitle_search_detail_empty)));
++                else callback.onSuccess(files);
++            }
++
++            @Override
++            public void onError(Exception e) {
++                callback.onError(e);
++            }
++        });
++    }
++
++    public void loadSubtitle(final Option option, final SubtitleSearchItem item, final Callback<List<SubtitleSearchItem>> callback) {
++        final int id = begin();
++        App.execute(new Runnable() {
++            @Override
++            public void run() {
++                try {
++                    List<SubtitleSearchItem> items = loadSubtitleSync(id, option, item);
++                    deliverSuccess(id, callback, items);
++                } catch (Exception e) {
++                    deliverError(id, callback, e);
++                }
++            }
++        });
++    }
++
++    private List<SubtitleSearchItem> loadSubtitleSync(final int id, Option option, SubtitleSearchItem item) throws IOException {
++        checkCanceled(id);
++        String url = item.getUrl();
++        HttpUrl parsed = HttpUrl.parse(url);
++        if (parsed == null) throw new IOException("Invalid subtitle URL");
++        String scheme = parsed.scheme();
++        if (!"http".equals(scheme) && !"https".equals(scheme)) throw new IOException("Invalid subtitle URL");
++        Request.Builder builder = new Request.Builder().url(parsed);
++        if (item.getService() == Service.ASSRT) {
++            if (!AssrtSource.hasCredentials(option)) throw new IOException("ASSRT API credentials unavailable");
++            HttpUrl download = AssrtSource.downloadUrl(parsed);
++            if (download == null) throw new IOException("Invalid ASSRT download URL");
++            builder.url(download);
++            String host = download.host();
++            if ("api.assrt.net".equals(host) || "api.makedie.me".equals(host)) builder.header("Authorization", "Bearer " + option.token());
++        }
++        SubtitleArchive.Cancel cancel = new SubtitleArchive.Cancel() {
++            @Override
++            public boolean isCanceled() {
++                return id != requestId.get();
++            }
++        };
++        File file = SubtitleArchive.download(builder.build(), item.getName(), item.getUrl(), cancel);
++        checkCanceled(id);
++        if (item.isZip()) {
++            List<File> files = SubtitleArchive.unzip(file, item.getUrl(), cancel);
++            List<SubtitleSearchItem> items = SubtitleSearchItem.fromFiles(files, item.getLang());
++            if (items.isEmpty()) throw new IOException(ResUtil.getString(R.string.subtitle_search_detail_empty));
++            return items;
++        }
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        items.add(SubtitleSearchItem.from(item.getId(), item.getName(), file.getAbsolutePath(), item.getLang()));
++        return items;
++    }
++
++    private void checkCanceled(int id) throws IOException {
++        if (id != requestId.get()) throw new InterruptedIOException();
++    }
++
++    private int begin() {
++        cancel();
++        return requestId.get();
++    }
++
++    private <T> void enqueue(final int id, SubtitleRequest<T> request, final Callback<T> callback) {
++        enqueueRaw(id, request.request, LOOKUP_TIMEOUT_MS, request.parser, callback);
++    }
++
++    private <T> void enqueueRaw(final int id, Request request, int timeoutMs, final SubtitleRequest.Parser<T> parser, final Callback<T> callback) {
++        final Call call = OkHttp.client(timeoutMs).newCall(request);
++        calls.add(call);
++        call.enqueue(new okhttp3.Callback() {
++            @Override
++            public void onFailure(Call c, IOException e) {
++                calls.remove(c);
++                deliverError(id, callback, e);
++            }
++
++            @Override
++            public void onResponse(Call c, Response response) {
++                calls.remove(c);
++                T value = null;
++                Exception error = null;
++                try {
++                    value = parser.parse(response);
++                } catch (Exception e) {
++                    error = e;
++                } finally {
++                    response.close();
++                }
++                if (error != null) deliverError(id, callback, error);
++                else deliverSuccess(id, callback, value);
++            }
++        });
++    }
++
++    private <T> void enqueueAssrt(final int id, final List<SubtitleRequest<T>> requests, final int index, final Callback<T> callback) {
++        if (id != requestId.get()) return;
++        if (index >= requests.size()) {
++            callback.onError(new IOException("ASSRT request failed"));
++            return;
++        }
++        SubtitleRequest<T> request = requests.get(index);
++        enqueueRaw(id, request.request, LOOKUP_TIMEOUT_MS, request.parser, new Callback<T>() {
++            @Override
++            public void onSuccess(T value) {
++                callback.onSuccess(value);
++            }
++
++            @Override
++            public void onError(Exception e) {
++                if (index + 1 < requests.size()) enqueueAssrt(id, requests, index + 1, callback);
++                else callback.onError(e);
++            }
++        });
++    }
++
++    private <T> void deliverSuccess(final int id, final Callback<T> callback, final T value) {
++        App.post(new Runnable() {
++            @Override
++            public void run() {
++                if (id == requestId.get()) callback.onSuccess(value);
++            }
++        });
++    }
++
++    private <T> void deliverError(final int id, final Callback<T> callback, final Exception error) {
++        App.post(new Runnable() {
++            @Override
++            public void run() {
++                if (id == requestId.get()) callback.onError(error);
++            }
++        });
++    }
++
++    private final class SearchBatch {
++
++        private final List<Option> options;
++        private final Callback<SearchResult> callback;
++        private final EnumMap<Service, SubtitleSearchPage> pages = new EnumMap<>(Service.class);
++        private final Set<Service> failures = EnumSet.noneOf(Service.class);
++        private int pending;
++
++        SearchBatch(List<Option> options, Callback<SearchResult> callback) {
++            this.options = options;
++            this.callback = callback;
++            this.pending = options.size();
++        }
++
++        void onPage(Service service, SubtitleSearchPage page) {
++            if (pending <= 0) return;
++            pages.put(service, page);
++            complete();
++        }
++
++        void onError(Service service) {
++            if (pending <= 0) return;
++            failures.add(service);
++            complete();
++        }
++
++        private void complete() {
++            if (--pending == 0) callback.onSuccess(mergePages());
++        }
++
++        private SearchResult mergePages() {
++            List<SubtitleSearchItem> items = new ArrayList<>();
++            Map<Service, Integer> offsets = new EnumMap<>(Service.class);
++            for (Option option : options) mergePage(option.service(), items, offsets);
++            return new SearchResult(items, offsets, new ArrayList<>(failures));
++        }
++
++        private void mergePage(Service service, List<SubtitleSearchItem> items, Map<Service, Integer> offsets) {
++            SubtitleSearchPage page = pages.get(service);
++            if (page != null) items.addAll(page.getItems());
++            if (page != null && page.getNextOffset() > 0) offsets.put(service, page.getNextOffset());
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/SubtitleQuery.java b/app/src/main/java/com/fongmi/android/tv/api/SubtitleQuery.java
+new file mode 100644
+index 0000000..72ae15a
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/SubtitleQuery.java
+@@ -0,0 +1,72 @@
++package com.fongmi.android.tv.api;
++
++import java.text.Normalizer;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++public final class SubtitleQuery {
++
++    private static final Pattern EPISODE = Pattern.compile("(?i)^(.+?)[ ._-]+S([0-9]{1,2})[ ._-]*E([0-9]{1,3})(?:\\b|_)");
++    private static final Pattern EPISODE_INPUT = Pattern.compile("(?i)(?:(?:S\\s*([0-9]{1,2})[ ._-]*E|第\\s*([0-9]{1,2})\\s*季\\s*第?)|(?:EP?|第)?)\\s*([0-9]{1,3})\\s*[集話话]?");
++
++    private final String title;
++    private final String season;
++    private final String episode;
++
++    private SubtitleQuery(String title, String season, String episode) {
++        this.title = title == null ? "" : title;
++        this.season = season == null ? "" : season;
++        this.episode = episode == null ? "" : episode;
++    }
++
++    public static SubtitleQuery from(String keyword) {
++        Matcher match = EPISODE.matcher(keyword == null ? "" : keyword);
++        if (!match.find()) return new SubtitleQuery(keyword, "", "");
++        return new SubtitleQuery(match.group(1), number(match.group(2)), number(match.group(3)));
++    }
++
++    public static SubtitleQuery from(String keyword, String input) {
++        SubtitleQuery query = from(keyword);
++        if (input == null || input.trim().isEmpty()) return query;
++        Matcher episode = matchEpisode(input);
++        if (!episode.matches()) throw new IllegalArgumentException();
++        String season = episode.group(1) == null ? episode.group(2) : episode.group(1);
++        if (season == null) season = query.isEpisode() ? query.getSeason() : "1";
++        return new SubtitleQuery(query.getTitle(), number(season), number(episode.group(3)));
++    }
++
++    public static String episodeInput(String label) {
++        if (label == null) return "";
++        return matchEpisode(label).matches() ? label : "";
++    }
++
++    private static Matcher matchEpisode(String input) {
++        return EPISODE_INPUT.matcher(Normalizer.normalize(input, Normalizer.Form.NFKC).trim());
++    }
++
++    public boolean isEpisode() {
++        return !season.isEmpty();
++    }
++
++    public boolean matchesEpisode(String release) {
++        if (release == null) return false;
++        Matcher match = EPISODE.matcher(release);
++        return match.find() && season.equals(number(match.group(2))) && episode.equals(number(match.group(3)));
++    }
++
++    public String getTitle() {
++        return title;
++    }
++
++    public String getSeason() {
++        return season;
++    }
++
++    public String getEpisode() {
++        return episode;
++    }
++
++    private static String number(String value) {
++        return String.valueOf(Integer.parseInt(value));
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/SubtitleRequest.java b/app/src/main/java/com/fongmi/android/tv/api/SubtitleRequest.java
+new file mode 100644
+index 0000000..91ad111
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/SubtitleRequest.java
+@@ -0,0 +1,40 @@
++package com.fongmi.android.tv.api;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.utils.ResUtil;
++
++import java.io.IOException;
++
++import okhttp3.Request;
++import okhttp3.Response;
++
++final class SubtitleRequest<T> {
++
++    interface Parser<T> {
++
++        T parse(Response response) throws IOException;
++    }
++
++    final Request request;
++    final Parser<T> parser;
++
++    SubtitleRequest(Request request, Parser<T> parser) {
++        this.request = request;
++        this.parser = parser;
++    }
++
++    static String read(Response response) throws IOException {
++        checkResponse(response);
++        String text = response.body().string();
++        if (text.isEmpty()) throw new IOException(ResUtil.getString(R.string.error_empty));
++        return text;
++    }
++
++    static void checkResponse(Response response) throws IOException {
++        if (!response.isSuccessful()) throw httpError(response);
++    }
++
++    static IOException httpError(Response response) {
++        return new IOException("HTTP " + response.code() + " " + response.message());
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java b/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java
+new file mode 100644
+index 0000000..af036a3
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/SubtitleServiceSource.java
+@@ -0,0 +1,225 @@
++package com.fongmi.android.tv.api;
++
++import com.fongmi.android.tv.bean.SubtitleSearchItem;
++import com.fongmi.android.tv.bean.SubtitleSearchPage;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.utils.SubtitleArchive;
++import com.github.catvod.utils.Json;
++import com.github.catvod.utils.Trans;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParser;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++import okhttp3.FormBody;
++import okhttp3.HttpUrl;
++import okhttp3.Request;
++import okhttp3.Response;
++
++final class SubtitleServiceSource {
++
++    private static final String SHOOTER_URL = "https://www.shooter.cn/api/subapi.php";
++    private static final HttpUrl XUNLEI_URL = HttpUrl.get("https://api-shoulei-ssl.xunlei.com/oracle/subtitle");
++    private static final HttpUrl XUNLEI_DOWNLOAD = HttpUrl.get("https://subtitle.v.geilijiasu.com/");
++    private static final HttpUrl SUBTITLE_DB = HttpUrl.get("https://api.thesubtitledb.org/");
++    private static final String LIMIT = "30";
++
++    private SubtitleServiceSource() {
++    }
++
++    private interface Mapper {
++
++        SubtitleSearchItem map(JsonObject row);
++    }
++
++    static SubtitleRequest<SubtitleSearchPage> shooterSearch(String keyword) {
++        FormBody body = new FormBody.Builder().add("format", "json").add("lang", "Chn").add("pathinfo", Trans.t2s(false, keyword)).build();
++        Request request = new Request.Builder().url(SHOOTER_URL).post(body).build();
++        return new SubtitleRequest<>(request, new SubtitleRequest.Parser<SubtitleSearchPage>() {
++            @Override
++            public SubtitleSearchPage parse(Response response) throws IOException {
++                return readShooter(response, keyword);
++            }
++        });
++    }
++
++    private static SubtitleSearchPage readShooter(Response response, String keyword) throws IOException {
++        SubtitleRequest.checkResponse(response);
++        byte[] data = response.body().bytes();
++        if (data.length == 1 && data[0] == (byte) 0xff) return SubtitleSearchPage.empty();
++        JsonElement root = JsonParser.parseString(new String(data, StandardCharsets.UTF_8));
++        if (!root.isJsonArray()) throw new IOException("Invalid Shooter response");
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        for (JsonElement element : root.getAsJsonArray()) if (element.isJsonObject()) addShooterFiles(items, element.getAsJsonObject(), keyword);
++        return SubtitleSearchPage.from(items, 0);
++    }
++
++    private static void addShooterFiles(List<SubtitleSearchItem> items, JsonObject subtitle, String keyword) {
++        String description = Json.safeString(subtitle, "Desc");
++        for (JsonElement element : array(subtitle, "Files")) if (element.isJsonObject()) addShooterFile(items, element.getAsJsonObject(), description, keyword);
++    }
++
++    private static void addShooterFile(List<SubtitleSearchItem> items, JsonObject file, String description, String keyword) {
++        HttpUrl url = HttpUrl.parse(Json.safeString(file, "Link"));
++        if (url == null || !url.isHttps()) return;
++        String extension = Json.safeString(file, "Ext");
++        String title = description.isEmpty() ? keyword + " " + (items.size() + 1) : description;
++        String name = title + "." + extension;
++        if (SubtitleArchive.isSupported(name, "")) items.add(SubtitleSearchItem.result(Service.SHOOTER, 0, name, url.toString(), "zh"));
++    }
++
++    static SubtitleRequest<SubtitleSearchPage> xunleiSearch(SubtitleQuery query) {
++        final String keyword = xunleiKeyword(query);
++        Request request = get(XUNLEI_URL.newBuilder().addQueryParameter("name", keyword));
++        return new SubtitleRequest<>(request, new SubtitleRequest.Parser<SubtitleSearchPage>() {
++            @Override
++            public SubtitleSearchPage parse(Response response) throws IOException {
++                return readXunlei(response, keyword);
++            }
++        });
++    }
++
++    private static String xunleiKeyword(SubtitleQuery query) {
++        String title = Trans.t2s(false, query.getTitle());
++        if (!query.isEpisode()) return title;
++        int season = Integer.parseInt(query.getSeason());
++        int episode = Integer.parseInt(query.getEpisode());
++        return String.format(Locale.ROOT, "%s S%02dE%02d", title, season, episode);
++    }
++
++    private static SubtitleSearchPage readXunlei(Response response, String keyword) throws IOException {
++        JsonObject root = readObject(response, Service.XUNLEI);
++        JsonElement data = root.get("data");
++        if (!"0".equals(Json.safeString(root, "code")) || data == null || !data.isJsonArray()) throw new IOException("Invalid Xunlei response");
++        return mapPage(data.getAsJsonArray(), new Mapper() {
++            @Override
++            public SubtitleSearchItem map(JsonObject row) {
++                return xunleiItem(keyword, row);
++            }
++        });
++    }
++
++    private static SubtitleSearchItem xunleiItem(String keyword, JsonObject row) {
++        String name = filename(first(row, "name", keyword), Json.safeString(row, "ext"));
++        HttpUrl url = link(XUNLEI_DOWNLOAD, Json.safeString(row, "url"), "/");
++        return direct(Service.XUNLEI, name, url, xunleiLanguages(array(row, "languages")));
++    }
++
++    private static String xunleiLanguages(JsonArray values) {
++        StringBuilder builder = new StringBuilder();
++        for (JsonElement value : values) {
++            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) continue;
++            String language = value.getAsString().trim();
++            if (language.isEmpty()) continue;
++            if (builder.length() > 0) builder.append(" / ");
++            builder.append(language);
++        }
++        return builder.toString();
++    }
++
++    static SubtitleRequest<SubtitleSearchPage> subtitleDbSearch(SubtitleQuery query, final int offset, String languages) {
++        HttpUrl.Builder url = SUBTITLE_DB.newBuilder().addPathSegments("v1/by-title");
++        if (query.isEpisode()) url.addPathSegments("season/" + query.getSeason() + "/episode/" + query.getEpisode());
++        if (languages != null && !languages.isEmpty()) url.addQueryParameter("lang", languages);
++        Request request = get(url.addQueryParameter("q", query.getTitle()).addQueryParameter("limit", LIMIT).addQueryParameter("offset", String.valueOf(offset)));
++        return new SubtitleRequest<>(request, new SubtitleRequest.Parser<SubtitleSearchPage>() {
++            @Override
++            public SubtitleSearchPage parse(Response response) throws IOException {
++                return readSubtitleDb(response, query, offset);
++            }
++        });
++    }
++
++    private static SubtitleSearchPage readSubtitleDb(Response response, SubtitleQuery query, int offset) throws IOException {
++        if (response.code() == 404) return SubtitleSearchPage.empty();
++        JsonObject subtitles = object(readObject(response, Service.SUBTITLEDB), "subtitles");
++        JsonElement items = subtitles.get("items");
++        if (items == null || !items.isJsonArray()) throw new IOException("Invalid SubtitleDB response");
++        JsonArray rows = items.getAsJsonArray();
++        Integer total = parseInt(Json.safeString(subtitles, "total"));
++        boolean hasMore = total != null ? (long) offset + rows.size() < total : rows.size() >= Integer.parseInt(LIMIT);
++        int nextOffset = !rows.isEmpty() && hasMore ? offset + rows.size() : 0;
++        return SubtitleSearchPage.from(mapItems(rows, new Mapper() {
++            @Override
++            public SubtitleSearchItem map(JsonObject row) {
++                return subtitleDbItem(query, row);
++            }
++        }), nextOffset);
++    }
++
++    private static SubtitleSearchItem subtitleDbItem(SubtitleQuery query, JsonObject row) {
++        String name = filename(first(row, "release_name", query.getTitle()), Json.safeString(row, "format"));
++        HttpUrl url = link(SUBTITLE_DB, Json.safeString(row, "download_url"), "/get/");
++        return direct(Service.SUBTITLEDB, name, url, Json.safeString(row, "language"));
++    }
++
++    private static SubtitleSearchPage mapPage(JsonArray rows, Mapper mapper) {
++        return SubtitleSearchPage.from(mapItems(rows, mapper), 0);
++    }
++
++    private static List<SubtitleSearchItem> mapItems(JsonArray rows, Mapper mapper) {
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        for (JsonElement element : rows) {
++            if (element == null || !element.isJsonObject()) continue;
++            SubtitleSearchItem item = mapper.map(element.getAsJsonObject());
++            if (item != null) items.add(item);
++        }
++        return items;
++    }
++
++    private static SubtitleSearchItem direct(Service service, String name, HttpUrl url, String language) {
++        if (url == null || !SubtitleArchive.isSupported(name, url.toString())) return null;
++        return SubtitleSearchItem.result(service, 0, name, url.toString(), language);
++    }
++
++    private static String filename(String name, String format) {
++        if (format == null || format.isEmpty() || name.toLowerCase(Locale.ROOT).endsWith("." + format.toLowerCase(Locale.ROOT))) return name;
++        return name + "." + format;
++    }
++
++    private static String first(JsonObject object, String key, String fallback) {
++        String value = Json.safeString(object, key);
++        return value.isEmpty() ? fallback : value;
++    }
++
++    private static Integer parseInt(String value) {
++        try {
++            return Integer.valueOf(value);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static JsonObject readObject(Response response, Service service) throws IOException {
++        JsonElement value = JsonParser.parseString(SubtitleRequest.read(response));
++        if (!value.isJsonObject()) throw new IOException("Invalid " + service.name() + " response");
++        return value.getAsJsonObject();
++    }
++
++    private static JsonObject object(JsonObject object, String key) {
++        JsonElement value = object.get(key);
++        return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
++    }
++
++    private static JsonArray array(JsonObject object, String key) {
++        JsonElement value = object.get(key);
++        return value != null && value.isJsonArray() ? value.getAsJsonArray() : new JsonArray();
++    }
++
++    private static HttpUrl link(HttpUrl origin, String value, String prefix) {
++        if (value.isEmpty()) return null;
++        HttpUrl url = origin.resolve(value);
++        if (url == null || !url.isHttps() || !url.host().equals(origin.host()) || url.port() != origin.port() || !url.encodedPath().startsWith(prefix)) return null;
++        return url;
++    }
++
++    private static Request get(HttpUrl.Builder url) {
++        return new Request.Builder().url(url.build()).build();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/AssrtResponse.java b/app/src/main/java/com/fongmi/android/tv/bean/AssrtResponse.java
+new file mode 100644
+index 0000000..6192708
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/AssrtResponse.java
+@@ -0,0 +1,122 @@
++package com.fongmi.android.tv.bean;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.gson.AssrtListAdapter;
++import com.google.gson.JsonElement;
++import com.google.gson.annotations.JsonAdapter;
++import com.google.gson.annotations.SerializedName;
++
++import java.util.Collections;
++import java.util.List;
++
++public final class AssrtResponse {
++
++    @SerializedName("sub")
++    private Payload payload;
++
++    public static AssrtResponse from(JsonElement json) {
++        AssrtResponse response = App.gson().fromJson(json, AssrtResponse.class);
++        return response == null ? new AssrtResponse() : response;
++    }
++
++    public List<Subtitle> getSubtitles() {
++        return payload == null ? Collections.<Subtitle>emptyList() : payload.getSubtitles();
++    }
++
++    private static final class Payload {
++
++        @SerializedName("subs")
++        @JsonAdapter(AssrtListAdapter.class)
++        private List<Subtitle> subtitles;
++
++        private List<Subtitle> getSubtitles() {
++            return subtitles == null ? Collections.<Subtitle>emptyList() : subtitles;
++        }
++    }
++
++    public static final class Subtitle {
++
++        @SerializedName("id")
++        private int id;
++        @SerializedName("native_name")
++        private String nativeName;
++        @SerializedName("title")
++        private String title;
++        @SerializedName("filename")
++        private String fileName;
++        @SerializedName("videoname")
++        private String videoName;
++        @SerializedName("url")
++        private String url;
++        @SerializedName("lang")
++        private JsonElement language;
++        @SerializedName("filelist")
++        @JsonAdapter(AssrtListAdapter.class)
++        private List<SubtitleFile> files;
++
++        public int getId() {
++            return id;
++        }
++
++        public String getNativeName() {
++            return clean(nativeName);
++        }
++
++        public String getTitle() {
++            return clean(title);
++        }
++
++        public String getFileName() {
++            return clean(fileName);
++        }
++
++        public String getVideoName() {
++            return clean(videoName);
++        }
++
++        public String getUrl() {
++            return clean(url);
++        }
++
++        public String getLanguage() {
++            try {
++                if (language == null || language.isJsonNull()) return "";
++                if (language.isJsonPrimitive()) return clean(language.getAsString());
++                JsonElement desc = language.getAsJsonObject().get("desc");
++                return desc == null || desc.isJsonNull() ? "" : clean(desc.getAsString());
++            } catch (Exception e) {
++                return "";
++            }
++        }
++
++        public boolean hasFileList() {
++            return files != null;
++        }
++
++        public List<SubtitleFile> getFiles() {
++            return files == null ? Collections.<SubtitleFile>emptyList() : files;
++        }
++    }
++
++    public static final class SubtitleFile {
++
++        @SerializedName(value = "f", alternate = {"filename", "name"})
++        private String name;
++        @SerializedName("url")
++        private String url;
++
++        public String getName() {
++            return clean(name);
++        }
++
++        public String getUrl() {
++            return clean(url);
++        }
++    }
++
++    private static String clean(String text) {
++        return TextUtils.isEmpty(text) ? "" : text.trim();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Result.java b/app/src/main/java/com/fongmi/android/tv/bean/Result.java
+index 74098c6..349a619 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Result.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Result.java
+@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.gson.FilterAdapter;
+ import com.fongmi.android.tv.gson.MsgAdapter;
++import com.fongmi.android.tv.gson.SkipAdapter;
+ import com.fongmi.android.tv.gson.UrlAdapter;
+ import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.Trans;
+@@ -56,6 +57,9 @@ public class Result implements Parcelable {
+ 
+     @SerializedName("subs")
+     private List<Sub> subs;
++    @SerializedName("skips")
++    @JsonAdapter(SkipAdapter.class)
++    private List<SkipSegment> skipSegments;
+     @SerializedName("header")
+     private JsonElement header;
+     @SerializedName("playUrl")
+@@ -198,6 +202,10 @@ public class Result implements Parcelable {
+         return subs == null ? new ArrayList<>() : subs;
+     }
+ 
++    public List<SkipSegment> getSkipSegments() {
++        return skipSegments == null ? Collections.emptyList() : skipSegments;
++    }
++
+     public JsonElement getHeader() {
+         return header;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/SkipSegment.java b/app/src/main/java/com/fongmi/android/tv/bean/SkipSegment.java
+new file mode 100644
+index 0000000..62d8e19
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/SkipSegment.java
+@@ -0,0 +1,46 @@
++package com.fongmi.android.tv.bean;
++
++import com.google.gson.annotations.SerializedName;
++
++public class SkipSegment {
++
++    @SerializedName("type")
++    private String type;
++    @SerializedName("start")
++    private Long start;
++    @SerializedName("end")
++    private Long end;
++
++    public boolean isOpening() {
++        return "opening".equals(type);
++    }
++
++    public boolean isMiddle() {
++        return "middle".equals(type);
++    }
++
++    public boolean isEnding() {
++        return "ending".equals(type);
++    }
++
++    public long getStart() {
++        return start == null ? -1 : start;
++    }
++
++    public long getEnd() {
++        return end == null ? -1 : end;
++    }
++
++    public boolean isToEnd() {
++        return end == null;
++    }
++
++    public boolean isValid() {
++        if (getStart() < 0 || (!isOpening() && !isMiddle() && !isEnding())) return false;
++        return isToEnd() ? isEnding() && getStart() > 0 : getEnd() > getStart();
++    }
++
++    public boolean contains(long position) {
++        return isValid() && position >= getStart() && (isToEnd() || position < getEnd());
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Sub.java b/app/src/main/java/com/fongmi/android/tv/bean/Sub.java
+index e8a6e0e..509d842 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Sub.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Sub.java
+@@ -35,6 +35,16 @@ public class Sub {
+         }
+     }
+ 
++    public static Sub from(String name, String url, String lang, String format) {
++        Sub sub = new Sub();
++        sub.url = url;
++        sub.name = name;
++        sub.lang = lang == null ? "" : lang;
++        sub.flag = C.SELECTION_FLAG_FORCED;
++        sub.format = TextUtils.isEmpty(format) ? ExoUtil.getMimeType(url) : format;
++        return sub;
++    }
++
+     private static Sub http(String url) {
+         Uri uri = Uri.parse(url);
+         Sub sub = new Sub();
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchItem.java b/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchItem.java
+new file mode 100644
+index 0000000..6267073
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchItem.java
+@@ -0,0 +1,81 @@
++package com.fongmi.android.tv.bean;
++
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.utils.SubtitleArchive;
++import com.fongmi.android.tv.utils.SubtitleFile;
++
++import java.io.File;
++import java.util.ArrayList;
++import java.util.List;
++
++public final class SubtitleSearchItem {
++
++    private final int id;
++    private final String name;
++    private final String url;
++    private final String lang;
++    private final Service service;
++
++    private SubtitleSearchItem(int id, String name, String url, String lang, Service service) {
++        this.id = id;
++        this.name = name;
++        this.url = url;
++        this.lang = lang;
++        this.service = service;
++    }
++
++    public static SubtitleSearchItem from(int id, String name, String url, String lang) {
++        return new SubtitleSearchItem(id, name, url, lang, null);
++    }
++
++    public static SubtitleSearchItem result(Service service, int id, String name, String url, String lang) {
++        return new SubtitleSearchItem(id, name, url, lang, service);
++    }
++
++    public static List<SubtitleSearchItem> fromFiles(List<File> files, String lang) {
++        List<SubtitleSearchItem> items = new ArrayList<>();
++        for (File file : files) items.add(from(0, file.getName(), file.getAbsolutePath(), lang));
++        return items;
++    }
++
++    public int getId() {
++        return id;
++    }
++
++    public String getName() {
++        return name == null || name.isEmpty() ? String.valueOf(id) : name;
++    }
++
++    public String getUrl() {
++        return url == null ? "" : url;
++    }
++
++    public String getLang() {
++        return lang == null ? "" : lang;
++    }
++
++    public String getText() {
++        return getLang().isEmpty() ? getName() : getName() + " - " + getLang();
++    }
++
++    public Service getService() {
++        return service;
++    }
++
++    public boolean hasUrl() {
++        return !getUrl().isEmpty();
++    }
++
++    public boolean isZip() {
++        return SubtitleArchive.isZip(getName(), getUrl());
++    }
++
++    public boolean isRemote() {
++        String url = getUrl();
++        return url.startsWith("http://") || url.startsWith("https://");
++    }
++
++    public Sub toSub() {
++        return Sub.from(getName(), getUrl(), getLang(), SubtitleFile.getMimeType(getName(), getUrl()));
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchPage.java b/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchPage.java
+new file mode 100644
+index 0000000..9d1a158
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/SubtitleSearchPage.java
+@@ -0,0 +1,31 @@
++package com.fongmi.android.tv.bean;
++
++import java.util.Collections;
++import java.util.List;
++
++public final class SubtitleSearchPage {
++
++    private final List<SubtitleSearchItem> items;
++    private final int nextOffset;
++
++    private SubtitleSearchPage(List<SubtitleSearchItem> items, int nextOffset) {
++        this.items = items;
++        this.nextOffset = nextOffset;
++    }
++
++    public static SubtitleSearchPage from(List<SubtitleSearchItem> items, int nextOffset) {
++        return new SubtitleSearchPage(items == null ? Collections.<SubtitleSearchItem>emptyList() : items, nextOffset);
++    }
++
++    public static SubtitleSearchPage empty() {
++        return from(Collections.<SubtitleSearchItem>emptyList(), 0);
++    }
++
++    public List<SubtitleSearchItem> getItems() {
++        return items;
++    }
++
++    public int getNextOffset() {
++        return nextOffset;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/gson/AssrtListAdapter.java b/app/src/main/java/com/fongmi/android/tv/gson/AssrtListAdapter.java
+new file mode 100644
+index 0000000..e4053e9
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/gson/AssrtListAdapter.java
+@@ -0,0 +1,32 @@
++package com.fongmi.android.tv.gson;
++
++import com.google.gson.JsonDeserializationContext;
++import com.google.gson.JsonDeserializer;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonParseException;
++
++import java.lang.reflect.ParameterizedType;
++import java.lang.reflect.Type;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public final class AssrtListAdapter implements JsonDeserializer<List<?>> {
++
++    @Override
++    public List<?> deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
++        if (json == null || json.isJsonNull()) return Collections.emptyList();
++        if (!(typeOfT instanceof ParameterizedType)) throw new JsonParseException("Expected a parameterized list type");
++        Type itemType = ((ParameterizedType) typeOfT).getActualTypeArguments()[0];
++        List<Object> items = new ArrayList<>();
++        if (json.isJsonArray()) for (JsonElement element : json.getAsJsonArray()) add(items, element, itemType, context);
++        else if (json.isJsonObject() && !json.getAsJsonObject().entrySet().isEmpty()) add(items, json, itemType, context);
++        return items;
++    }
++
++    private void add(List<Object> items, JsonElement element, Type itemType, JsonDeserializationContext context) {
++        if (element == null || !element.isJsonObject()) return;
++        Object item = context.deserialize(element, itemType);
++        if (item != null) items.add(item);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/gson/SkipAdapter.java b/app/src/main/java/com/fongmi/android/tv/gson/SkipAdapter.java
+new file mode 100644
+index 0000000..e8a40d3
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/gson/SkipAdapter.java
+@@ -0,0 +1,32 @@
++package com.fongmi.android.tv.gson;
++
++import com.fongmi.android.tv.bean.SkipSegment;
++import com.google.gson.JsonDeserializationContext;
++import com.google.gson.JsonDeserializer;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonParseException;
++
++import java.lang.reflect.Type;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++public class SkipAdapter implements JsonDeserializer<List<SkipSegment>> {
++
++    @Override
++    public List<SkipSegment> deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
++        if (json == null || !json.isJsonArray()) return Collections.emptyList();
++        List<SkipSegment> segments = new ArrayList<>();
++        for (JsonElement item : json.getAsJsonArray()) addSegment(segments, item, context);
++        return segments;
++    }
++
++    private void addSegment(List<SkipSegment> segments, JsonElement item, JsonDeserializationContext context) {
++        if (item == null || !item.isJsonObject()) return;
++        try {
++            SkipSegment segment = context.deserialize(item, SkipSegment.class);
++            if (segment != null && segment.isValid()) segments.add(segment);
++        } catch (JsonParseException ignored) {
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/IjkUtil.java b/app/src/main/java/com/fongmi/android/tv/player/IjkUtil.java
+index 9cfad76..2021089 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/IjkUtil.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/IjkUtil.java
+@@ -32,7 +32,7 @@ public class IjkUtil {
+         ijk.getSubtitleView().setStyle(ExoUtil.getCaptionStyle());
+         ijk.getSubtitleView().setApplyEmbeddedFontSizes(false);
+         ijk.getSubtitleView().setApplyEmbeddedStyles(!Setting.isCaption());
+-        if (Setting.getSubtitleTextSize() != 0) ijk.getSubtitleView().setFractionalTextSize(Setting.getSubtitleTextSize());
++        ijk.getSubtitleView().setFractionalTextSize(ExoUtil.getSubtitleTextSizeFraction());
+         if (Setting.getSubtitleBottomPadding() != 0) ijk.getSubtitleView().setBottomPaddingFraction(Setting.getSubtitleBottomPadding());
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index c8cdf3f..7bb0f64 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -199,6 +199,12 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+         setMediaSource();
+     }
+ 
++    public void refreshSubtitle() {
++        if (!isExo() || exoPlayer == null || isEmpty()) return;
++        setPosition(getPosition());
++        setMediaSource();
++    }
++
+     public void setFormat(String format) {
+         this.format = format;
+     }
+@@ -610,6 +616,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+ 
+     private List<Sub> checkSub(List<Sub> subs) {
+         if (sub == null) return subs;
++        if (!subs.isEmpty() && subs.get(0).equals(sub)) return subs;
+         subs.add(0, sub);
+         return subs;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+index a06cf0a..e9dcb24 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+ import androidx.media3.exoplayer.trackselection.TrackSelector;
+ import androidx.media3.ui.CaptionStyleCompat;
+ import androidx.media3.ui.PlayerView;
++import androidx.media3.ui.SubtitleView;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.Setting;
+@@ -78,10 +79,15 @@ public class ExoUtil {
+         exo.getSubtitleView().setStyle(getCaptionStyle());
+         exo.getSubtitleView().setApplyEmbeddedFontSizes(false);
+         exo.getSubtitleView().setApplyEmbeddedStyles(!Setting.isCaption());
+-        if (Setting.getSubtitleTextSize() != 0) exo.getSubtitleView().setFractionalTextSize(Setting.getSubtitleTextSize());
++        exo.getSubtitleView().setFractionalTextSize(getSubtitleTextSizeFraction());
+         if (Setting.getSubtitleBottomPadding() != 0) exo.getSubtitleView().setBottomPaddingFraction(Setting.getSubtitleBottomPadding());
+     }
+ 
++    public static float getSubtitleTextSizeFraction() {
++        float base = Setting.getSubtitleTextSize() == 0 ? SubtitleView.DEFAULT_TEXT_SIZE_FRACTION : Setting.getSubtitleTextSize();
++        return base * Setting.getSubtitleScale();
++    }
++
+     public static String getMimeType(String path) {
+         if (TextUtils.isEmpty(path)) return "";
+         if (path.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java b/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
+index 7df12ad..321c5d6 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
+@@ -82,7 +82,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
+     }
+ 
+     private ExtractorsFactory getExtractorsFactory() {
+-        if (extractorsFactory == null) extractorsFactory = new DefaultExtractorsFactory().setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS).setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3);
++        if (extractorsFactory == null) extractorsFactory = new DefaultExtractorsFactory().setSubtitleParserFactory(new OffsetSubtitleParserFactory()).setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS).setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3);
+         return extractorsFactory;
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/OffsetSubtitleParserFactory.java b/app/src/main/java/com/fongmi/android/tv/player/exo/OffsetSubtitleParserFactory.java
+new file mode 100644
+index 0000000..b9b15e8
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/OffsetSubtitleParserFactory.java
+@@ -0,0 +1,71 @@
++package com.fongmi.android.tv.player.exo;
++
++import androidx.media3.common.C;
++import androidx.media3.common.Format;
++import androidx.media3.common.util.Consumer;
++import androidx.media3.extractor.text.CuesWithTiming;
++import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
++import androidx.media3.extractor.text.SubtitleParser;
++
++import com.fongmi.android.tv.Setting;
++
++/**
++ * Shifts parsed subtitle cue timings by the persisted text offset (milliseconds).
++ * media3 1.4.1 has no Player#setTextOffsetMs / SubtitleOffsets API, so the offset is
++ * applied while the subtitle file is parsed into CuesWithTiming samples.
++ */
++public final class OffsetSubtitleParserFactory implements SubtitleParser.Factory {
++
++    private final SubtitleParser.Factory delegate = new DefaultSubtitleParserFactory();
++
++    @Override
++    public boolean supportsFormat(Format format) {
++        return delegate.supportsFormat(format);
++    }
++
++    @Override
++    public int getCueReplacementBehavior(Format format) {
++        return delegate.getCueReplacementBehavior(format);
++    }
++
++    @Override
++    public SubtitleParser create(Format format) {
++        return new OffsetSubtitleParser(delegate.create(format));
++    }
++
++    private static final class OffsetSubtitleParser implements SubtitleParser {
++
++        private final SubtitleParser delegate;
++
++        OffsetSubtitleParser(SubtitleParser delegate) {
++            this.delegate = delegate;
++        }
++
++        @Override
++        public void parse(byte[] data, int offset, int length, OutputOptions outputOptions, final Consumer<CuesWithTiming> output) {
++            final long shiftUs = Setting.getTextOffsetMs() * 1000L;
++            if (shiftUs == 0) {
++                delegate.parse(data, offset, length, outputOptions, output);
++                return;
++            }
++            delegate.parse(data, offset, length, outputOptions, new Consumer<CuesWithTiming>() {
++                @Override
++                public void accept(CuesWithTiming cues) {
++                    long start = cues.startTimeUs;
++                    if (start == C.TIME_UNSET) output.accept(cues);
++                    else output.accept(new CuesWithTiming(cues.cues, Math.max(0, start + shiftUs), cues.durationUs));
++                }
++            });
++        }
++
++        @Override
++        public int getCueReplacementBehavior() {
++            return delegate.getCueReplacementBehavior();
++        }
++
++        @Override
++        public void reset() {
++            delegate.reset();
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/setting/SubtitleServiceSetting.java b/app/src/main/java/com/fongmi/android/tv/setting/SubtitleServiceSetting.java
+new file mode 100644
+index 0000000..2b3a05a
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/setting/SubtitleServiceSetting.java
+@@ -0,0 +1,131 @@
++package com.fongmi.android.tv.setting;
++
++import androidx.annotation.Nullable;
++
++import com.fongmi.android.tv.R;
++import com.github.catvod.utils.Prefers;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public final class SubtitleServiceSetting {
++
++    private static final String ASSRT_TOKEN = "subtitle_search_token";
++
++    private SubtitleServiceSetting() {
++    }
++
++    public static List<Option> getOptions() {
++        List<Option> options = new ArrayList<>();
++        for (Service service : Service.values()) options.add(getOption(service));
++        return options;
++    }
++
++    public static List<Option> getReadyOptions() {
++        List<Option> options = new ArrayList<>();
++        for (Service service : Service.values()) {
++            Option option = getOption(service);
++            if (option.isReady()) options.add(option);
++        }
++        return options;
++    }
++
++    public static Option getOption(Service service) {
++        String token = service.needsToken ? getToken(service) : "";
++        boolean enabled = Prefers.getBoolean(service.preference("enabled"), service.isTokenValid(token));
++        return new Option(service, enabled, token);
++    }
++
++    public static boolean canEnable(Service service, @Nullable String editedToken) {
++        String token = editedToken == null ? getToken(service) : editedToken.trim();
++        return service.isTokenValid(token);
++    }
++
++    public static void put(Service service, boolean enabled, @Nullable String editedToken) {
++        Prefers.put(service.preference("enabled"), enabled);
++        if (service.needsToken && editedToken != null) {
++            String key = getTokenKey(service);
++            String token = editedToken.trim();
++            if (token.isEmpty()) Prefers.remove(key);
++            else Prefers.put(key, token);
++        }
++    }
++
++    public static String getToken(Service service) {
++        return service.needsToken ? Prefers.getString(getTokenKey(service)).trim() : "";
++    }
++
++    private static String getTokenKey(Service service) {
++        return service == Service.ASSRT ? ASSRT_TOKEN : service.preference("token");
++    }
++
++    public enum Service {
++        SUBTITLEDB(R.string.subtitle_service_subtitledb, "subtitledb", false, true),
++        XUNLEI(R.string.subtitle_service_xunlei, "xunlei", false, true),
++        SHOOTER(R.string.subtitle_service_shooter, "shooter", false, false),
++        ASSRT(R.string.subtitle_service_assrt, "assrt", true, false);
++
++        public final int label;
++        public final boolean needsToken;
++        private final String key;
++        private final boolean supportsEpisodes;
++
++        Service(int label, String key, boolean needsToken, boolean supportsEpisodes) {
++            this.label = label;
++            this.key = key;
++            this.needsToken = needsToken;
++            this.supportsEpisodes = supportsEpisodes;
++        }
++
++        public boolean supportsEpisodes() {
++            return supportsEpisodes;
++        }
++
++        private String preference(String field) {
++            return "subtitle_service_" + key + "_" + field;
++        }
++
++        private boolean isTokenValid(String token) {
++            if (needsToken && token.isEmpty()) return false;
++            if (needsToken) for (int i = 0; i < token.length(); i++) {
++                char value = token.charAt(i);
++                if (value < 32 || value >= 127) return false;
++            }
++            return true;
++        }
++    }
++
++    public static final class Option {
++
++        public final Service service;
++        public final boolean enabled;
++        public final String token;
++
++        public Option(Service service, boolean enabled, String token) {
++            this.service = service;
++            this.enabled = enabled;
++            this.token = token == null ? "" : token;
++        }
++
++        public Service service() {
++            return service;
++        }
++
++        public boolean enabled() {
++            return enabled;
++        }
++
++        public String token() {
++            return token;
++        }
++
++        public boolean isReady() {
++            return enabled && service.isTokenValid(token);
++        }
++
++        @Override
++        public String toString() {
++            return service.name();
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/adapter/SubtitleAdapter.java b/app/src/main/java/com/fongmi/android/tv/ui/adapter/SubtitleAdapter.java
+new file mode 100644
+index 0000000..2e175f6
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/ui/adapter/SubtitleAdapter.java
+@@ -0,0 +1,98 @@
++package com.fongmi.android.tv.ui.adapter;
++
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.recyclerview.widget.RecyclerView;
++
++import com.fongmi.android.tv.bean.SubtitleSearchItem;
++import com.fongmi.android.tv.databinding.AdapterSubtitleBinding;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public class SubtitleAdapter extends RecyclerView.Adapter<SubtitleAdapter.ViewHolder> {
++
++    private final OnClickListener listener;
++    private final List<SubtitleSearchItem> mItems;
++    private boolean showSource;
++
++    public interface OnClickListener {
++
++        void onItemClick(SubtitleSearchItem item);
++    }
++
++    public SubtitleAdapter(OnClickListener listener) {
++        this.listener = listener;
++        this.mItems = new ArrayList<>();
++    }
++
++    public void setShowSource(boolean showSource) {
++        if (this.showSource == showSource) return;
++        this.showSource = showSource;
++        notifyItemRangeChanged(0, getItemCount());
++    }
++
++    public void clear() {
++        int size = mItems.size();
++        mItems.clear();
++        notifyItemRangeRemoved(0, size);
++    }
++
++    public List<SubtitleSearchItem> getItems() {
++        return new ArrayList<>(mItems);
++    }
++
++    public void setItems(List<SubtitleSearchItem> items) {
++        clear();
++        addAll(items);
++    }
++
++    public void addAll(List<SubtitleSearchItem> items) {
++        if (items == null || items.isEmpty()) return;
++        int position = mItems.size();
++        mItems.addAll(items);
++        notifyItemRangeInserted(position, items.size());
++    }
++
++    @Override
++    public int getItemCount() {
++        return mItems.size();
++    }
++
++    @NonNull
++    @Override
++    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
++        return new ViewHolder(AdapterSubtitleBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
++    }
++
++    @Override
++    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
++        SubtitleSearchItem item = mItems.get(position);
++        Service service = item.getService();
++        String text = item.getText();
++        if (showSource && service != null) text = holder.itemView.getResources().getString(service.label) + " · " + text;
++        holder.binding.text.setText(text);
++        holder.binding.text.setSelected(false);
++    }
++
++    public class ViewHolder extends RecyclerView.ViewHolder implements View.OnClickListener {
++
++        private final AdapterSubtitleBinding binding;
++
++        public ViewHolder(@NonNull AdapterSubtitleBinding binding) {
++            super(binding.getRoot());
++            this.binding = binding;
++            itemView.setOnClickListener(this);
++        }
++
++        @Override
++        public void onClick(View view) {
++            int position = getAdapterPosition();
++            if (position != RecyclerView.NO_POSITION && position >= 0 && position < mItems.size()) listener.onItemClick(mItems.get(position));
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/OffsetDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/OffsetDialog.java
+new file mode 100644
+index 0000000..338655f
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/OffsetDialog.java
+@@ -0,0 +1,86 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.content.DialogInterface;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.fragment.app.Fragment;
++import androidx.fragment.app.FragmentActivity;
++import androidx.viewbinding.ViewBinding;
++
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.databinding.DialogOffsetBinding;
++import com.fongmi.android.tv.utils.ResUtil;
++
++import java.util.Locale;
++
++public final class OffsetDialog extends BaseDialog {
++
++    private static final int STEP_MS = 100;
++
++    private DialogOffsetBinding binding;
++    private Listener listener;
++    private int initial;
++
++    public interface Listener {
++
++        void onOffsetChanged();
++    }
++
++    public static OffsetDialog create() {
++        return new OffsetDialog();
++    }
++
++    public OffsetDialog listener(Listener listener) {
++        this.listener = listener;
++        return this;
++    }
++
++    public void show(FragmentActivity activity) {
++        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof OffsetDialog) return;
++        initial = Setting.getTextOffsetMs();
++        show(activity.getSupportFragmentManager(), null);
++    }
++
++    @Override
++    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
++        return binding = DialogOffsetBinding.inflate(inflater, container, false);
++    }
++
++    @Override
++    protected void initView() {
++        updateValue();
++    }
++
++    @Override
++    protected void initEvent() {
++        binding.minus.setOnClickListener(view -> change(Setting.getTextOffsetMs() - STEP_MS));
++        binding.plus.setOnClickListener(view -> change(Setting.getTextOffsetMs() + STEP_MS));
++        binding.reset.setOnClickListener(view -> change(0));
++        binding.close.setOnClickListener(view -> dismiss());
++    }
++
++    private void change(int value) {
++        Setting.putTextOffsetMs(value);
++        updateValue();
++    }
++
++    private void updateValue() {
++        binding.textValue.setText(String.format(Locale.US, "%+d ms", Setting.getTextOffsetMs()));
++    }
++
++    @Override
++    public void onDismiss(@NonNull DialogInterface dialog) {
++        super.onDismiss(dialog);
++        if (listener != null && Setting.getTextOffsetMs() != initial) listener.onOffsetChanged();
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        getDialog().getWindow().setLayout(ResUtil.dp2px(340), -1);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
+index 7f5c7d5..9fd05a6 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleDialog.java
+@@ -1,18 +1,18 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
++import android.graphics.drawable.Drawable;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.ImageView;
+ 
+ import androidx.annotation.NonNull;
+-import androidx.core.graphics.drawable.DrawableCompat;
+ import androidx.annotation.Nullable;
++import androidx.core.graphics.drawable.DrawableCompat;
+ import androidx.fragment.app.Fragment;
+ import androidx.fragment.app.FragmentActivity;
+ import androidx.media3.ui.SubtitleView;
+ import androidx.viewbinding.ViewBinding;
+-import android.graphics.drawable.Drawable;
+ 
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.databinding.DialogSubtitleBinding;
+@@ -22,6 +22,8 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
+ 
+ public final class SubtitleDialog extends BaseDialog {
+ 
++    private static final float SCALE_STEP = 0.1f;
++
+     private DialogSubtitleBinding binding;
+     private SubtitleView subtitleView;
+     private boolean full;
+@@ -57,12 +59,14 @@ public final class SubtitleDialog extends BaseDialog {
+ 
+     @Override
+     protected void initView() {
+-        int count = binding.getRoot().getChildCount();
+         // Drawable#setTint is API 21; DrawableCompat also works on API 19.
+-        if (full) for (int i = 0; i < count; i++) {
+-            Drawable drawable = ((ImageView) binding.getRoot().getChildAt(i)).getDrawable();
++        if (full) for (int i = 0; i < binding.getRoot().getChildCount(); i++) {
++            View child = binding.getRoot().getChildAt(i);
++            if (!(child instanceof ImageView)) continue;
++            Drawable drawable = ((ImageView) child).getDrawable();
+             if (drawable != null) DrawableCompat.setTint(drawable.mutate(), MDColor.WHITE);
+         }
++        updatePercent();
+     }
+ 
+     @Override
+@@ -93,10 +97,15 @@ public final class SubtitleDialog extends BaseDialog {
+         subtitleView.setBottomPaddingFraction(fraction);
+     }
+ 
+-    private void applyTextSize(float value) {
+-        float fraction = Math.max(0f, value);
+-        Setting.putSubtitleTextSize(fraction);
+-        subtitleView.setFractionalTextSize(fraction);
++    private void applyTextScale(float scale) {
++        scale = Math.max(Setting.MIN_SUBTITLE_SCALE, Math.min(Setting.MAX_SUBTITLE_SCALE, scale));
++        Setting.putSubtitleScale(scale);
++        subtitleView.setFractionalTextSize(currentTextSize() * scale);
++        updatePercent();
++    }
++
++    private void updatePercent() {
++        binding.percent.setText(Math.round(Setting.getSubtitleScale() * 100f) + "%");
+     }
+ 
+     private void onUp(View view) {
+@@ -108,24 +117,26 @@ public final class SubtitleDialog extends BaseDialog {
+     }
+ 
+     private void onLarge(View view) {
+-        applyTextSize(currentTextSize() + 0.002f);
++        applyTextScale(Setting.getSubtitleScale() + SCALE_STEP);
+     }
+ 
+     private void onSmall(View view) {
+-        applyTextSize(currentTextSize() - 0.002f);
++        applyTextScale(Setting.getSubtitleScale() - SCALE_STEP);
+     }
+ 
+     private void onReset(View view) {
+         Setting.putSubtitleTextSize(0);
+         Setting.putSubtitleBottomPadding(0);
++        Setting.putSubtitleScale(1.0f);
+         subtitleView.setUserDefaultTextSize();
+         subtitleView.setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION);
++        updatePercent();
+     }
+ 
+     @Override
+     public void onResume() {
+         super.onResume();
+         if (full) setDimAmount(0.5f);
+-        getDialog().getWindow().setLayout(ResUtil.dp2px(248), -1);
++        getDialog().getWindow().setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, -1);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleSearchDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleSearchDialog.java
+new file mode 100644
+index 0000000..c2911b4
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleSearchDialog.java
+@@ -0,0 +1,356 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.content.DialogInterface;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.inputmethod.EditorInfo;
++import android.widget.TextView;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.fragment.app.Fragment;
++import androidx.fragment.app.FragmentActivity;
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++import androidx.viewbinding.ViewBinding;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.api.SubtitleApi;
++import com.fongmi.android.tv.api.SubtitleQuery;
++import com.fongmi.android.tv.bean.Sub;
++import com.fongmi.android.tv.bean.SubtitleSearchItem;
++import com.fongmi.android.tv.databinding.DialogSubtitleSearchBinding;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Option;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.ui.adapter.SubtitleAdapter;
++import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
++import com.fongmi.android.tv.utils.ResUtil;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.Map;
++
++public final class SubtitleSearchDialog extends BaseDialog implements SubtitleAdapter.OnClickListener {
++
++    public interface Listener {
++
++        void onSubtitleSelected(Sub sub);
++    }
++
++    private final SubtitleApi api = new SubtitleApi();
++    private final SubtitleAdapter adapter = new SubtitleAdapter(this);
++    private DialogSubtitleSearchBinding binding;
++    private Listener listener;
++    private String keyword;
++    private String episodeLabel;
++    private SubtitleQuery query;
++    private List<Option> readyOptions = new ArrayList<>();
++    private int sourceIndex = -1;
++    private Map<Service, Integer> offsets = Collections.emptyMap();
++    private boolean loading;
++    private boolean keywordInit;
++
++    public static SubtitleSearchDialog create() {
++        return new SubtitleSearchDialog();
++    }
++
++    public SubtitleSearchDialog keyword(String keyword) {
++        this.keyword = keyword;
++        return this;
++    }
++
++    public SubtitleSearchDialog episode(String episode) {
++        this.episodeLabel = episode;
++        return this;
++    }
++
++    public void show(FragmentActivity activity, Listener listener) {
++        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof SubtitleSearchDialog) return;
++        this.listener = listener;
++        show(activity.getSupportFragmentManager(), null);
++    }
++
++    @Override
++    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
++        return binding = DialogSubtitleSearchBinding.inflate(inflater, container, false);
++    }
++
++    @Override
++    protected void initView() {
++        binding.recycler.setHasFixedSize(false);
++        binding.recycler.setAdapter(adapter);
++        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 12));
++        binding.recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
++            @Override
++            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
++                if (dy <= 0 || loading || offsets.isEmpty()) return;
++                RecyclerView.LayoutManager manager = recyclerView.getLayoutManager();
++                if (!(manager instanceof LinearLayoutManager)) return;
++                if (((LinearLayoutManager) manager).findLastVisibleItemPosition() >= adapter.getItemCount() - 2) loadMore();
++            }
++        });
++        binding.source.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                onSource();
++            }
++        });
++        binding.services.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                onServices();
++            }
++        });
++        binding.search.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                search(false);
++            }
++        });
++        binding.keyword.setOnEditorActionListener(new TextView.OnEditorActionListener() {
++            @Override
++            public boolean onEditorAction(TextView textView, int actionId, android.view.KeyEvent event) {
++                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
++                    search(false);
++                    return true;
++                }
++                return false;
++            }
++        });
++        binding.episode.setOnEditorActionListener(new TextView.OnEditorActionListener() {
++            @Override
++            public boolean onEditorAction(TextView textView, int actionId, android.view.KeyEvent event) {
++                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
++                    search(false);
++                    return true;
++                }
++                return false;
++            }
++        });
++        if (!keywordInit) {
++            keywordInit = true;
++            binding.keyword.setText(keyword == null ? "" : keyword);
++            binding.episode.setText(SubtitleQuery.episodeInput(episodeLabel));
++        }
++        refreshSources();
++    }
++
++    @Override
++    protected void initEvent() {
++    }
++
++    private void refreshSources() {
++        readyOptions = SubtitleServiceSetting.getReadyOptions();
++        if (sourceIndex >= readyOptions.size()) sourceIndex = -1;
++        updateSourceText();
++        if (readyOptions.isEmpty()) {
++            setStatus(getString(R.string.subtitle_search_no_service));
++        } else if (getString(R.string.subtitle_search_no_service).equals(binding.status.getText().toString())) {
++            setStatus("");
++        }
++    }
++
++    private void updateSourceText() {
++        if (sourceIndex < 0 || sourceIndex >= readyOptions.size()) {
++            binding.source.setText(R.string.subtitle_search_source_all);
++        } else {
++            binding.source.setText(getString(R.string.subtitle_search_source, ResUtil.getString(readyOptions.get(sourceIndex).service().label)));
++        }
++    }
++
++    private void onSource() {
++        readyOptions = SubtitleServiceSetting.getReadyOptions();
++        if (readyOptions.isEmpty()) {
++            setStatus(getString(R.string.subtitle_search_no_service));
++            return;
++        }
++        sourceIndex++;
++        if (sourceIndex >= readyOptions.size()) sourceIndex = -1;
++        updateSourceText();
++        search(false);
++    }
++
++    private void onServices() {
++        SubtitleServicesDialog.create().onChanged(new Runnable() {
++            @Override
++            public void run() {
++                refreshSources();
++            }
++        }).show(getChildFragmentManager(), null);
++    }
++
++    private List<Option> currentOptions() {
++        if (sourceIndex >= 0 && sourceIndex < readyOptions.size()) return Collections.singletonList(readyOptions.get(sourceIndex));
++        return readyOptions;
++    }
++
++    private void search(final boolean append) {
++        if (loading) return;
++        String text = binding.keyword.getText().toString().trim();
++        if (text.isEmpty()) {
++            setStatus(getString(R.string.subtitle_search_keyword));
++            return;
++        }
++        final SubtitleQuery built;
++        try {
++            built = SubtitleQuery.from(text, binding.episode.getText().toString());
++        } catch (IllegalArgumentException e) {
++            setStatus(getString(R.string.subtitle_search_episode_invalid));
++            return;
++        }
++        List<Option> options = currentOptions();
++        if (options.isEmpty()) {
++            setStatus(getString(R.string.subtitle_search_no_service));
++            return;
++        }
++        query = built;
++        if (!append) {
++            offsets = Collections.emptyMap();
++            adapter.clear();
++        }
++        loading = true;
++        binding.progress.setVisibility(View.VISIBLE);
++        setStatus(getString(R.string.subtitle_search_loading));
++        api.search(options, built, offsets, new SubtitleApi.Callback<SubtitleApi.SearchResult>() {
++            @Override
++            public void onSuccess(SubtitleApi.SearchResult result) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                adapter.setShowSource(sourceIndex < 0);
++                if (result.getItems().isEmpty()) {
++                    if (!append) adapter.clear();
++                } else {
++                    adapter.addAll(result.getItems());
++                }
++                offsets = result.getOffsets();
++                if (adapter.getItemCount() == 0) setStatus(getString(R.string.subtitle_search_empty));
++                else if (result.getFailedSources().isEmpty()) setStatus("");
++                else setStatus(getString(R.string.subtitle_search_failed, failedText(result.getFailedSources())));
++            }
++
++            @Override
++            public void onError(Exception e) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                setStatus(getString(R.string.subtitle_search_failed, message(e)));
++            }
++        });
++    }
++
++    private void loadMore() {
++        if (loading || offsets.isEmpty() || query == null) return;
++        search(true);
++    }
++
++    @Override
++    public void onItemClick(SubtitleSearchItem item) {
++        if (loading) return;
++        if (!item.hasUrl()) {
++            if (item.getService() == Service.ASSRT) detail(item);
++            return;
++        }
++        if (!item.isRemote()) {
++            apply(item.toSub());
++            return;
++        }
++        download(item);
++    }
++
++    private void detail(final SubtitleSearchItem item) {
++        Option option = SubtitleServiceSetting.getOption(Service.ASSRT);
++        loading = true;
++        binding.progress.setVisibility(View.VISIBLE);
++        setStatus(getString(R.string.subtitle_search_loading));
++        api.detail(option, item.getId(), new SubtitleApi.Callback<List<SubtitleSearchItem>>() {
++            @Override
++            public void onSuccess(List<SubtitleSearchItem> files) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                if (files.size() == 1) {
++                    download(files.get(0));
++                    return;
++                }
++                adapter.setItems(files);
++                setStatus("");
++            }
++
++            @Override
++            public void onError(Exception e) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                setStatus(getString(R.string.subtitle_search_failed, message(e)));
++            }
++        });
++    }
++
++    private void download(final SubtitleSearchItem item) {
++        Option option = SubtitleServiceSetting.getOption(item.getService() == null ? Service.SUBTITLEDB : item.getService());
++        loading = true;
++        binding.progress.setVisibility(View.VISIBLE);
++        setStatus(getString(R.string.subtitle_search_downloading));
++        api.loadSubtitle(option, item, new SubtitleApi.Callback<List<SubtitleSearchItem>>() {
++            @Override
++            public void onSuccess(List<SubtitleSearchItem> items) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                if (items.isEmpty()) {
++                    setStatus(getString(R.string.subtitle_search_detail_empty));
++                    return;
++                }
++                if (items.size() == 1) {
++                    apply(items.get(0).toSub());
++                    return;
++                }
++                adapter.setItems(items);
++                setStatus("");
++            }
++
++            @Override
++            public void onError(Exception e) {
++                loading = false;
++                binding.progress.setVisibility(View.GONE);
++                setStatus(getString(R.string.subtitle_search_download_failed, message(e)));
++            }
++        });
++    }
++
++    private void apply(Sub sub) {
++        if (listener != null) listener.onSubtitleSelected(sub);
++        dismiss();
++    }
++
++    private void setStatus(String text) {
++        binding.status.setText(text);
++        binding.status.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
++    }
++
++    private String failedText(List<Service> services) {
++        StringBuilder builder = new StringBuilder();
++        for (Service service : services) {
++            if (builder.length() > 0) builder.append(", ");
++            builder.append(ResUtil.getString(service.label));
++        }
++        return builder.toString();
++    }
++
++    private String message(Exception e) {
++        if (e == null) return "";
++        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
++    }
++
++    @Override
++    public void onDismiss(@NonNull DialogInterface dialog) {
++        api.cancel();
++        super.onDismiss(dialog);
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        int width = ResUtil.getScreenWidth();
++        getDialog().getWindow().setLayout(Math.min(width - ResUtil.dp2px(32), ResUtil.dp2px(560)), -1);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleServicesDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleServicesDialog.java
+new file mode 100644
+index 0000000..72fe313
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/SubtitleServicesDialog.java
+@@ -0,0 +1,107 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.viewbinding.ViewBinding;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.databinding.DialogSubtitleServicesBinding;
++import com.fongmi.android.tv.databinding.ItemSubtitleServiceBinding;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Option;
++import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public final class SubtitleServicesDialog extends BaseDialog {
++
++    private final List<Row> rows = new ArrayList<>();
++    private DialogSubtitleServicesBinding binding;
++    private Runnable onChanged;
++
++    private static final class Row {
++
++        final Service service;
++        final ItemSubtitleServiceBinding binding;
++
++        Row(Service service, ItemSubtitleServiceBinding binding) {
++            this.service = service;
++            this.binding = binding;
++        }
++    }
++
++    public static SubtitleServicesDialog create() {
++        return new SubtitleServicesDialog();
++    }
++
++    public SubtitleServicesDialog onChanged(Runnable onChanged) {
++        this.onChanged = onChanged;
++        return this;
++    }
++
++    @Override
++    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
++        return binding = DialogSubtitleServicesBinding.inflate(inflater, container, false);
++    }
++
++    @Override
++    protected void initView() {
++        rows.clear();
++        LayoutInflater inflater = LayoutInflater.from(getContext());
++        for (Service service : Service.values()) {
++            ItemSubtitleServiceBinding row = ItemSubtitleServiceBinding.inflate(inflater, binding.container, false);
++            Option option = SubtitleServiceSetting.getOption(service);
++            row.check.setText(service.label);
++            row.check.setChecked(option.enabled());
++            if (service.needsToken) {
++                row.token.setVisibility(View.VISIBLE);
++                row.token.setText(option.token());
++            } else {
++                row.token.setVisibility(View.GONE);
++            }
++            binding.container.addView(row.getRoot());
++            rows.add(new Row(service, row));
++        }
++    }
++
++    @Override
++    protected void initEvent() {
++        binding.save.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                save();
++            }
++        });
++    }
++
++    private void save() {
++        for (Row row : rows) {
++            String token = row.binding.token.getText().toString().trim();
++            boolean enabled = row.binding.check.isChecked();
++            if (enabled && !SubtitleServiceSetting.canEnable(row.service, token)) {
++                Notify.show(getString(R.string.subtitle_service_token_required, ResUtil.getString(row.service.label)));
++                return;
++            }
++        }
++        for (Row row : rows) {
++            String token = row.binding.token.getText().toString().trim();
++            boolean enabled = row.binding.check.isChecked();
++            SubtitleServiceSetting.put(row.service, enabled, row.service.needsToken ? token : null);
++        }
++        if (onChanged != null) onChanged.run();
++        dismiss();
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        getDialog().getWindow().setLayout(ResUtil.dp2px(380), -1);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
+index d33ba14..3d193dc 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
+@@ -15,6 +15,7 @@ import androidx.media3.common.MimeTypes;
+ import androidx.media3.common.Tracks;
+ import androidx.viewbinding.ViewBinding;
+ 
++import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.bean.Sub;
+ import com.fongmi.android.tv.bean.Track;
+@@ -92,6 +93,8 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
+         binding.choose.setVisibility(type == C.TRACK_TYPE_TEXT && player.isExo() && vod ? View.VISIBLE : View.GONE);
+         binding.subtitle.setVisibility(type == C.TRACK_TYPE_TEXT ? View.VISIBLE : View.GONE);
++        binding.search.setVisibility(type == C.TRACK_TYPE_TEXT && vod ? View.VISIBLE : View.GONE);
++        binding.offset.setVisibility(type == C.TRACK_TYPE_TEXT && vod ? View.VISIBLE : View.GONE);
+         binding.title.setText(ResUtil.getStringArray(R.array.select_track)[type - 1]);
+     }
+ 
+@@ -99,6 +102,20 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+     protected void initEvent() {
+         binding.choose.setOnClickListener(this::showChooser);
+         binding.subtitle.setOnClickListener(this::onSubtitle);
++        binding.search.setOnClickListener(this::onSearch);
++        binding.offset.setOnClickListener(this::onOffset);
++    }
++
++    private void onSearch(View view) {
++        final Listener target = listener;
++        dismiss();
++        if (target != null) App.post(target::onSubtitleSearchClick, 150);
++    }
++
++    private void onOffset(View view) {
++        final Listener target = listener;
++        dismiss();
++        if (target != null) App.post(target::onOffsetClick, 150);
+     }
+ 
+     private void onSubtitle(View view) {
+@@ -171,6 +188,12 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+         void onTrackClick(Track item);
+ 
+         void onSubtitleClick();
++
++        default void onSubtitleSearchClick() {
++        }
++
++        default void onOffsetClick() {
++        }
+     }
+ 
+     public interface ChooserListener {
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/SubtitleArchive.java b/app/src/main/java/com/fongmi/android/tv/utils/SubtitleArchive.java
+new file mode 100644
+index 0000000..1734dcb
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/SubtitleArchive.java
+@@ -0,0 +1,174 @@
++package com.fongmi.android.tv.utils;
++
++import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.Path;
++
++import java.io.BufferedInputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.InterruptedIOException;
++import java.security.MessageDigest;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++import okhttp3.Request;
++import okhttp3.Response;
++import okhttp3.ResponseBody;
++
++public final class SubtitleArchive {
++
++    private static final String ZIP = ".zip";
++    private static final String CACHE_DIR = "subtitle/";
++    private static final int MAX_ENTRIES = 256;
++    private static final long MAX_DOWNLOAD_BYTES = 32L * 1024 * 1024;
++    private static final long MAX_EXTRACTED_BYTES = 128L * 1024 * 1024;
++
++    public interface Cancel {
++
++        boolean isCanceled();
++    }
++
++    public static boolean isZip(String name, String url) {
++        return ZIP.equals(getFileExtension(name, url));
++    }
++
++    public static boolean isSupported(String name, String url) {
++        return !getFileExtension(name, url).isEmpty();
++    }
++
++    public static File download(Request request, String name, String url, Cancel cancel) throws IOException {
++        File file = getFile(name, url);
++        File parent = file.getParentFile();
++        if (parent != null && !parent.exists()) parent.mkdirs();
++        File temp = new File(file.getAbsolutePath() + ".tmp");
++        Response response = null;
++        try {
++            response = OkHttp.client(20 * 1000).newCall(request).execute();
++            if (!response.isSuccessful()) throw new IOException("HTTP " + response.code() + " " + response.message());
++            ResponseBody body = response.body();
++            if (body == null) throw new IOException("Empty response");
++            InputStream input = body.byteStream();
++            FileOutputStream output = new FileOutputStream(temp);
++            try {
++                byte[] buffer = new byte[8192];
++                long total = 0;
++                int read;
++                while ((read = input.read(buffer)) != -1) {
++                    if (cancel != null && cancel.isCanceled()) throw new InterruptedIOException();
++                    total += read;
++                    if (total > MAX_DOWNLOAD_BYTES) throw new IOException("File too large");
++                    output.write(buffer, 0, read);
++                }
++            } finally {
++                try {
++                    output.close();
++                } catch (IOException ignored) {
++                }
++                try {
++                    input.close();
++                } catch (IOException ignored) {
++                }
++            }
++            if (file.exists()) file.delete();
++            if (!temp.renameTo(file)) {
++                Path.copy(new FileInputStream(temp), file);
++                temp.delete();
++                if (!file.exists()) throw new IOException("Failed to save file");
++            }
++            return file;
++        } catch (IOException e) {
++            temp.delete();
++            throw e;
++        } finally {
++            if (response != null) response.close();
++        }
++    }
++
++    public static List<File> unzip(File archive, String url, Cancel cancel) throws IOException {
++        File dir = Path.cache(CACHE_DIR + getKey(url) + "/");
++        deleteRecursive(dir);
++        if (!dir.exists() && !dir.mkdirs()) throw new IOException("Cannot create cache directory");
++        List<File> result = new ArrayList<>();
++        String rootPath = dir.getCanonicalPath() + File.separator;
++        ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)));
++        try {
++            byte[] buffer = new byte[8192];
++            int entries = 0;
++            long total = 0;
++            ZipEntry entry;
++            while ((entry = zis.getNextEntry()) != null) {
++                if (cancel != null && cancel.isCanceled()) throw new InterruptedIOException();
++                if (++entries > MAX_ENTRIES) throw new IOException("Too many files in archive");
++                if (entry.isDirectory()) continue;
++                String entryName = entry.getName();
++                if (entryName == null || entryName.isEmpty()) continue;
++                if (!SubtitleFile.isSubtitle(entryName)) continue;
++                File out = new File(dir, entryName.replace('\\', '/'));
++                if (!out.getCanonicalPath().startsWith(rootPath)) continue;
++                File parent = out.getParentFile();
++                if (parent != null && !parent.exists()) parent.mkdirs();
++                FileOutputStream os = new FileOutputStream(out);
++                try {
++                    int read;
++                    while ((read = zis.read(buffer)) != -1) {
++                        if (cancel != null && cancel.isCanceled()) throw new InterruptedIOException();
++                        total += read;
++                        if (total > MAX_EXTRACTED_BYTES) throw new IOException("Archive too large");
++                        os.write(buffer, 0, read);
++                    }
++                } finally {
++                    os.close();
++                }
++                result.add(out);
++            }
++        } finally {
++            try {
++                zis.close();
++            } catch (IOException ignored) {
++            }
++        }
++        return result;
++    }
++
++    private static void deleteRecursive(File file) {
++        if (file == null || !file.exists()) return;
++        if (file.isDirectory()) {
++            File[] children = file.listFiles();
++            if (children != null) for (File child : children) deleteRecursive(child);
++        }
++        file.delete();
++    }
++
++    private static String getKey(String url) {
++        return md5(url == null ? "" : url);
++    }
++
++    private static String md5(String text) {
++        try {
++            MessageDigest digest = MessageDigest.getInstance("MD5");
++            byte[] bytes = digest.digest(text.getBytes("UTF-8"));
++            StringBuilder builder = new StringBuilder(bytes.length * 2);
++            for (byte value : bytes) builder.append(String.format("%02x", value & 0xff));
++            return builder.toString();
++        } catch (Exception e) {
++            return String.valueOf(text.hashCode());
++        }
++    }
++
++    private static File getFile(String name, String url) {
++        return Path.cache(CACHE_DIR + getKey(url) + getFileExtension(name, url));
++    }
++
++    static String getFileExtension(String name, String url) {
++        String file = SubtitleFile.getExtension(name);
++        String path = SubtitleFile.getExtension(url);
++        if (ZIP.equals(file) || ZIP.equals(path)) return ZIP;
++        if (SubtitleFile.isSubtitleExtension(file)) return file;
++        return SubtitleFile.isSubtitleExtension(path) ? path : "";
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/SubtitleFile.java b/app/src/main/java/com/fongmi/android/tv/utils/SubtitleFile.java
+new file mode 100644
+index 0000000..ce70248
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/SubtitleFile.java
+@@ -0,0 +1,49 @@
++package com.fongmi.android.tv.utils;
++
++import androidx.annotation.Nullable;
++import androidx.media3.common.MimeTypes;
++
++import java.util.Locale;
++
++public final class SubtitleFile {
++
++    public static boolean isSubtitle(String path) {
++        return isSubtitleExtension(getExtension(path));
++    }
++
++    public static String getMimeType(String path) {
++        if (path == null || path.isEmpty()) return "";
++        String mimeType = findMimeType(getExtension(path));
++        return mimeType == null ? MimeTypes.APPLICATION_SUBRIP : mimeType;
++    }
++
++    public static String getMimeType(String name, String path) {
++        String mimeType = findMimeType(getExtension(name));
++        if (mimeType != null) return mimeType;
++        return getMimeType(path == null || path.isEmpty() ? name : path);
++    }
++
++    static String getExtension(String text) {
++        if (text == null || text.isEmpty()) return "";
++        String path = text.trim();
++        int query = path.indexOf('?');
++        if (query >= 0) path = path.substring(0, query);
++        int fragment = path.indexOf('#');
++        if (fragment >= 0) path = path.substring(0, fragment);
++        int index = path.lastIndexOf('.');
++        return index < 0 ? "" : path.substring(index).toLowerCase(Locale.ROOT);
++    }
++
++    static boolean isSubtitleExtension(String extension) {
++        return findMimeType(extension) != null;
++    }
++
++    @Nullable
++    private static String findMimeType(String extension) {
++        if (".srt".equals(extension)) return MimeTypes.APPLICATION_SUBRIP;
++        if (".ass".equals(extension) || ".ssa".equals(extension)) return MimeTypes.TEXT_SSA;
++        if (".vtt".equals(extension)) return MimeTypes.TEXT_VTT;
++        if (".ttml".equals(extension) || ".xml".equals(extension) || ".dfxp".equals(extension)) return MimeTypes.APPLICATION_TTML;
++        return null;
++    }
++}
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index cc983c4..a2d530d 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -35,6 +35,7 @@
+     <string name="play_prev">上集</string>
+     <string name="play_episodes">选集</string>
+     <string name="play_loop">循环</string>
++    <string name="play_repeat">单集</string>
+     <string name="play_timer">定时</string>
+     <string name="play_time">时间</string>
+     <string name="play_netspeed">网速</string>
+@@ -53,6 +54,38 @@
+     <string name="play_track_text">字幕</string>
+     <string name="play_track_audio">音轨</string>
+     <string name="play_track_video">视轨</string>
++    <string name="offset_text">字幕偏移</string>
++    <string name="offset_audio">音轨偏移</string>
++    <string name="offset_setting">偏移设置</string>
++    <string name="offset_reset">重置</string>
++    <string name="offset_confirm">完成</string>
++    <string name="offset_audio_unsupported">当前播放内核（media3 1.4.1）不支持音轨偏移，仅支持字幕偏移。</string>
++    <string name="subtitle_search">搜索字幕</string>
++    <string name="subtitle_search_keyword">片名或关键词</string>
++    <string name="subtitle_search_episode">集数，如 S01E02 或 第1集</string>
++    <string name="subtitle_search_source">来源：%s</string>
++    <string name="subtitle_search_source_all">全部来源</string>
++    <string name="subtitle_search_services">服务设置</string>
++    <string name="subtitle_search_action">搜索</string>
++    <string name="subtitle_search_loading">搜索中…</string>
++    <string name="subtitle_search_empty">未找到字幕</string>
++    <string name="subtitle_search_failed">搜索失败：%s</string>
++    <string name="subtitle_search_episode_invalid">集数格式无效</string>
++    <string name="subtitle_search_no_service">请先在“服务设置”中启用或配置字幕源</string>
++    <string name="subtitle_search_downloading">下载中…</string>
++    <string name="subtitle_search_download_failed">下载失败：%s</string>
++    <string name="subtitle_search_applied">字幕已应用</string>
++    <string name="subtitle_search_need_exo">在线字幕仅支持 EXO 播放器</string>
++    <string name="subtitle_search_detail_empty">未找到可下载的字幕文件</string>
++    <string name="subtitle_service_title">字幕服务</string>
++    <string name="subtitle_service_xunlei">迅雷字幕</string>
++    <string name="subtitle_service_shooter">射手字幕</string>
++    <string name="subtitle_service_assrt">ASSRT</string>
++    <string name="subtitle_service_subtitledb">SubtitleDB</string>
++    <string name="subtitle_service_token_hint">API Token（必填）</string>
++    <string name="subtitle_service_token_required">启用 %s 需要填写 API Token</string>
++    <string name="subtitle_service_save">保存</string>
++    <string name="subtitle_service_none">没有可用的字幕源</string>
+     <string name="play_forward_hint">已切换正序播放</string>
+     <string name="play_backward_hint">已切换倒序播放</string>
+     <string name="play_now">正在播放：<xliff:g name="name">%s</xliff:g></string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 77bc34f..e75338f 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -35,6 +35,7 @@
+     <string name="play_prev">上集</string>
+     <string name="play_episodes">選集</string>
+     <string name="play_loop">循環</string>
++    <string name="play_repeat">單集</string>
+     <string name="play_timer">定時</string>
+     <string name="play_time">時間</string>
+     <string name="play_netspeed">網速</string>
+@@ -53,6 +54,38 @@
+     <string name="play_track_text">字幕</string>
+     <string name="play_track_audio">音軌</string>
+     <string name="play_track_video">視軌</string>
++    <string name="offset_text">字幕偏移</string>
++    <string name="offset_audio">音軌偏移</string>
++    <string name="offset_setting">偏移設定</string>
++    <string name="offset_reset">重設</string>
++    <string name="offset_confirm">完成</string>
++    <string name="offset_audio_unsupported">目前播放核心（media3 1.4.1）不支援音軌偏移，僅支援字幕偏移。</string>
++    <string name="subtitle_search">搜尋字幕</string>
++    <string name="subtitle_search_keyword">片名或關鍵字</string>
++    <string name="subtitle_search_episode">集數，如 S01E02 或 第1集</string>
++    <string name="subtitle_search_source">來源：%s</string>
++    <string name="subtitle_search_source_all">全部來源</string>
++    <string name="subtitle_search_services">服務設定</string>
++    <string name="subtitle_search_action">搜尋</string>
++    <string name="subtitle_search_loading">搜尋中…</string>
++    <string name="subtitle_search_empty">未找到字幕</string>
++    <string name="subtitle_search_failed">搜尋失敗：%s</string>
++    <string name="subtitle_search_episode_invalid">集數格式無效</string>
++    <string name="subtitle_search_no_service">請先在「服務設定」中啟用或設定字幕來源</string>
++    <string name="subtitle_search_downloading">下載中…</string>
++    <string name="subtitle_search_download_failed">下載失敗：%s</string>
++    <string name="subtitle_search_applied">字幕已套用</string>
++    <string name="subtitle_search_need_exo">線上字幕僅支援 EXO 播放器</string>
++    <string name="subtitle_search_detail_empty">未找到可下載的字幕檔案</string>
++    <string name="subtitle_service_title">字幕服務</string>
++    <string name="subtitle_service_xunlei">迅雷字幕</string>
++    <string name="subtitle_service_shooter">射手字幕</string>
++    <string name="subtitle_service_assrt">ASSRT</string>
++    <string name="subtitle_service_subtitledb">SubtitleDB</string>
++    <string name="subtitle_service_token_hint">API Token（必填）</string>
++    <string name="subtitle_service_token_required">啟用 %s 需要填寫 API Token</string>
++    <string name="subtitle_service_save">儲存</string>
++    <string name="subtitle_service_none">沒有可用的字幕來源</string>
+     <string name="play_forward_hint">已切換正序播放</string>
+     <string name="play_backward_hint">已切換倒序播放</string>
+     <string name="play_now">正在播放：<xliff:g name="name">%s</xliff:g></string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index ae7f794..6c51a8a 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -35,6 +35,7 @@
+     <string name="play_prev">Prev</string>
+     <string name="play_episodes">Episodes</string>
+     <string name="play_loop">Loop</string>
++    <string name="play_repeat">Repeat</string>
+     <string name="play_timer">Timer</string>
+     <string name="play_time">Time</string>
+     <string name="play_netspeed">Net Speed</string>
+@@ -53,6 +54,38 @@
+     <string name="play_track_text">Text</string>
+     <string name="play_track_audio">Audio</string>
+     <string name="play_track_video">Video</string>
++    <string name="offset_text">Text offset</string>
++    <string name="offset_audio">Audio offset</string>
++    <string name="offset_setting">Offset settings</string>
++    <string name="offset_reset">Reset</string>
++    <string name="offset_confirm">Done</string>
++    <string name="offset_audio_unsupported">Audio offset is not supported by the current player core (media3 1.4.1); only subtitle offset is adjustable.</string>
++    <string name="subtitle_search">Search subtitles</string>
++    <string name="subtitle_search_keyword">Video name / keyword</string>
++    <string name="subtitle_search_episode">Episode, e.g. S01E02 or 第1集</string>
++    <string name="subtitle_search_source">Source: %s</string>
++    <string name="subtitle_search_source_all">All sources</string>
++    <string name="subtitle_search_services">Services</string>
++    <string name="subtitle_search_action">Search</string>
++    <string name="subtitle_search_loading">Searching…</string>
++    <string name="subtitle_search_empty">No subtitles found</string>
++    <string name="subtitle_search_failed">Search failed: %s</string>
++    <string name="subtitle_search_episode_invalid">Invalid episode format</string>
++    <string name="subtitle_search_no_service">Enable or configure a subtitle source in Services first</string>
++    <string name="subtitle_search_downloading">Downloading…</string>
++    <string name="subtitle_search_download_failed">Download failed: %s</string>
++    <string name="subtitle_search_applied">Subtitle applied</string>
++    <string name="subtitle_search_need_exo">Online subtitles are only supported by the EXO player</string>
++    <string name="subtitle_search_detail_empty">No downloadable subtitle file found</string>
++    <string name="subtitle_service_title">Subtitle services</string>
++    <string name="subtitle_service_xunlei">Xunlei</string>
++    <string name="subtitle_service_shooter">Shooter</string>
++    <string name="subtitle_service_assrt">ASSRT</string>
++    <string name="subtitle_service_subtitledb">SubtitleDB</string>
++    <string name="subtitle_service_token_hint">API token (required)</string>
++    <string name="subtitle_service_token_required">A token is required to enable %s</string>
++    <string name="subtitle_service_save">Save</string>
++    <string name="subtitle_service_none">No subtitle source is ready</string>
+     <string name="play_forward_hint">Normal play switched</string>
+     <string name="play_backward_hint">Reverse play switched</string>
+     <string name="play_now">Playing: <xliff:g name="name">%s</xliff:g></string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index c517f08..ce0693d 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -52,6 +52,7 @@ import com.fongmi.android.tv.bean.Keep;
+ import com.fongmi.android.tv.bean.Parse;
+ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.bean.Site;
++import com.fongmi.android.tv.bean.SkipSegment;
+ import com.fongmi.android.tv.bean.Sub;
+ import com.fongmi.android.tv.bean.Track;
+ import com.fongmi.android.tv.bean.Vod;
+@@ -65,7 +66,9 @@ import com.fongmi.android.tv.event.PlayerEvent;
+ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.model.SiteViewModel;
+ import com.fongmi.android.tv.player.IjkUtil;
++import com.fongmi.android.tv.ui.dialog.OffsetDialog;
+ import com.fongmi.android.tv.ui.dialog.PlayerDialog;
++import com.fongmi.android.tv.ui.dialog.SubtitleSearchDialog;
+ import com.fongmi.android.tv.ui.dialog.SubtitleDialog;
+ import com.fongmi.android.tv.utils.Downloader;
+ import com.fongmi.android.tv.player.exo.ExoUtil;
+@@ -114,6 +117,7 @@ import org.greenrobot.eventbus.ThreadMode;
+ import java.io.File;
+ import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.Iterator;
+ import java.util.List;
+@@ -150,6 +154,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     private List<String> mBroken;
+     private History mHistory;
+     private Players mPlayers;
++    private List<SkipSegment> mSkipSegments = Collections.emptyList();
+     private boolean foreground;
+     private boolean fullscreen;
+     private boolean initTrack;
+@@ -352,6 +357,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         setDanmuView();
+         setViewModel();
+         showProgress();
++        mBinding.control.action.repeat.setActivated(Setting.isRepeatOne());
+         checkId();
+     }
+ 
+@@ -384,6 +390,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         mBinding.control.action.audio.setOnClickListener(this::onTrack);
+         mBinding.control.action.video.setOnClickListener(this::onTrack);
+         mBinding.control.action.loop.setOnClickListener(view -> onLoop());
++        mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
+         mBinding.control.action.scale.setOnClickListener(view -> onScale());
+         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
+         mBinding.control.action.reset.setOnClickListener(view -> onReset());
+@@ -628,6 +635,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         mViewModel.playerContent(getKey(), flag.getFlag(), episode.getUrl());
+         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+         updateHistory(episode, replay);
++        mSkipSegments = Collections.emptyList();
+         mPlayers.clear();
+         mPlayers.stop();
+         showProgress();
+@@ -640,6 +648,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         setUseParse(VodConfig.hasParse() && ((result.getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(result.getFlag())) || result.getJx() == 1));
+         if (mControlDialog != null && mControlDialog.isVisible()) mControlDialog.setParseVisible(isUseParse());
+         mBinding.control.parse.setVisibility(isFullscreen() && isUseParse() ? View.VISIBLE : View.GONE);
++        mSkipSegments = result.getSkipSegments();
+         mPlayers.start(result, isUseParse(), getSite().isChangeable() ? getSite().getTimeout() : -1);
+         setQualityVisible(result.getUrl().isMulti());
+         mBinding.swipeLayout.setRefreshing(false);
+@@ -680,6 +689,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     @Override
+     public void onItemClick(Result result) {
+         try {
++            mSkipSegments = result.getSkipSegments();
+             mPlayers.start(result, isUseParse(), getSite().isChangeable() ? getSite().getTimeout() : -1);
+             mBinding.danmaku.hide();
+         } catch (Exception e) {
+@@ -863,6 +873,12 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         mBinding.control.action.loop.setActivated(!mBinding.control.action.loop.isActivated());
+     }
+ 
++    private void onRepeat() {
++        Setting.putRepeatOne(!Setting.isRepeatOne());
++        mBinding.control.action.repeat.setActivated(Setting.isRepeatOne());
++        setR1Callback();
++    }
++
+     private void onScale() {
+         int index = getScale();
+         String[] array = ResUtil.getStringArray(R.array.select_scale);
+@@ -1255,6 +1271,31 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         App.post(() -> SubtitleDialog.create().view(subtitleView).full(isFullscreen()).show(this), 200);
+     }
+ 
++    @Override
++    public void onSubtitleSearchClick() {
++        SubtitleSearchDialog.create().keyword(mHistory.getVodName()).episode(getEpisode().getName()).show(this, new SubtitleSearchDialog.Listener() {
++            @Override
++            public void onSubtitleSelected(Sub sub) {
++                if (!mPlayers.isExo()) {
++                    Notify.show(R.string.subtitle_search_need_exo);
++                    return;
++                }
++                mPlayers.setSub(sub);
++                Notify.show(R.string.subtitle_search_applied);
++            }
++        });
++    }
++
++    @Override
++    public void onOffsetClick() {
++        OffsetDialog.create().listener(new OffsetDialog.Listener() {
++            @Override
++            public void onOffsetChanged() {
++                mPlayers.refreshSubtitle();
++            }
++        }).show(this);
++    }
++
+     @Override
+     public void onTimeChanged() {
+         onTimeChangeDisplaySpeed();
+@@ -1265,7 +1306,35 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         if (mHistory.getEnding() > 0 && duration > 0 && mHistory.getEnding() + position >= duration) {
+             mClock.setCallback(null);
+             checkNext();
++            return;
++        }
++        if (position >= 0 && duration > 0) skipSegment(position, duration);
++    }
++
++    private void skipSegment(long position, long duration) {
++        SkipSegment segment = findSkipSegment(position);
++        if (segment == null) return;
++        if (segment.isEnding() && (segment.isToEnd() || segment.getEnd() >= duration - 1000)) {
++            mClock.setCallback(null);
++            checkNext();
++            return;
++        }
++        long target = segment.isToEnd() ? duration : segment.getEnd();
++        target = Math.min(target, Math.max(0, duration - 500));
++        if (target > position) mPlayers.seekTo(target);
++    }
++
++    private SkipSegment findSkipSegment(long position) {
++        if (mSkipSegments == null || mSkipSegments.isEmpty()) return null;
++        boolean autoOpening = mHistory.getOpening() == 0;
++        boolean autoEnding = mHistory.getEnding() == 0;
++        for (SkipSegment segment : mSkipSegments) {
++            if (segment == null || !segment.isValid() || !segment.contains(position)) continue;
++            if (segment.isMiddle()) return segment;
++            if (segment.isOpening() && autoOpening) return segment;
++            if (segment.isEnding() && autoEnding) return segment;
+         }
++        return null;
+     }
+ 
+     @Subscribe(threadMode = ThreadMode.MAIN)
+@@ -1341,7 +1410,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     }
+ 
+     private void checkEnded() {
+-        if (mBinding.control.action.loop.isActivated()) {
++        if (Setting.isRepeatOne() || mBinding.control.action.loop.isActivated()) {
+             onReset(true);
+         } else {
+             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+diff --git a/app/src/mobile/res/drawable/ic_action_offset.xml b/app/src/mobile/res/drawable/ic_action_offset.xml
+new file mode 100644
+index 0000000..a17875d
+--- /dev/null
++++ b/app/src/mobile/res/drawable/ic_action_offset.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:tint="?attr/colorControlNormal"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M7,6C7,4.34 8.34,3 10,3C11.31,3 12.42,3.84 12.83,5H20V7H12.83C12.42,8.16 11.31,9 10,9C8.34,9 7,7.66 7,6ZM4,5H6V7H4V5ZM10,5C9.45,5 9,5.45 9,6C9,6.55 9.45,7 10,7C10.55,7 11,6.55 11,6C11,5.45 10.55,5 10,5ZM14,12C14,10.34 15.34,9 17,9C18.31,9 19.42,9.84 19.83,11H20V13H19.83C19.42,14.16 18.31,15 17,15C15.34,15 14,13.66 14,12ZM4,11H13V13H4V11ZM17,11C16.45,11 16,11.45 16,12C16,12.55 16.45,13 17,13C17.55,13 18,12.55 18,12C18,11.45 17.55,11 17,11ZM7,18C7,16.34 8.34,15 10,15C11.31,15 12.42,15.84 12.83,17H20V19H12.83C12.42,20.16 11.31,21 10,21C8.34,21 7,19.66 7,18ZM4,17H6V19H4V17ZM10,17C9.45,17 9,17.45 9,18C9,18.55 9.45,19 10,19C10.55,19 11,18.55 11,18C11,17.45 10.55,17 10,17Z" />
++</vector>
+diff --git a/app/src/mobile/res/layout/adapter_subtitle.xml b/app/src/mobile/res/layout/adapter_subtitle.xml
+new file mode 100644
+index 0000000..7fbb23f
+--- /dev/null
++++ b/app/src/mobile/res/layout/adapter_subtitle.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<TextView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:id="@+id/text"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:layout_marginBottom="8dp"
++    android:background="@drawable/shape_accent"
++    android:ellipsize="marquee"
++    android:singleLine="true"
++    android:textColor="@color/control"
++    android:textSize="14sp"
++    tools:text="Subtitle.srt - zh" />
+diff --git a/app/src/mobile/res/layout/dialog_offset.xml b/app/src/mobile/res/layout/dialog_offset.xml
+new file mode 100644
+index 0000000..ce0c8f8
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_offset.xml
+@@ -0,0 +1,108 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/offset_setting"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="16sp" />
++
++    <TextView
++        android:id="@+id/textLabel"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="16dp"
++        android:text="@string/offset_text"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="13sp" />
++
++    <TextView
++        android:id="@+id/textValue"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:gravity="center"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="26sp"
++        tools:text="+0 ms" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:gravity="center"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/minus"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="-0.1s"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="15sp" />
++
++        <TextView
++            android:id="@+id/plus"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="+0.1s"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="15sp" />
++
++        <TextView
++            android:id="@+id/reset"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:focusable="true"
++            android:gravity="center"
++            android:minWidth="88dp"
++            android:padding="8dp"
++            android:text="@string/offset_reset"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="15sp" />
++
++    </LinearLayout>
++
++    <TextView
++        android:id="@+id/hint"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:text="@string/offset_audio_unsupported"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="12sp" />
++
++    <TextView
++        android:id="@+id/close"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="?attr/selectableItemBackgroundBorderless"
++        android:focusable="true"
++        android:gravity="center"
++        android:padding="10dp"
++        android:text="@string/offset_confirm"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="15sp" />
++
++</LinearLayout>
+diff --git a/app/src/mobile/res/layout/dialog_subtitle.xml b/app/src/mobile/res/layout/dialog_subtitle.xml
+index d99b04d..ea9b4e2 100644
+--- a/app/src/mobile/res/layout/dialog_subtitle.xml
++++ b/app/src/mobile/res/layout/dialog_subtitle.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="wrap_content"
+     android:layout_height="wrap_content"
+     android:orientation="horizontal"
+@@ -50,4 +51,19 @@
+         android:padding="8dp"
+         android:src="@drawable/ic_subtitle_reset" />
+ 
++
++    <TextView
++        android:id="@+id/percent"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_gravity="center_vertical"
++        android:gravity="center"
++        android:minWidth="52dp"
++        android:paddingStart="4dp"
++        android:paddingEnd="4dp"
++        android:focusable="false"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="14sp"
++        tools:text="100%" />
++
+ </LinearLayout>
+\ No newline at end of file
+diff --git a/app/src/mobile/res/layout/dialog_subtitle_search.xml b/app/src/mobile/res/layout/dialog_subtitle_search.xml
+new file mode 100644
+index 0000000..f5e6ba6
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_subtitle_search.xml
+@@ -0,0 +1,114 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="20dp"
++    android:paddingTop="16dp"
++    android:paddingEnd="20dp"
++    android:paddingBottom="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/subtitle_search"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="16sp" />
++
++    <EditText
++        android:id="@+id/keyword"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:hint="@string/subtitle_search_keyword"
++        android:imeOptions="actionSearch"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textSize="15sp" />
++
++    <EditText
++        android:id="@+id/episode"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:hint="@string/subtitle_search_episode"
++        android:imeOptions="actionSearch"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textSize="15sp" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/source"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_source_all"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/services"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_services"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/search"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:padding="8dp"
++            android:text="@string/subtitle_search_action"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="14sp" />
++
++    </LinearLayout>
++
++    <ProgressBar
++        android:id="@+id/progress"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_gravity="center"
++        android:layout_marginTop="8dp"
++        android:visibility="gone" />
++
++    <TextView
++        android:id="@+id/status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:gravity="center"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="13sp" />
++
++    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
++        android:id="@+id/recycler"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:clipChildren="false"
++        android:clipToPadding="false"
++        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
++        app:maxHeight="240dp"
++        tools:listitem="@layout/adapter_subtitle" />
++
++</LinearLayout>
+diff --git a/app/src/mobile/res/layout/dialog_subtitle_services.xml b/app/src/mobile/res/layout/dialog_subtitle_services.xml
+new file mode 100644
+index 0000000..df0d80c
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_subtitle_services.xml
+@@ -0,0 +1,44 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="20dp"
++    android:paddingTop="16dp"
++    android:paddingEnd="20dp"
++    android:paddingBottom="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/subtitle_service_title"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="16sp" />
++
++    <ScrollView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp">
++
++        <LinearLayout
++            android:id="@+id/container"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical" />
++
++    </ScrollView>
++
++    <TextView
++        android:id="@+id/save"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="?attr/selectableItemBackground"
++        android:gravity="center"
++        android:padding="10dp"
++        android:text="@string/subtitle_service_save"
++        android:textColor="?android:attr/textColorPrimary"
++        android:textSize="15sp" />
++
++</LinearLayout>
+diff --git a/app/src/mobile/res/layout/dialog_track.xml b/app/src/mobile/res/layout/dialog_track.xml
+index ce08179..e6c5a3d 100644
+--- a/app/src/mobile/res/layout/dialog_track.xml
++++ b/app/src/mobile/res/layout/dialog_track.xml
+@@ -22,6 +22,26 @@
+             android:textSize="16sp"
+             tools:text="選擇字幕" />
+ 
++        <ImageView
++            android:id="@+id/search"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:src="@drawable/ic_action_search"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
++        <ImageView
++            android:id="@+id/offset"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:src="@drawable/ic_action_offset"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
+         <ImageView
+             android:id="@+id/choose"
+             android:layout_width="wrap_content"
+diff --git a/app/src/mobile/res/layout/item_subtitle_service.xml b/app/src/mobile/res/layout/item_subtitle_service.xml
+new file mode 100644
+index 0000000..5498cec
+--- /dev/null
++++ b/app/src/mobile/res/layout/item_subtitle_service.xml
+@@ -0,0 +1,28 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:gravity="center_vertical"
++    android:orientation="horizontal"
++    android:paddingTop="4dp"
++    android:paddingBottom="4dp">
++
++    <CheckBox
++        android:id="@+id/check"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:textSize="15sp" />
++
++    <EditText
++        android:id="@+id/token"
++        android:layout_width="0dp"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="8dp"
++        android:layout_weight="1"
++        android:hint="@string/subtitle_service_token_hint"
++        android:importantForAutofill="no"
++        android:inputType="text"
++        android:singleLine="true"
++        android:textSize="13sp" />
++
++</LinearLayout>
+diff --git a/app/src/mobile/res/layout/view_control_vod_action.xml b/app/src/mobile/res/layout/view_control_vod_action.xml
+index 0d25524..bb696b4 100644
+--- a/app/src/mobile/res/layout/view_control_vod_action.xml
++++ b/app/src/mobile/res/layout/view_control_vod_action.xml
+@@ -45,6 +45,12 @@
+             android:text="@string/play_loop"
+             android:textColor="@color/text" />
+ 
++        <TextView
++            android:id="@+id/repeat"
++            style="@style/Control.Action"
++            android:text="@string/play_repeat"
++            android:textColor="@color/text" />
++
+         <View
+             android:layout_width="0dp"
+             android:layout_height="0dp"

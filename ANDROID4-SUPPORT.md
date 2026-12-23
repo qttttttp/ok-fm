@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 八个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -25,8 +25,9 @@
 | `0006-oktv-kitkat-tv-touch-scroll.patch` | 22（新增 21） | 内置修改版 leanback-grid 源码，修复电视版列表触摸滑动松开后回弹到原焦点位置 |
 | `0007-oktv-kitkat-single-universal-flavor.patch` | 1 | 合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal` |
 | `0008-oktv-kitkat-epg-live-parser.patch` | 10 | 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强（多天、多时间格式/时区、`tvg-id`/`display-name` 别名、多 XML/GZ、跨午夜、接口 JSON/XML）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey`） |
+| `0009-oktv-kitkat-subtitle-search-player.patch` | 52（新增 32） | A3 在线字幕搜索与下载（SubtitleDB / 射手 Shooter / 迅雷 Xunlei / ASSRT 四源，搜索对话框、服务开关与 token、分页、zip 解压、ASSRT 详情）与 A5 播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、长标题两列剧集、跳过片段） |
 
-八个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+九个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -233,7 +234,51 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十、验证记录（本机实测，2026-12-22）
+## 十、0009：在线字幕搜索 + 播放器细节（52 个文件，其中新增 32 个）
+
+> 移植自影视（FongMi/TV）5.9.x 的 A3（在线字幕搜索与下载）与 A5（播放器细节），按 Android 4.4（API 19）可用的 Java 7 写法改写（无 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream().toList()` / `String.isBlank` / lambda；OkHttp 3.12；media3 1.4.1），不新增依赖、不改 Room 数据库结构。
+
+### 10.1 在线字幕搜索与下载（A3）
+
+- **四个字幕源**（`api/SubtitleServiceSource.java`、`api/AssrtSource.java`）：
+  - **SubtitleDB**（`api.thesubtitledb.org/v1/by-title`，有集数时走 `season/{s}/episode/{e}`，支持 `offset` 分页与 404 空结果）；
+  - **射手 Shooter**（`www.shooter.cn/api/subapi.php` POST `format=json&lang=Chn&pathinfo=`，`0xff` 视为无结果）；
+  - **迅雷字幕 Xunlei**（`api-shoulei-ssl.xunlei.com/oracle/subtitle?name=`，按 `title` 或 `title SxxEyy` 查询，下载域名 `subtitle.v.geilijiasu.com`）；
+  - **ASSRT**（`api.assrt.net/v1/sub/search|detail`，需要用户填写 API token；主域名失败自动切换备用 `api.makedie.me`；下载链接只接受 `file0/file1.assrt.net` 的 `download/{id}/{file}` 或 `onthefly/{id}/...` 形式并转 https，附加 `Authorization: Bearer`）。
+- **查询构造**（`api/SubtitleQuery.java`）：关键词自动识别 `S01E02`；集数输入框支持 `S1E2`、`第1季第2集`、`第2集`、`E2`、纯数字，NFKC 归一化；非法集数输入提示 `subtitle_search_episode_invalid`；集数留空只按片名搜索。默认从当前 `History.vodName` 与当前集名预填（如「第01集」→ 第 1 集）。
+- **搜索对话框**（`ui/dialog/SubtitleSearchDialog.java` + leanback/mobile `dialog_subtitle_search.xml`、`adapter_subtitle.xml`、`ui/adapter/SubtitleAdapter.java`）：
+  - 关键词 / 集数输入（IME 搜索键触发）；「来源」按钮在「全部」与各已启用源之间轮换并立即重搜；「服务」按钮打开 `SubtitleServicesDialog`；「搜索」按钮；状态文本 + 进度条；
+  - 结果列表到底自动加载更多（按各源 `nextOffset` 分页；单个源失败时在状态栏列出失败源，不阻塞其他源结果）；
+  - 点击远程结果 → 后台下载到 `Path.cache("subtitle/...")`（上限 32MB）；`.zip` 用 `ZipInputStream` 解压到缓存目录（上限 256 项 / 128MB，过滤非字幕文件并做路径穿越检查），多文件时在列表里二次选择；ASSRT 搜索结果是详情条目（无直链）→ 调 `detail` 拉取 `filelist`/`sub` 后下载；下载完成后调用 `Players.setSub(Sub)` 立即切换字幕并提示 `subtitle_search_applied`（ijk 播放器提示 `subtitle_search_need_exo`）。
+  - 关闭对话框会取消所有进行中的 OkHttp `Call` 与下载循环（`SubtitleApi.cancel()` + `SubtitleArchive.Cancel` 取消标记）。
+- **服务设置**（`setting/SubtitleServiceSetting.java`、`ui/dialog/SubtitleServicesDialog.java`）：SubtitleDB / 迅雷 / 射手默认启用，ASSRT 需填 token 后启用（token 存于既有 `Prefers`：`subtitle_search_token`，点击保存时校验可打印 ASCII 字符）；`getReadyOptions()` 只返回已启用且凭据有效的源。
+- **入口**：播放页字幕轨对话框（`TrackDialog`）在「字幕」页新增两个图标按钮——放大镜（在线搜索）与偏移（见 10.2）；`TrackDialog.Listener` 新增 `default onSubtitleSearchClick()/onOffsetClick()`，leanback/mobile `VideoActivity` 覆盖实现，`LiveActivity`/`CastActivity` 不受影响。
+- **网络与线程**（`api/SubtitleApi.java`、`api/SubtitleRequest.java`、`utils/SubtitleArchive.java`、`utils/SubtitleFile.java`）：查询请求 8s 超时，响应解析在 OkHttp 线程，结果经 `App.post` 回主线程且校验请求代号（旧请求结果自动丢弃）；下载/解压用 `App.execute` 后台线程；全部使用 `OkHttp.client(ms).newCall(request)` + `call.enqueue/cancel`（本版 `OkHttp.client(int)` 单位为毫秒）。
+- **字幕文件与 MIME**（`utils/SubtitleFile.java`、`bean/SubtitleSearchItem.java`、`bean/Sub.java` 新增 `Sub.from(name, url, lang, format)`）：支持 `.srt/.ass/.ssa/.vtt/.ttml/.xml/.dfxp`（及 zip 内这些文件）；`Sub.format` 按扩展名写入 `application/x-subrip` / `text/x-ssa` / `text/vtt` / `application/ttml+xml`，供 exo 单文件字幕解析器选择。字幕缓存文件按 URL md5 命名并保留扩展名。
+
+### 10.2 播放器细节（A5）
+
+- **字幕缩放 50–400%**（`Setting.subtitle_scale`，默认 1.0，范围 0.5–4.0；`ExoUtil.getSubtitleTextSizeFraction()` = 原字号（0 表示 `SubtitleView.DEFAULT_TEXT_SIZE_FRACTION`）× 缩放）：
+  - `SubtitleDialog` 的「大 / 小」按钮改为缩放 ±10%，实时显示百分比（布局新增 `@id/percent`）；「重置」同时把缩放恢复 100%；
+  - exo 与 ijk 的 `SubtitleView` 均在 `setSubtitleView` 时按「字号 × 缩放」设置 `setFractionalTextSize`。
+- **字幕偏移 ±10s（步进 0.1s）**（`Setting.subtitle_text_offset_ms`，默认 0，范围 ±10000ms）：
+  - media3 1.4.1 没有 `Player.setTextOffsetMs` 且 `TextRenderer` 为 final，因此新增 `player/exo/OffsetSubtitleParserFactory.java` 包装 `DefaultSubtitleParserFactory`，在 `SubtitleParser.parse(...)` 产出 `CuesWithTiming` 时把 `startTimeUs` 平移 `offsetMs × 1000`（不小于 0，`durationUs` 不变；`startTimeUs == C.TIME_UNSET` 原样透传），并挂到 `MediaSourceFactory` 的 `DefaultExtractorsFactory.setSubtitleParserFactory(...)`；外挂字幕文件（播放器 `.sid` 字幕 / `Players.checkSub` 注入的字幕）解析时生效；
+  - `Players.refreshSubtitle()`：保存当前播放位置后 `setMediaSource()` 重建媒体源，使新的偏移量立即重解析生效；`Players.checkSub` 增加首项去重，避免重复刷新时叠加同一条字幕；
+  - `OffsetDialog`（`dialog_offset.xml`，电视/手机各一份）：当前值显示（`%+d ms`）、`-0.1s` / `+0.1s` / `重置` / `确定`；关闭时若值有变化才触发 `refreshSubtitle()`；入口同样是 `TrackDialog` 字幕页的偏移图标；
+  - **音频偏移不支持**：本版 media3 1.4.1 的 `DefaultAudioSink` 未实现 `AudioSink.setOutputStreamOffsetUs`，音频偏移无法生效，因此对话框只提供字幕偏移，并在布局中以 `offset_audio_unsupported` 字符串明确提示（不呈现无效的音频偏移按钮）。
+- **单集重复按钮**：`Setting.isRepeatOne()/putRepeatOne(boolean)`（`play_repeat_one`，默认 false）；leanback `view_control_vod.xml` 在「循环」后新增 `@id/repeat`，mobile `view_control_vod_action.xml` 在循环按钮后新增 `@id/repeat`（文案 `play_repeat`）；点击切换并 `setActivated` 高亮；`checkEnded()` 改为 `Setting.isRepeatOne() || 循环按钮激活` 时 `onReset(true)` 重播当前集（「循环」按钮原有语义不变）。
+- **剧集两列 grid**：leanback `VideoActivity.setEpisodeView` 去掉「剧名长度 > 40 退化为 1 列」分支，长标题固定最多两列（`EpisodeDialog` 本就是最多 2 列）。
+- **跳过片段 opening / middle / ending**：
+  - `bean/SkipSegment.java`（`type=opening|middle|ending`、`start`、`end`，`end` 为空表示到片尾；`isValid()`：`start >= 0`、未知 type 无效、非 `end=null` 时要求 `end > start`）；
+  - `gson/SkipAdapter.java` + `bean/Result.java` 新增 `@SerializedName("skips") @JsonAdapter(SkipAdapter.class) List<SkipSegment> skipSegments` 与 `getSkipSegments()`（无 `skips` 字段时返回空列表；解析时丢弃非法项）；
+  - leanback/mobile `VideoActivity`：`mSkipSegments` 在 `setPlayer` / 切换画质时从 `Result` 读取，换集/换播放器时清空；`onTimeChanged` 每秒（位置/时长有效时）调用 `skipSegment`：命中 `middle` 总是跳过；命中 `opening` 仅当 `History.opening == 0`（用户未手设片头）时跳过；命中 `ending` 仅当 `History.ending == 0`（未手设片尾）时跳过；普通片段 `seekTo(end)`（不超过 `duration - 500ms`）；`ending` 且到片尾（`end == null` 或 `end >= duration - 1000ms`）时直接 `checkNext()` 切下一集/触发结尾逻辑。
+  - 跳过片段来自爬虫 `Result` 的 `skips` 字段（影视 5.9.x 同款格式）；不修改 `History` 表结构，用户手设的片头/片尾优先级更高。
+
+**影响面**：新增 19 个 Java 类与 13 个布局/图标 XML（共 32 个新文件）；三套字符串（默认/简中/繁中）同步新增；修改 `Setting`、`Result`、`Sub`、`Players`、`ExoUtil`、`IjkUtil`、`MediaSourceFactory`、`SubtitleDialog`、`TrackDialog`、两套 `VideoActivity` 及对应布局（20 个修改文件）；未新增 `focusableInTouchMode="true"`（电视版布局仍仅 `activity_search.xml` 1 处）。
+
+---
+
+## 十一、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -267,6 +312,13 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0008 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m13s） |
 | 0008 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名，一次 Gradle 调用共 7m24s） | 两个任务均 BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`versionName='2.5.8'` |
 | 0008 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,247,153 B，sha256 `c7c6ed7ceb04f18431016344fc0cf6ea12345a42a6996f5617e7f9a44b59f43d`；`mobile-universal-armeabi_v7a.apk` 35,428,344 B，sha256 `0d6e90eb836710adcfc8fe58af7e5fcb5ba687c4b69c2eefb5d8c52c70a47357` |
+| 0009 补丁对 0001→0008 状态（`verify5` 干净树）`git apply --check` / `git apply` | 通过，0 fuzz / 0 reject；52 个文件（新增 32、修改 20） |
+| 0009 应用后 `app/src` 全量比对（872 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0009 后电视版 `focusableInTouchMode="true"` 计数 | 仍为 1（仅 `activity_search.xml`）；新布局均使用 `focusable="true"` |
+| 0009 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL；修正 `SubtitleQuery` 访问器名与 `SubtitleServiceSource` 分页判断后增量编译 16s 通过 |
+| 0009 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（4m49s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName='2.5.8'`、`versionCode='258'` |
+| 0009 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,295,425 B，sha256 `c24a0704031e65f18a29a7eaa2258694cd67ca022ac8a912bbb5b0f9f231a5fa`；`mobile-universal-armeabi_v7a.apk` 35,476,634 B，sha256 `d8fe177149064a7e3f8bd26cf1e8b20ecdc7ec18719509333d8f28d2f8653f9a` |
+| 0009 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank` / lambda（沿用本版 Java 7 匿名类写法）；`SubtitleApi` 回调全部经 `App.post` 回主线程 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -274,7 +326,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十一、Android 4.4 上的已知边界
+## 十二、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

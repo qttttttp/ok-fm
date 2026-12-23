@@ -1,20 +1,21 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 9 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 10 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
 # 0007 合并上游 java/python 两个 api flavor 为单一通用包 universal；
 # 0008 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强与直播源解析增强；
 # 0009 移植影视 5.9.x 的在线字幕搜索与下载（SubtitleDB/射手/迅雷/ASSRT 四源）
-#      与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段）），
+#      与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段）；
+# 0010 新增直播 EPG 全局设置（直播源未配置 EPG 时使用设置里的默认 EPG 地址）），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
 # 改造范围: Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
 #           修复 API 21+ 运行期调用）+ 使用体验修复（0004-0007）+ 直播 EPG/源解析增强（0008）
-#           + 在线字幕搜索与播放器细节（0009）。
+#           + 在线字幕搜索与播放器细节（0009）+ 直播 EPG 默认地址设置（0010）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -166,6 +167,14 @@ jobs:
           grep -q 'id/repeat' app/src/leanback/res/layout/view_control_vod.xml || { echo "!! 0009 电视版缺少单集重复按钮"; exit 1; }
           grep -q 'id/repeat' app/src/mobile/res/layout/view_control_vod_action.xml || { echo "!! 0009 手机版缺少单集重复按钮"; exit 1; }
           grep -q 'subtitle_service_assrt' app/src/main/res/values/strings.xml || { echo "!! 0009 缺少字幕服务字符串"; exit 1; }
+          # 0010: 直播 EPG 全局设置（直播源无 EPG 时回退到设置地址）
+          grep -q 'getEpgFallback' app/src/main/java/com/fongmi/android/tv/bean/Live.java || { echo "!! 0010 缺少 Live.getEpgFallback 回退逻辑"; exit 1; }
+          grep -q 'live_epg' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0010 缺少 EPG 设置项"; exit 1; }
+          test -f app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java || { echo "!! 0010 电视版缺少 EPG 对话框"; exit 1; }
+          test -f app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java || { echo "!! 0010 手机版缺少 EPG 对话框"; exit 1; }
+          grep -q 'id/epg' app/src/leanback/res/layout/activity_setting.xml || { echo "!! 0010 电视版设置页缺少 EPG 项"; exit 1; }
+          grep -q 'id/epg' app/src/mobile/res/layout/fragment_setting.xml || { echo "!! 0010 手机版设置页缺少 EPG 项"; exit 1; }
+          grep -q 'setting_epg' app/src/main/res/values/strings.xml || { echo "!! 0010 缺少 EPG 设置字符串"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -472,6 +481,7 @@ jobs:
           - 0007：合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal`（2.5.8 已移除 Python 引擎，原两包源码/依赖完全一致）
           - 0008：移植影视 5.9.x 多日 EPG / XMLTV 解析增强（多天节目、多种时间格式与时区、`tvg-id`/`display-name` 别名匹配、多 XML/GZ、跨午夜节目、接口 JSON/XML 双格式）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey` 等）
           - 0009：移植影视 5.9.x 在线字幕搜索与下载（SubtitleDB / 射手 / 迅雷 / ASSRT 四源；播放页字幕轨对话框进入，支持片名+集数、来源轮换、服务开关与 ASSRT token、分页更多、zip 解压、ASSRT 详情选文件，下载后立即挂载）与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、长标题两列剧集、跳过片段 opening/middle/ending；本版 media3 1.4.1 不支持音频偏移，界面已提示）
+          - 0010：设置页（电视/手机版）新增「EPG 地址」；直播源未配置 EPG 时自动使用该地址，源自带 EPG 时仍优先用源；支持多地址、XMLTV（.xml/.gz）、含 {date} 的接口模板与 serverTimeZone 时区
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -483,7 +493,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0009` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0010` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

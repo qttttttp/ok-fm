@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -26,8 +26,9 @@
 | `0007-oktv-kitkat-single-universal-flavor.patch` | 1 | 合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal` |
 | `0008-oktv-kitkat-epg-live-parser.patch` | 10 | 移植影视 5.9.x 的多日 EPG/XMLTV 解析增强（多天、多时间格式/时区、`tvg-id`/`display-name` 别名、多 XML/GZ、跨午夜、接口 JSON/XML）与直播源解析增强（`tvg-id`/`tvg-chno`/`url-tvg`/`http-user-agent`/`catchup-replace`/`referrer`/`cookie`/DRM 头与 `forceKey`） |
 | `0009-oktv-kitkat-subtitle-search-player.patch` | 52（新增 32） | A3 在线字幕搜索与下载（SubtitleDB / 射手 Shooter / 迅雷 Xunlei / ASSRT 四源，搜索对话框、服务开关与 token、分页、zip 解压、ASSRT 详情）与 A5 播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、长标题两列剧集、跳过片段） |
+| `0010-oktv-kitkat-live-epg-setting.patch` | 16（新增 5） | 直播 EPG 全局设置：设置页新增「EPG 地址」，直播源未配置 EPG 时自动使用该地址（多个地址、XMLTV `.xml/.gz`、含 `{date}` 的接口模板、`serverTimeZone=` 时区；源自带 EPG 时仍优先用源） |
 
-九个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -278,7 +279,40 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十一、验证记录（本机实测，2026-12-23）
+## 十一、0010：直播 EPG 默认地址设置（16 个文件，其中新增 5 个）
+
+### 11.1 需求与行为
+
+直播源（M3U 的 `x-tvg-url`/`tvg-url`/`url-tvg` 或 JSON 的 `lives[].epg`）没有配置 EPG 时播放页看不到节目单；部分直播源本身不带 EPG 或 EPG 已失效，需要用户自己补一个通用 EPG 地址。
+
+- 设置页（电视版 `SettingActivity` / 手机版 `SettingFragment`）新增「EPG 地址」一项，当前值显示在右侧（未设置时显示「未设置」），点击弹出输入对话框（`EpgDialog`），保存到 `Prefers` 的 `live_epg`（`Setting.getEpg()` / `Setting.putEpg()`）。
+- **回退规则**：`Live.getEpgFallback()` —— 直播源自带的 `epg` 非空时优先用源；源没有（`Live.getEpg()` 为空）时才使用设置里的地址。源解析阶段（`LiveParser` 读取 `x-tvg-url`）仍只看源字段，不会被设置值干扰。
+- 设置地址支持与源内 `epg` 相同的写法：多个地址英文逗号分隔、XMLTV 地址（`.xml` / `.xml.gz` 等，支持 gzip 魔数识别）、含 `{date}` 的接口模板（按天替换、返回 XMLTV 或 JSON）、地址中 `serverTimeZone=Asia/Shanghai` 指定时区。来自设置的 XMLTV 地址不强制包含 `xml`/`gz` 字样（`Live.getEpgXml()` 逐个尝试解析，失败自动跳过）。
+- 生效链路：`EpgParser.start(Live)` 通过 `live.getEpgXml()` / `live.getEpgTimeZone()` 解析并绑定频道节目（`Channel.dataList`）；接口模板经 `Channel.live(Live)` 的 `live.getEpgApi()` 替换 `{name}`/`{epg}`，`LiveViewModel.getEpg(Channel)` 替换 `{date}` 拉取；`LiveViewModel.getLive()` 的时区解析同样使用 `getEpgFallback()`。
+- 保存后提示「EPG 已保存，重新进入直播生效」（下一次进入直播 Activity 会重新执行 `getXml(live)`）。
+
+### 11.2 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `Setting.java` | 新增 `getEpg()` / `putEpg(String)`（key `live_epg`，trim） |
+| `bean/Live.java` | 新增 `getEpgFallback()`（源 `epg` 为空时回退 `Setting.getEpg()`）；`getEpgApi()` / `getEpgXml()` / `getEpgTimeZone()` 改用回退值；回退地址不要求含 `xml`/`gz` |
+| `bean/Channel.java` | `live(Live)` 的接口模板判断改用 `live.getEpgApi()`（支持设置的模板地址） |
+| `model/LiveViewModel.java` | `getLive` 的 `setTimeZone` 改用 `item.getEpgFallback()` |
+| `impl/EpgCallback.java`（新） | 设置回调接口 `setEpg(String)` |
+| `ui/dialog/EpgDialog.java`（leanback/mobile 各一，新） | EPG 地址输入对话框（标题、输入框、说明、确定/取消；电视版 `CustomEditText` + `selector_text`，手机版 `TextInputLayout` + Material 对话框） |
+| `res/layout/dialog_epg.xml`（leanback/mobile 各一，新） | 对话框布局 |
+| `leanback/.../SettingActivity.java` + `activity_setting.xml` | 直播行下方新增「EPG 地址」行（`focusable="true"`，显示当前值），点击弹 `EpgDialog`，保存回调 `setEpg` |
+| `mobile/.../SettingFragment.java` + `fragment_setting.xml` | 同上（手机版样式） |
+| `res/values{,-zh-rCN,-zh-rTW}/strings.xml` | 新增 `setting_epg`、`epg_none`、`epg_hint_url`、`epg_hint`、`epg_saved`（三语同步） |
+
+**影响面**：新增 5 个文件（2 个 `EpgDialog`、2 个 `dialog_epg.xml`、1 个 `EpgCallback`），修改 11 个文件；未新增依赖、未改 Room 实体/列、未新增 `focusableInTouchMode="true"`；设置页 EPG 行使用 `focusable="true"`（电视版）。
+
+**已知边界**：直播源自带 EPG 时仍以源为准（设置不会覆盖）；设置修改后在下次进入直播页时生效；`EpgParser` 的 XMLTV 文件缓存按 URL md5 存放（`Path.epg()`，6 小时有效），同一地址内容更新需等缓存过期或清缓存。
+
+---
+
+## 十二、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -319,6 +353,13 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0009 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（4m49s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName='2.5.8'`、`versionCode='258'` |
 | 0009 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,295,425 B，sha256 `c24a0704031e65f18a29a7eaa2258694cd67ca022ac8a912bbb5b0f9f231a5fa`；`mobile-universal-armeabi_v7a.apk` 35,476,634 B，sha256 `d8fe177149064a7e3f8bd26cf1e8b20ecdc7ec18719509333d8f28d2f8653f9a` |
 | 0009 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank` / lambda（沿用本版 Java 7 匿名类写法）；`SubtitleApi` 回调全部经 `App.post` 回主线程 |
+| 0010 补丁对 0001→0009 状态（`verify6` 干净树）`git apply --check` / `git apply` | 通过，0 fuzz / 0 reject；16 个文件（新增 5、修改 11） |
+| 0010 应用后 `app/src` 全量比对（877 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0010 后电视版 `focusableInTouchMode="true"` 计数 | 仍为 1（仅 `activity_search.xml`）；新布局均使用 `focusable="true"` |
+| 0010 后 Java 编译 `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` | 两个任务 BUILD SUCCESSFUL（1m41s） |
+| 0010 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名） | 两个任务均 BUILD SUCCESSFUL（7m10s）；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`targetSdkVersion:'28'`、`versionName:'2.5.8'`、`versionCode='258'` |
+| 0010 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,301,806 B，sha256 `c97959a0d516f95bf3a9a2873d9bb413724eca1ce2bcdf5660349efb79615627`；`mobile-universal-armeabi_v7a.apk` 35,481,841 B，sha256 `323bc4380ec1c8180fa1e39506ede80a484fb264aa1411c455ba6dd84d012411` |
+| 0010 静态检查 | 未新增依赖（无 `build.gradle` 改动）；未改 Room 实体/列；新增类未使用 `record` / `switch` 表达式 / `List.of` / `Map.of` / `stream` / `String.isBlank`（沿用本版 Java 7 写法）；`Setting.getEpg()` key 为 `live_epg`，回退逻辑集中在 `Live.getEpgFallback()` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -326,7 +367,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 十二、Android 4.4 上的已知边界
+## 十三、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

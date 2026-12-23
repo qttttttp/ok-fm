@@ -1,0 +1,658 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+index 73d5003..32f3e90 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+@@ -25,6 +25,7 @@ import com.fongmi.android.tv.impl.BackupCallback;
+ import com.fongmi.android.tv.impl.Callback;
+ import com.fongmi.android.tv.impl.ConfigCallback;
+ import com.fongmi.android.tv.impl.DohCallback;
++import com.fongmi.android.tv.impl.EpgCallback;
+ import com.fongmi.android.tv.impl.LiveCallback;
+ import com.fongmi.android.tv.impl.ProxyCallback;
+ import com.fongmi.android.tv.impl.SiteCallback;
+@@ -33,6 +34,7 @@ import com.fongmi.android.tv.ui.base.BaseActivity;
+ import com.fongmi.android.tv.ui.dialog.BackupDialog;
+ import com.fongmi.android.tv.ui.dialog.ConfigDialog;
+ import com.fongmi.android.tv.ui.dialog.DohDialog;
++import com.fongmi.android.tv.ui.dialog.EpgDialog;
+ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.LiveDialog;
+ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+@@ -54,7 +56,7 @@ import java.io.File;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+-public class SettingActivity extends BaseActivity implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, DohCallback, ProxyCallback {
++public class SettingActivity extends BaseActivity implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, DohCallback, ProxyCallback, EpgCallback {
+ 
+     private ActivitySettingBinding mBinding;
+     private Config pendingConfig;
+@@ -91,6 +93,7 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         mBinding.proxyText.setText(UrlUtil.scheme(Setting.getProxy()));
+         mBinding.backupText.setText((backup = ResUtil.getStringArray(R.array.select_backup))[Setting.getBackupMode()]);
+         mBinding.aboutText.setText(BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
++        updateEpgText();
+         setCacheText();
+     }
+ 
+@@ -127,6 +130,7 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
+         mBinding.custom.setOnClickListener(this::onCustom);
+         mBinding.doh.setOnClickListener(this::setDoh);
++        mBinding.epg.setOnClickListener(this::onEpg);
+         mBinding.about.setOnClickListener(this::onAbout);
+     }
+ 
+@@ -319,6 +323,22 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+         DohDialog.create(this).index(getDohIndex()).show();
+     }
+ 
++    private void onEpg(View view) {
++        EpgDialog.create(this).show();
++    }
++
++    @Override
++    public void setEpg(String epg) {
++        Setting.putEpg(epg);
++        updateEpgText();
++        Notify.show(R.string.epg_saved);
++    }
++
++    private void updateEpgText() {
++        String epg = Setting.getEpg();
++        mBinding.epgText.setText(epg.isEmpty() ? ResUtil.getString(R.string.epg_none) : epg);
++    }
++
+     @Override
+     public void setDoh(Doh doh) {
+         Source.get().stop();
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+new file mode 100644
+index 0000000..297b172
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+@@ -0,0 +1,77 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.content.DialogInterface;
++import android.text.TextUtils;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.WindowManager;
++import android.view.inputmethod.EditorInfo;
++
++import androidx.appcompat.app.AlertDialog;
++import androidx.fragment.app.FragmentActivity;
++
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.databinding.DialogEpgBinding;
++import com.fongmi.android.tv.impl.EpgCallback;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++public class EpgDialog implements DialogInterface.OnDismissListener {
++
++    private final DialogEpgBinding binding;
++    private final EpgCallback callback;
++    private final AlertDialog dialog;
++
++    public static EpgDialog create(FragmentActivity activity) {
++        return new EpgDialog(activity);
++    }
++
++    public EpgDialog(FragmentActivity activity) {
++        this.callback = (EpgCallback) activity;
++        this.binding = DialogEpgBinding.inflate(LayoutInflater.from(activity));
++        this.dialog = new MaterialAlertDialogBuilder(activity).setView(binding.getRoot()).create();
++    }
++
++    public void show() {
++        initDialog();
++        initView();
++        initEvent();
++    }
++
++    private void initDialog() {
++        WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
++        params.width = (int) (ResUtil.getScreenWidth() * 0.55f);
++        dialog.getWindow().setAttributes(params);
++        dialog.getWindow().setDimAmount(0);
++        dialog.setOnDismissListener(this);
++        dialog.show();
++    }
++
++    private void initView() {
++        String text = Setting.getEpg();
++        binding.text.setText(text);
++        binding.text.setSelection(TextUtils.isEmpty(text) ? 0 : text.length());
++    }
++
++    private void initEvent() {
++        binding.positive.setOnClickListener(this::onPositive);
++        binding.negative.setOnClickListener(this::onNegative);
++        binding.text.setOnEditorActionListener((textView, actionId, event) -> {
++            if (actionId == EditorInfo.IME_ACTION_DONE) binding.positive.performClick();
++            return true;
++        });
++    }
++
++    private void onPositive(View view) {
++        callback.setEpg(binding.text.getText().toString().trim());
++        dialog.dismiss();
++    }
++
++    private void onNegative(View view) {
++        dialog.dismiss();
++    }
++
++    @Override
++    public void onDismiss(DialogInterface dialogInterface) {
++    }
++}
+diff --git a/app/src/leanback/res/layout/activity_setting.xml b/app/src/leanback/res/layout/activity_setting.xml
+index b7766f3..4a2b1a7 100644
+--- a/app/src/leanback/res/layout/activity_setting.xml
++++ b/app/src/leanback/res/layout/activity_setting.xml
+@@ -140,6 +140,35 @@
+ 
+         </LinearLayout>
+ 
++        <LinearLayout
++            android:id="@+id/epg"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="16dp"
++            android:background="@drawable/selector_item"
++            android:focusable="true"
++            android:orientation="horizontal">
++
++            <TextView
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginEnd="16dp"
++                android:text="@string/setting_epg"
++                android:textColor="@color/white"
++                android:textSize="18sp" />
++
++            <TextView
++                android:id="@+id/epgText"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:ellipsize="middle"
++                android:gravity="end"
++                android:singleLine="true"
++                android:textColor="@color/white"
++                android:textSize="18sp" />
++
++        </LinearLayout>
++
+         <LinearLayout
+             android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+diff --git a/app/src/leanback/res/layout/dialog_epg.xml b/app/src/leanback/res/layout/dialog_epg.xml
+new file mode 100644
+index 0000000..00d08eb
+--- /dev/null
++++ b/app/src/leanback/res/layout/dialog_epg.xml
+@@ -0,0 +1,73 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <TextView
++        android:id="@+id/title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/setting_epg"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++    <com.fongmi.android.tv.ui.custom.CustomEditText
++        android:id="@+id/text"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:hint="@string/epg_hint_url"
++        android:imeOptions="actionDone"
++        android:importantForAutofill="no"
++        android:inputType="textUri"
++        android:nextFocusDown="@id/positive"
++        android:singleLine="true"
++        android:textSize="16sp" />
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:lineSpacingExtra="2dp"
++        android:text="@string/epg_hint"
++        android:textColor="@color/white_60"
++        android:textSize="12sp" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="14dp"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/positive"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:layout_weight="1"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:gravity="center"
++            android:singleLine="true"
++            android:text="@string/dialog_positive"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/negative"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:gravity="center"
++            android:singleLine="true"
++            android:text="@string/dialog_negative"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++    </LinearLayout>
++
++</LinearLayout>
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index 63e0aba..c341724 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -378,6 +378,15 @@ public class Setting {
+         Prefers.put("play_repeat_one", repeat);
+     }
+ 
++    public static String getEpg() {
++        String value = Prefers.getString("live_epg");
++        return value == null ? "" : value.trim();
++    }
++
++    public static void putEpg(String epg) {
++        Prefers.put("live_epg", epg == null ? "" : epg.trim());
++    }
++
+     public static float getThumbnail() {
+         return 0.3f * getQuality() + 0.4f;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index e584ead..52368c0 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -429,7 +429,8 @@ public class Channel {
+         if (!live.getCatchup().isEmpty() && getCatchup().isEmpty()) setCatchup(live.getCatchup());
+         if (!live.getReferer().isEmpty() && getReferer().isEmpty()) setReferer(live.getReferer());
+         if (live.getPlayerType() != -1 && getPlayerType() == -1) setPlayerType(live.getPlayerType());
+-        if (live.getEpg().contains("{") && !getEpg().startsWith("http")) setEpg(live.getEpgApi().replace("{name}", getTvgName()).replace("{epg}", getEpg()));
++        String liveEpg = live.getEpgApi();
++        if (liveEpg.contains("{") && !getEpg().startsWith("http")) setEpg(liveEpg.replace("{name}", getTvgName()).replace("{epg}", getEpg()));
+         if (live.getLogo().contains("{") && !getLogo().startsWith("http")) setLogo(live.getLogo().replace("{name}", getTvgName()).replace("{logo}", getLogo()));
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Live.java b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+index d70654d..b38ac87 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Live.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey;
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.loader.BaseLoader;
+ import com.fongmi.android.tv.db.AppDatabase;
+ import com.fongmi.android.tv.gson.ExtAdapter;
+@@ -194,23 +195,35 @@ public class Live {
+         this.epg = epg;
+     }
+ 
++    /**
++     * 当前生效的 EPG 配置：直播源自带的 epg 优先，源没有配置时回退到「设置」里填写的 EPG 地址。
++     */
++    public String getEpgFallback() {
++        String value = getEpg();
++        return value.isEmpty() ? Setting.getEpg() : value;
++    }
++
+     /**
+      * 多个 EPG 地址中以逗号分隔；返回第一个带 {name}/{id}/{date} 等占位符的接口模板地址。
+      */
+     public String getEpgApi() {
+-        for (String url : getEpg().split(",")) if (url.contains("{")) return url.trim();
+-        return getEpg();
++        String epg = getEpgFallback();
++        for (String url : epg.split(",")) if (url.contains("{")) return url.trim();
++        return epg;
+     }
+ 
+     /**
+      * 返回所有 XML/GZ 类型的 EPG 地址（多个地址以逗号分隔）。
++     * 直播源没有自带 EPG 时，设置里填写的地址不再要求包含 xml/gz 字样（EpgParser 会逐个尝试解析）。
+      */
+     public List<String> getEpgXml() {
+         List<String> items = new ArrayList<>();
+-        for (String epg : getEpg().split(",")) {
+-            String url = epg.trim();
++        boolean fallback = getEpg().isEmpty();
++        String epg = getEpgFallback();
++        for (String item : epg.split(",")) {
++            String url = item.trim();
+             if (url.isEmpty() || url.contains("{")) continue;
+-            if (url.contains("xml") || url.contains("gz")) items.add(url);
++            if (fallback || url.contains("xml") || url.contains("gz")) items.add(url);
+         }
+         return items;
+     }
+@@ -220,7 +233,7 @@ public class Live {
+      */
+     public TimeZone getEpgTimeZone() {
+         try {
+-            String epg = getEpg();
++            String epg = getEpgFallback();
+             int idx = epg.indexOf("serverTimeZone=");
+             if (idx >= 0) {
+                 String value = epg.substring(idx + "serverTimeZone=".length());
+diff --git a/app/src/main/java/com/fongmi/android/tv/impl/EpgCallback.java b/app/src/main/java/com/fongmi/android/tv/impl/EpgCallback.java
+new file mode 100644
+index 0000000..c9c8dd7
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/impl/EpgCallback.java
+@@ -0,0 +1,6 @@
++package com.fongmi.android.tv.impl;
++
++public interface EpgCallback {
++
++    void setEpg(String epg);
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+index 866675d..2733af8 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+@@ -61,7 +61,7 @@ public class LiveViewModel extends ViewModel {
+     public void getLive(Live item) {
+         execute(LIVE, () -> {
+             LiveParser.start(item.recent());
+-            setTimeZone(item.getEpg());
++            setTimeZone(item.getEpgFallback());
+             verify(item);
+             return item;
+         });
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index a2d530d..1d37cd6 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -137,6 +137,11 @@
+     <string name="setting_storage">权限</string>
+     <string name="setting_off">关闭</string>
+     <string name="setting_on">开启</string>
++    <string name="setting_epg">EPG 地址</string>
++    <string name="epg_none">未设置</string>
++    <string name="epg_hint_url">http://example.com/epg.xml</string>
++    <string name="epg_hint">直播源未配置 EPG 时使用此地址。可填多个地址（英文逗号分隔），支持 XMLTV（.xml/.gz）和带 {date} 的接口模板；地址后加 serverTimeZone=Asia/Shanghai 可指定时区。</string>
++    <string name="epg_saved">EPG 已保存，重新进入直播生效</string>
+ 
+     <!-- Player -->
+     <string name="player">播放核心</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index e75338f..1d67f8c 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -137,6 +137,11 @@
+     <string name="setting_storage">權限</string>
+     <string name="setting_off">關閉</string>
+     <string name="setting_on">開啟</string>
++    <string name="setting_epg">EPG 位址</string>
++    <string name="epg_none">未設定</string>
++    <string name="epg_hint_url">http://example.com/epg.xml</string>
++    <string name="epg_hint">直播源未設定 EPG 時使用此位址。可填多個位址（英文逗號分隔），支援 XMLTV（.xml/.gz）和帶 {date} 的介面範本；位址後加 serverTimeZone=Asia/Shanghai 可指定時區。</string>
++    <string name="epg_saved">EPG 已儲存，重新進入直播生效</string>
+ 
+     <!-- Player -->
+     <string name="player">播放核心</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 6c51a8a..5d3c503 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -138,6 +138,11 @@
+     <string name="setting_storage">Permission</string>
+     <string name="setting_off">Off</string>
+     <string name="setting_on">On</string>
++    <string name="setting_epg">EPG URL</string>
++    <string name="epg_none">Not set</string>
++    <string name="epg_hint_url">http://example.com/epg.xml</string>
++    <string name="epg_hint">Used when the live source has no EPG. Multiple URLs separated by commas; supports XMLTV (.xml/.gz) and API templates with {date}; append serverTimeZone=Asia/Shanghai to set the time zone.</string>
++    <string name="epg_saved">EPG saved. Re-enter Live TV to take effect.</string>
+ 
+     <!-- Player -->
+     <string name="player">Player</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+new file mode 100644
+index 0000000..6b3db8f
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+@@ -0,0 +1,64 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.content.DialogInterface;
++import android.text.TextUtils;
++import android.view.LayoutInflater;
++import android.view.inputmethod.EditorInfo;
++
++import androidx.appcompat.app.AlertDialog;
++import androidx.fragment.app.Fragment;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.databinding.DialogEpgBinding;
++import com.fongmi.android.tv.impl.EpgCallback;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++public class EpgDialog {
++
++    private final DialogEpgBinding binding;
++    private final EpgCallback callback;
++    private AlertDialog dialog;
++
++    public static EpgDialog create(Fragment fragment) {
++        return new EpgDialog(fragment);
++    }
++
++    public EpgDialog(Fragment fragment) {
++        this.callback = (EpgCallback) fragment;
++        this.binding = DialogEpgBinding.inflate(LayoutInflater.from(fragment.getContext()));
++    }
++
++    public void show() {
++        initDialog();
++        initView();
++        initEvent();
++    }
++
++    private void initDialog() {
++        dialog = new MaterialAlertDialogBuilder(binding.getRoot().getContext()).setTitle(R.string.setting_epg).setView(binding.getRoot()).setPositiveButton(R.string.dialog_positive, this::onPositive).setNegativeButton(R.string.dialog_negative, this::onNegative).create();
++        dialog.getWindow().setDimAmount(0);
++        dialog.show();
++    }
++
++    private void initView() {
++        String text = Setting.getEpg();
++        binding.text.setText(text);
++        binding.text.setSelection(TextUtils.isEmpty(text) ? 0 : text.length());
++    }
++
++    private void initEvent() {
++        binding.text.setOnEditorActionListener((textView, actionId, event) -> {
++            if (actionId == EditorInfo.IME_ACTION_DONE) dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
++            return true;
++        });
++    }
++
++    private void onPositive(DialogInterface dialog, int which) {
++        callback.setEpg(binding.text.getText().toString().trim());
++    }
++
++    private void onNegative(DialogInterface dialog, int which) {
++        dialog.dismiss();
++    }
++}
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+index 74997f4..8669f0b 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+@@ -27,6 +27,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.impl.BackupCallback;
+ import com.fongmi.android.tv.impl.Callback;
+ import com.fongmi.android.tv.impl.ConfigCallback;
++import com.fongmi.android.tv.impl.EpgCallback;
+ import com.fongmi.android.tv.impl.LiveCallback;
+ import com.fongmi.android.tv.impl.ProxyCallback;
+ import com.fongmi.android.tv.impl.SiteCallback;
+@@ -35,6 +36,7 @@ import com.fongmi.android.tv.ui.activity.MainActivity;
+ import com.fongmi.android.tv.ui.base.BaseFragment;
+ import com.fongmi.android.tv.ui.dialog.BackupDialog;
+ import com.fongmi.android.tv.ui.dialog.ConfigDialog;
++import com.fongmi.android.tv.ui.dialog.EpgDialog;
+ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
+ import com.fongmi.android.tv.ui.dialog.LiveDialog;
+ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+@@ -60,7 +62,7 @@ import java.io.File;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+-public class SettingFragment extends BaseFragment implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, ProxyCallback {
++public class SettingFragment extends BaseFragment implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, ProxyCallback, EpgCallback {
+ 
+     private FragmentSettingBinding mBinding;
+     private String[] backup;
+@@ -100,6 +102,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.backupText.setText((backup = ResUtil.getStringArray(R.array.select_backup))[Setting.getBackupMode()]);
+         mBinding.aboutText.setText(BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
+         mBinding.proxyText.setText(UrlUtil.scheme(Setting.getProxy()));
++        updateEpgText();
+         setCacheText();
+     }
+ 
+@@ -136,6 +139,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.wallDefault.setOnClickListener(this::setWallDefault);
+         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
+         mBinding.doh.setOnClickListener(this::setDoh);
++        mBinding.epg.setOnClickListener(this::onEpg);
+         mBinding.custom.setOnClickListener(this::onCustom);
+         mBinding.about.setOnClickListener(this::onAbout);
+     }
+@@ -292,6 +296,22 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         });
+     }
+ 
++    private void onEpg(View view) {
++        EpgDialog.create(this).show();
++    }
++
++    @Override
++    public void setEpg(String epg) {
++        Setting.putEpg(epg);
++        updateEpgText();
++        Notify.show(R.string.epg_saved);
++    }
++
++    private void updateEpgText() {
++        String epg = Setting.getEpg();
++        mBinding.epgText.setText(epg.isEmpty() ? ResUtil.getString(R.string.epg_none) : epg);
++    }
++
+     private void setDoh(View view) {
+         new MaterialAlertDialogBuilder(getActivity()).setTitle(R.string.setting_doh).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(getDohList(), getDohIndex(), (dialog, which) -> {
+             setDoh(VodConfig.get().getDoh().get(which));
+diff --git a/app/src/mobile/res/layout/dialog_epg.xml b/app/src/mobile/res/layout/dialog_epg.xml
+new file mode 100644
+index 0000000..fb995d5
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_epg.xml
+@@ -0,0 +1,36 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="24dp"
++    android:paddingTop="8dp"
++    android:paddingEnd="24dp">
++
++    <com.google.android.material.textfield.TextInputLayout
++        android:id="@+id/input"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:hint="@string/epg_hint_url">
++
++        <com.google.android.material.textfield.TextInputEditText
++            android:id="@+id/text"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:imeOptions="actionDone"
++            android:importantForAutofill="no"
++            android:inputType="textUri"
++            android:singleLine="true" />
++
++    </com.google.android.material.textfield.TextInputLayout>
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:lineSpacingExtra="2dp"
++        android:text="@string/epg_hint"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="12sp" />
++
++</LinearLayout>
+diff --git a/app/src/mobile/res/layout/fragment_setting.xml b/app/src/mobile/res/layout/fragment_setting.xml
+index 5cea59f..641e530 100644
+--- a/app/src/mobile/res/layout/fragment_setting.xml
++++ b/app/src/mobile/res/layout/fragment_setting.xml
+@@ -185,6 +185,34 @@
+ 
+             </LinearLayout>
+ 
++            <LinearLayout
++                android:id="@+id/epg"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="16dp"
++                android:background="@drawable/shape_item"
++                android:orientation="horizontal">
++
++                <TextView
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginEnd="16dp"
++                    android:text="@string/setting_epg"
++                    android:textColor="@color/white"
++                    android:textSize="16sp" />
++
++                <TextView
++                    android:id="@+id/epgText"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:ellipsize="middle"
++                    android:gravity="end"
++                    android:singleLine="true"
++                    android:textColor="@color/white"
++                    android:textSize="16sp" />
++
++            </LinearLayout>
++
+             <LinearLayout
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"

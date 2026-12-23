@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；不改变播放/解析等核心功能）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal；不改变播放/解析等核心功能）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -23,8 +23,9 @@
 | `0004-oktv-remove-updater-and-local-file-picker.patch` | 18 | 去掉应用自更新（Updater）；电视版配置对话框增加「选择文件」按钮；本地接口读取适配 Android 17 分区存储（SAF + 所有文件访问权限） |
 | `0005-oktv-kitkat-tv-single-click.patch` | 54 | 去掉电视版布局中导致触摸模式首次点击只聚焦的 `focusableInTouchMode="true"`，鼠标/飞鼠/触屏点按钮一次生效 |
 | `0006-oktv-kitkat-tv-touch-scroll.patch` | 22（新增 21） | 内置修改版 leanback-grid 源码，修复电视版列表触摸滑动松开后回弹到原焦点位置 |
+| `0007-oktv-kitkat-single-universal-flavor.patch` | 1 | 合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal` |
 
-六个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+七个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -180,7 +181,27 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 八、验证记录（本机实测，2026-12-22）
+## 八、0007：合并 java/python 为单一通用包 universal（1 个文件）
+
+**背景**：上游 OK影视/TV 的 `api` flavor 维度原本有 `java` 和 `python` 两个值，对应历史上「Java 爬虫（jar / csp_）」和「Python 爬虫（Chaquopy + `pyramid` 模块，`.py` 站点）」两条解析引擎。但 OK影视 2.5.8 已经不再编译 Python 引擎：
+
+- 根 `build.gradle` 虽保留 `id 'com.chaquo.python' version '14.0.2' apply false`，但 `settings.gradle` 并未 `include ':pyramid'`，`app/build.gradle` 也没有依赖 `:pyramid`；
+- 两个 flavor 在 `app/build.gradle` 里只是两个空壳，没有任何 flavor 专属源码目录（`app/src/java`、`app/src/python` 都不存在），也没有 `javaImplementation` / `pythonImplementation` 差异；
+- `BaseLoader` 对 `api` 含 `.py` 的站点走 `PyLoader`，其 `init()` 反射 `com.undcover.freedom.pyramid.Loader` 必然失败，`getSpider()` 返回 `SpiderNull`。
+
+因此上游构建出的 `*-java-*.apk` 与 `*-python-*.apk` **功能完全一致**，两者都只能加载 Java jar（`spider.jar`）与 JS 爬虫，都不能运行 `.py` 站点；差别仅在 `BuildConfig.FLAVOR_api` 字符串和输出文件名。
+
+**为什么不能在 4.4 兼容版里恢复 Python 引擎**：真正运行 `.py` 站点需要把 `:pyramid` + Chaquopy 接回构建，而 Chaquopy 14 要求 `minSdkVersion >= 21`（Android 5.0+，官方 Gradle 插件文档明确要求），且其 Python 3.8 运行时、`lxml` 等 pip 原生包也不支持 Android 4.4；强行 `overrideLibrary` 绕过清单合并，在 4.4 上调用 `Python.start()` 仍会失败，同时每个 ABI 会增加数十 MB 体积与 Chaquopy 构建期下载/编译 pip 包的复杂度。在「Android 4.4 兼容」这个目标下，Python 引擎无法支持。
+
+**改动**：`app/build.gradle` 的 `productFlavors` 中删除空的 `java { dimension "api" }` 与 `python { dimension "api" }`，替换为单一 `universal { dimension "api" }`。`flavorDimensions` 仍为 `["mode", "api", "abi"]`，因此变体任务与输出名从 `LeanbackJavaArmeabi_v7aRelease` / `leanback-java-armeabi_v7a.apk` 变为 `LeanbackUniversalArmeabi_v7aRelease` / `leanback-universal-armeabi_v7a.apk`。
+
+**影响面**：仅 `app/build.gradle` 的 api flavor 定义；Java 源码、依赖、`BuildConfig` 字段、以及原有的 Java jar / JS 爬虫加载逻辑均未改动。手机版（mobile）与电视版（leanback）同样只剩一个通用包 `universal`，构建变体数量减半；设置页底部的版本信息会显示 `leanback-universal-armeabi_v7a`。
+
+**能力边界（不要误解为同时支持 Python 爬虫）**：`universal` 是「Java jar + JS 爬虫 + 应用全部既有功能」的单一通用包，与原 `java` 包能力完全相同；`.py` 站点（`api` 以 `.py` 结尾）需要 Python 引擎，本版本不支持，仍会返回空结果（与上游 2.5.8 的 `java`/`python` 两个包一致）。
+
+---
+
+## 九、验证记录（本机实测，2026-12-22）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -206,6 +227,9 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 | 0005 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL（1m52s）；`apksigner verify` v1+v2 通过；APK 82,240,620 B，sha256 `e4eab655f6bd3644e0be018545659595698d3d03fe15393bf8bc9b2d41dad318` |
 | 0006 补丁对 0001→0005 状态 `git apply --check` 并比对 22 个文件（LF） | 通过，0 reject，与工作树一致 |
 | 0006 后重新构建 `:app:assembleLeanbackJavaArmeabi_v7aRelease`（带签名） | BUILD SUCCESSFUL（5m6s）；`apksigner verify` v1+v2 通过；APK 82,240,950 B，sha256 `ce0be639184d04bb4a0c2458576b09720b922235157aea72555fcd57761e093b` |
+| 0007 补丁对 0001→0006 状态 `git apply --check` 并比对 `app/build.gradle`（LF） | 通过，0 reject，与工作树一致 |
+| 0007 后重新构建 `:app:assembleLeanbackUniversalArmeabi_v7aRelease` / `:app:assembleMobileUniversalArmeabi_v7aRelease`（带签名，一次 Gradle 调用共 9m25s） | 两个任务均 BUILD SUCCESSFUL；`apksigner verify` v1+v2 通过；`aapt2` 显示 `minSdkVersion:'19'`、`versionName='2.5.8'` |
+| 新 universal APK | `leanback-universal-armeabi_v7a.apk` 82,240,973 B，sha256 `7d4492b040c9de13ac19bab0b2710b59552a4da3ceac6048cb17d5d8ef733864`；`mobile-universal-armeabi_v7a.apk` 35,425,005 B，sha256 `01dc4d8fef6cc03368eeacaf07be54ec43cdd318c9ba98d964fefdc55c97f2a0` |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -213,7 +237,7 @@ OK影视 `app/src/{main,leanback,mobile}/res` 中共 115 个 `<vector>`，其中
 
 ---
 
-## 九、Android 4.4 上的已知边界
+## 十、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。

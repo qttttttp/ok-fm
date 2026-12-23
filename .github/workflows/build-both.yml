@@ -1,21 +1,23 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 6 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 7 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
-# 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题），
-# 构建并（在打标签或指定 release_tag 时）发布 APK。
+# 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
+# 0007 合并上游 java/python 两个 api flavor 为单一通用包 universal），
+# 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
 # 改造范围: 仅 Android 4.4 兼容（minSdk 21 -> 19、依赖降级到 API 19 可用版本、
 #           修复 API 21+ 运行期调用），不包含任何功能改进或 UI 改动。
 #
-# 触发发布（二选一）：
-#   1) 推送 v* 标签：git tag v1.0.0 && git push origin v1.0.0
-#   2) Actions -> Run workflow，build_type=release，release_tag 填 v1.0.0
-# 构建成功后 release job 会把 APK 与 SHA256SUMS.txt 挂到 GitHub Release。
-# 只 push main / pull_request 时只构建、不发布。
+# 发布规则（构建成功后 release job 自动执行）：
+#   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
+#   2) 推送 v* 标签：以该标签发布正式版本（如 git tag v1.0.0 && git push origin v1.0.0）
+#   3) Actions -> Run workflow：release 构建默认发布到滚动版本，填了 release_tag 则发布到该标签；
+#      debug 构建只上传 artifact，不发布
+#   4) pull_request：只构建校验，不发布
 
 on:
   workflow_dispatch:
@@ -24,10 +26,6 @@ on:
         description: '要构建的形态（逗号分隔：leanback,mobile）'
         required: true
         default: 'leanback,mobile'
-      apis:
-        description: '要构建的 api flavor（逗号分隔：java,python）'
-        required: true
-        default: 'java,python'
       abis:
         description: '要构建的 ABI（逗号分隔：armeabi_v7a,arm64_v8a,x86）'
         required: true
@@ -39,7 +37,7 @@ on:
         type: choice
         options: [release, debug]
       release_tag:
-        description: '发布标签，如 v1.0.0（留空则只构建不发布；必须 v 开头）'
+        description: '指定发布标签，如 v1.0.0（留空则自动发布到滚动版本 v2.5.8-kitkat-latest；必须 v 开头）'
         required: false
         default: ''
   push:
@@ -55,6 +53,8 @@ env:
   # 补丁针对此快照生成并验证，必须钉死提交，避免上游 release HEAD 漂移后 apply 失败。
   UPSTREAM_COMMIT: 2362d6845f4b91b7846b5cd77f947cd5884e0894
   UPSTREAM_VERSION: '2.5.8'
+  # push main / 手动触发未填 release_tag 时，自动发布/更新这个滚动标签的 Release
+  AUTO_RELEASE_TAG: 'v2.5.8-kitkat-latest'
   SDK_PLATFORM: 'platforms;android-35'
   # AGP 8.5 默认使用 build-tools 34.0.0，同时安装 35.0.0 备用。
   SDK_BUILD_TOOLS: 'build-tools;34.0.0 build-tools;35.0.0'
@@ -134,6 +134,13 @@ jobs:
           test -f app/src/leanback/java/androidx/leanback/widget/GridLayoutManager.java || { echo "!! 0006 缺少内置 GridLayoutManager"; exit 1; }
           grep -q "PF_IN_DRAGGING_AND_SETTLING" app/src/leanback/java/androidx/leanback/widget/GridLayoutManager.java || { echo "!! 0006 触摸修复未生效"; exit 1; }
           test -f app/src/leanback/res/values/attrs_leanback_grid.xml || { echo "!! 0006 缺少内置 grid 属性资源"; exit 1; }
+          # 0007: api flavor 合并为单一 universal（原 java/python 源码与依赖完全一致，且均无 Python 引擎）
+          API_CNT=$(grep -c 'dimension "api"' app/build.gradle)
+          [ "$API_CNT" -eq 1 ] || { echo "!! 0007 api flavor 应只有 1 个，实际 $API_CNT"; exit 1; }
+          grep -q 'universal {' app/build.gradle || { echo "!! 0007 缺少 universal flavor"; exit 1; }
+          if grep -Eq '^[[:space:]]+(java|python) \{' app/build.gradle; then
+            echo "!! 0007 仍存在旧 java/python flavor"; exit 1
+          fi
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -260,7 +267,6 @@ jobs:
       - name: 构建 Android 4.4 兼容 APK
         env:
           MODE_INPUT: ${{ github.event.inputs.modes || 'leanback,mobile' }}
-          API_INPUT: ${{ github.event.inputs.apis || 'java,python' }}
           ABI_INPUT: ${{ github.event.inputs.abis || 'armeabi_v7a,arm64_v8a' }}
           TYPE_INPUT: ${{ github.event.inputs.build_type || 'release' }}
         run: |
@@ -276,8 +282,11 @@ jobs:
           esac
 
           IFS=',' read -ra MODES <<< "$MODE_INPUT"
-          IFS=',' read -ra APIS <<< "$API_INPUT"
           IFS=',' read -ra ABIS <<< "$ABI_INPUT"
+
+          # 0007: 只有一个 api flavor = universal（原上游 java/python 合并，源码一致）
+          API="universal"
+          API_CAP="Universal"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
           BUILT=0
@@ -289,28 +298,20 @@ jobs:
               mobile)   MODE_CAP="Mobile" ;;
               *) echo "!! 未知 mode=$MODE"; exit 1 ;;
             esac
-            for API in "${APIS[@]}"; do
-              API="$(echo "$API" | tr -d '[:space:]')"
-              case "$API" in
-                java)   API_CAP="Java" ;;
-                python) API_CAP="Python" ;;
-                *) echo "!! 未知 api=$API"; exit 1 ;;
+            for ABI in "${ABIS[@]}"; do
+              ABI="$(echo "$ABI" | tr -d '[:space:]')"
+              case "$ABI" in
+                armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
+                arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
+                x86)         ABI_CAP="X86" ;;
+                *) echo "!! 未知 abi=$ABI"; exit 1 ;;
               esac
-              for ABI in "${ABIS[@]}"; do
-                ABI="$(echo "$ABI" | tr -d '[:space:]')"
-                case "$ABI" in
-                  armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
-                  arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
-                  x86)         ABI_CAP="X86" ;;
-                  *) echo "!! 未知 abi=$ABI"; exit 1 ;;
-                esac
 
-                VARIANT="${MODE_CAP}${API_CAP}${ABI_CAP}${TYPE_CAP}"
-                TASK=":app:assemble${VARIANT}"
-                echo "========== $TASK =========="
-                run_gradle "$TASK"
-                BUILT=$((BUILT + 1))
-              done
+              VARIANT="${MODE_CAP}${API_CAP}${ABI_CAP}${TYPE_CAP}"
+              TASK=":app:assemble${VARIANT}"
+              echo "========== $TASK =========="
+              run_gradle "$TASK"
+              BUILT=$((BUILT + 1))
             done
           done
 
@@ -320,44 +321,40 @@ jobs:
           for MODE in "${MODES[@]}"; do
             MODE="$(echo "$MODE" | tr -d '[:space:]')"
             case "$MODE" in leanback) MODE_CAP="Leanback" ;; mobile) MODE_CAP="Mobile" ;; esac
-            for API in "${APIS[@]}"; do
-              API="$(echo "$API" | tr -d '[:space:]')"
-              case "$API" in java) API_CAP="Java" ;; python) API_CAP="Python" ;; esac
-              for ABI in "${ABIS[@]}"; do
-                ABI="$(echo "$ABI" | tr -d '[:space:]')"
-                case "$ABI" in
-                  armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
-                  arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
-                  x86)         ABI_CAP="X86" ;;
-                esac
-                VARIANT_DIR="${MODE}${API_CAP}${ABI_CAP}"
-                NAME="${MODE}-${API}-${ABI}.apk"
-                OUT="app/build/outputs/apk/${VARIANT_DIR}/${TYPE_DIR}/${NAME}"
-                if [ ! -f "$OUT" ]; then
-                  echo "!! 未找到产物 $OUT（variant=${MODE}${API_CAP}${ABI_CAP}）"
-                  exit 1
-                fi
+            for ABI in "${ABIS[@]}"; do
+              ABI="$(echo "$ABI" | tr -d '[:space:]')"
+              case "$ABI" in
+                armeabi_v7a) ABI_CAP="Armeabi_v7a" ;;
+                arm64_v8a)   ABI_CAP="Arm64_v8a" ;;
+                x86)         ABI_CAP="X86" ;;
+              esac
+              VARIANT_DIR="${MODE}${API_CAP}${ABI_CAP}"
+              NAME="${MODE}-${API}-${ABI}.apk"
+              OUT="app/build/outputs/apk/${VARIANT_DIR}/${TYPE_DIR}/${NAME}"
+              if [ ! -f "$OUT" ]; then
+                echo "!! 未找到产物 $OUT（variant=${MODE}${API_CAP}${ABI_CAP}）"
+                exit 1
+              fi
 
-                echo "----- 校验 $NAME -----"
-                AAPT2="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
-                BADGING="$("$AAPT2" dump badging "$OUT")"
-                echo "$BADGING" | head -2
-                echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
-                echo "$BADGING" | grep -q "package: name='com.fongmi.android.tv'" || { echo "!! $NAME 包名不是 com.fongmi.android.tv"; exit 1; }
-                echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
+              echo "----- 校验 $NAME -----"
+              AAPT2="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
+              BADGING="$("$AAPT2" dump badging "$OUT")"
+              echo "$BADGING" | head -2
+              echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
+              echo "$BADGING" | grep -q "package: name='com.fongmi.android.tv'" || { echo "!! $NAME 包名不是 com.fongmi.android.tv"; exit 1; }
+              echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
 
-                if [ "$TYPE_DIR" = "release" ]; then
-                  APKSIGNER="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/apksigner"
-                  "$APKSIGNER" verify --verbose "$OUT" || { echo "!! $NAME 签名校验失败"; exit 1; }
-                fi
+              if [ "$TYPE_DIR" = "release" ]; then
+                APKSIGNER="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/apksigner"
+                "$APKSIGNER" verify --verbose "$OUT" || { echo "!! $NAME 签名校验失败"; exit 1; }
+              fi
 
-                if [ "$TYPE_DIR" = "release" ]; then
-                  cp "$OUT" "$GITHUB_WORKSPACE/dist/$NAME"
-                else
-                  cp "$OUT" "$GITHUB_WORKSPACE/dist/debug-$NAME"
-                fi
-                (cd "$GITHUB_WORKSPACE/dist" && sha256sum "$([ "$TYPE_DIR" = "release" ] && echo "$NAME" || echo "debug-$NAME")" >> SHA256SUMS.txt)
-              done
+              if [ "$TYPE_DIR" = "release" ]; then
+                cp "$OUT" "$GITHUB_WORKSPACE/dist/$NAME"
+              else
+                cp "$OUT" "$GITHUB_WORKSPACE/dist/debug-$NAME"
+              fi
+              (cd "$GITHUB_WORKSPACE/dist" && sha256sum "$([ "$TYPE_DIR" = "release" ] && echo "$NAME" || echo "debug-$NAME")" >> SHA256SUMS.txt)
             done
           done
 
@@ -373,7 +370,9 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '')
+    # 构建成功即自动发布：push main 滚动发布 latest；push v* 标签发布正式版；
+    # 手动触发（release）默认滚动发布/或按 release_tag 发布；pull_request 不发布。
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -389,54 +388,102 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          INPUT_TYPE: ${{ github.event.inputs.build_type }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          AUTO_TAG: ${{ env.AUTO_RELEASE_TAG }}
           REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          TAG="${INPUT_TAG}"
-          if [ -z "$TAG" ]; then TAG="$REF_NAME"; fi
+
+          # debug 构建只上传 artifact，不发布
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_TYPE:-release}" = "debug" ]; then
+            echo "debug 构建不发布，跳过"
+            exit 0
+          fi
+
+          ROLLING=0
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "${INPUT_TAG:-}" ]; then
+              TAG="$INPUT_TAG"
+            else
+              TAG="$AUTO_TAG"; ROLLING=1
+            fi
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            # push main：自动发布到滚动标签并覆盖附件
+            TAG="$AUTO_TAG"; ROLLING=1
+          fi
+
           if [[ "$TAG" != v* ]]; then
             echo "!! 发布标签必须以 v 开头（如 v1.0.0），当前为 $TAG"
             exit 1
           fi
-          echo "发布标签：$TAG"
+          if [ "$ROLLING" = "1" ]; then
+            echo "自动发布：滚动标签 $TAG（每次覆盖为最新构建）"
+          else
+            echo "发布标签：$TAG"
+          fi
 
-          cat > notes.md <<'MD'
-          ## OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容版
-
-          上游：`okcaptain/TV`（OK影视）`2.5.8` / versionCode `258`
-          上游提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
-
+          {
+            echo "## OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容版"
+            echo ""
+            echo "- 构建：GitHub Actions #${RUN_NUMBER}（${EVENT_NAME}）"
+            echo "- 构建提交：\`${COMMIT_SHA}\`"
+            echo "- 工作流运行：${RUN_URL}"
+            echo "- 构建时间：$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo ""
+            cat <<'MD'
           ### 改造范围
-          - Android 4.4（API 19）兼容：`minSdk 21 → 19`（全部模块）
-          - 依赖降级到 API 19 可用版本（media3 1.4.1 / OkHttp 3.12.13 / appcompat 1.6.1 / permissionx 1.7.0 / gson 2.10.1）
-          - 修复 `View.setForeground`、`Window.setStatusBarColor`、`ConnectivityManager.NetworkCallback`、`BatteryManager.getIntProperty`、`Build.SUPPORTED_ABIS`、`WebSettings.setMixedContentMode`、`Context.getDrawable`、`PendingIntent.FLAG_IMMUTABLE` 等 API 21+ 调用
-          - vector drawable 颜色引用改为字面量，避免 API 19 上解析失败 / 变黑块
-          - 开启 multidex（`androidx.multidex` + `MultiDex.install`）
+          - 0001-0003：Android 4.4（API 19）兼容（`minSdk 21 → 19` / 依赖降级 / API 21+ 调用修复 / vector 颜色字面量 / multidex）
           - 0004：去掉应用自更新（`Updater`/`my.t4tv.hz.cz`）；电视版配置增加「选择文件」按钮，本地接口读取适配分区存储（SAF + 所有文件访问权限）
-          - 0005：修复电视版（leanback）用鼠标/飞鼠/触摸屏点击按钮时第一次只聚焦、第二次才生效的问题（移除布局中的 `focusableInTouchMode`）
-          - 0006：修复电视版列表触摸滑动松手后回弹到原焦点的问题（内置修改版 leanback-grid，拖动/fling 时不按旧焦点重排并跟随可见项）
+          - 0005：修复电视版（leanback）用鼠标/飞鼠/触摸屏点击按钮时第一次只聚焦、第二次才生效的问题
+          - 0006：修复电视版列表触摸滑动松手后回弹到原焦点的问题（内置修改版 leanback-grid）
+          - 0007：合并上游 `java` / `python` 两个 api flavor 为单一通用包 `universal`（2.5.8 已移除 Python 引擎，原两包源码/依赖完全一致）
 
           ### 产物说明
-          - 文件名：`<mode>-<api>-<abi>.apk`
+          - 文件名：`<mode>-universal-<abi>.apk`
             - `mode`：`leanback`（电视/盒子） / `mobile`（手机）
-            - `api`：`java` / `python`（上游两个 flavor，本版本源码一致）
+            - `universal`：单一通用包，支持 Java jar 爬虫与 JS 爬虫（上游 2.5.8 不含 Chaquopy Python 引擎，`.py` 站点需 Python 引擎，本版不支持）
             - `abi`：`armeabi_v7a`（Android 4.4 设备通常选这个） / `arm64_v8a`
           - `SHA256SUMS.txt`：所有 APK 的 SHA-256
+          - 签名：配置仓库 Secrets（KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEYSTORE_ALIAS / KEYSTORE_KEY_PASSWORD）时使用固定正式签名；未配置时为每次随机的 CI 自签，覆盖安装会因签名不同失败
 
           ### 源码
-          - 本仓库 `patches/kitkat/0001…0006` 为对上游的完整改动
-          - 工作流每次都会从上游固定提交拉取源码并应用补丁后构建，可完全复现
-          - 上游 OK影视 遵循其仓库 LICENSE（详见上游 `LICENSE.md`）
+          - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
+          - 本仓库 `patches/kitkat/0001…0007` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
+          } > notes.md
+
+          TITLE="OK影视 2.5.8 Android 4.4 兼容版 $TAG"
+          if [ "$ROLLING" = "1" ]; then
+            TITLE="OK影视 2.5.8 Android 4.4 兼容版（最新构建 #${RUN_NUMBER}）"
+          fi
+
+          TAG_EXISTS=0
+          if gh api "repos/${REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then TAG_EXISTS=1; fi
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在，上传/覆盖附件"
+            echo "Release $TAG 已存在，更新标题/说明并覆盖附件"
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes-file notes.md
             gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$REPO" --clobber
           else
-            gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
-              --repo "$REPO" \
-              --title "OK影视 2.5.8 Android 4.4 兼容版 $TAG" \
-              --notes-file notes.md
+            if [ "$TAG_EXISTS" = "1" ]; then
+              gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+                --repo "$REPO" \
+                --title "$TITLE" \
+                --notes-file notes.md
+            else
+              gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+                --repo "$REPO" \
+                --target "$COMMIT_SHA" \
+                --title "$TITLE" \
+                --notes-file notes.md
+            fi
           fi
           echo "发布完成：https://github.com/${REPO}/releases/tag/${TAG}"

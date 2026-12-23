@@ -1,10 +1,10 @@
 # 在 GitHub Actions 构建 OK影视 2.5.8 Android 4.4（KitKat）兼容版
 
-本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与四处使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验并（打标签/指定 `release_tag` 时）发布 APK。
+本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹；0007：合并 java/python 两个 api flavor 为单一通用包 `universal`），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验，并在构建成功后自动发布 APK。
 
 - 上游：`okcaptain/TV`（应用名 **OK影视**，不是 FongMi/TV）
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`（`versionName 2.5.8` / `versionCode 258`）
-- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹
+- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹 + 0007 单一通用包 `universal`（不再区分 java/python）
 - 构建：AGP 8.5.0 + Gradle 8.8 + JDK 17 + Android SDK 35
 
 ---
@@ -20,7 +20,8 @@ ok-tv-build-both.zip
 │   ├── 0003-oktv-kitkat-vector-literal-colors.patch # 79 文件  vector drawable 颜色引用改字面量
 │   ├── 0004-oktv-remove-updater-and-local-file-picker.patch # 18 文件 去掉自更新 + 电视版选文件 + 安卓17存储适配
 │   ├── 0005-oktv-kitkat-tv-single-click.patch        # 54 文件 电视版布局去掉 focusableInTouchMode，鼠标/触屏单击即生效
-│   └── 0006-oktv-kitkat-tv-touch-scroll.patch        # 22 文件（新增 21） 内置修改版 leanback-grid，触摸滑动松手不回弹
+│   ├── 0006-oktv-kitkat-tv-touch-scroll.patch        # 22 文件（新增 21） 内置修改版 leanback-grid，触摸滑动松手不回弹
+│   └── 0007-oktv-kitkat-single-universal-flavor.patch # 1 文件 合并 java/python 为单一通用包 universal
 ├── GITHUB-BUILD.md                                  # 本文件
 └── ANDROID4-SUPPORT.md                              # 改造内容、逐项依据、验证记录与已知边界
 ```
@@ -28,7 +29,7 @@ ok-tv-build-both.zip
 补丁仓库体积很小（< 600 KB），不需要把 180 MB 的上游源码/大资源（`x5.tbs.apk`、`go_proxy_video`）放进仓库；工作流每次从上游固定提交拉取，结果可完全复现。
 
 > 如果你希望手动构建：clone `okcaptain/TV` 并检出 `2362d6845f4b91b7846b5cd77f947cd5884e0894`，依次
-> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch`，然后按下方“本地构建”一节执行。
+> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch`，然后按下方“本地构建”一节执行。
 
 ---
 
@@ -37,15 +38,15 @@ ok-tv-build-both.zip
 `build-both.yml` 的 `build` job 共 8 步：
 
 1. 检出本补丁仓库。
-2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 六个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在）。
+2. 拉取上游 `okcaptain/TV@2362d684`（`git fetch --depth 1`，失败回退 codeload tarball），`chmod +x gradlew`（上游 `gradlew` 的 git 权限位是 `100644`，直接 `./gradlew` 会报 Permission denied；`ci-gradle.sh` 内也有兜底），依次 `git apply` 七个补丁；随后做结构校验（12 个模块 `minSdk 19`、依赖版本、无颜色引用 vector、`NetworkCallbackCompat.java` 存在、Updater 已移除、`MANAGE_EXTERNAL_STORAGE` 与「选择文件」按钮已加入、电视版布局 `focusableInTouchMode="true"` 仅剩搜索输入框 1 处、`app/build.gradle` 已排除 `leanback-grid` 且内置的 `GridLayoutManager.java` 含 `PF_IN_DRAGGING_AND_SETTLING`、`attrs_leanback_grid.xml` 存在、`app/build.gradle` 的 api flavor 只有 `universal` 一个且无旧 `java`/`python` flavor）。
 3. 安装 JDK 17（temurin，Gradle 缓存）。
 4. 安装 Android SDK：`platforms;android-35`、`build-tools;34.0.0`、`build-tools;35.0.0`、`platform-tools`。
 5. 生成 `build/local.properties`（`sdk.dir` + 签名配置）。
 6. 写入 `ci-gradle.sh` 的 `run_gradle` 重试包装（HTTP 429/5xx/超时等依赖下载瞬时错误最多重试 3 次，退避 30s/60s；编译错误不重试）。
-7. 按输入参数循环构建全部变体（每个变体单独调用 `./gradlew :app:assemble<Variant>`）。
+7. 按输入参数循环构建全部变体（`mode × abi`，api flavor 固定为 `universal`；每个变体单独调用 `./gradlew :app:assemble<Variant>`）。
 8. 逐个校验产物（`aapt2 dump badging`：`minSdkVersion:'19'`、包名 `com.fongmi.android.tv`、`versionName='2.5.8'`；release 再跑 `apksigner verify`），复制到 `dist/` 并生成 `SHA256SUMS.txt`，上传 artifact `oktv-2.5.8-kitkat-apks`。
 
-`release` job（仅当 push `v*` 标签，或 `workflow_dispatch` 填了 `release_tag` 时运行）把 `dist/*.apk` 与 `SHA256SUMS.txt` 挂到 GitHub Release。
+`release` job 在构建成功后自动运行（`push` 到 `main`、`push v*` 标签、`workflow_dispatch`；`pull_request` 不发布），把 `dist/*.apk` 与 `SHA256SUMS.txt` 挂到 GitHub Release：`push main` / 手动触发未填 `release_tag` 时自动发布/覆盖更新滚动版本 `v2.5.8-kitkat-latest`；`push v*` 标签或手动填了 `release_tag` 时发布到该标签；`workflow_dispatch` 选 `debug` 时只上传 artifact 不发布。
 
 ---
 
@@ -53,35 +54,40 @@ ok-tv-build-both.zip
 
 ### 3.1 自动触发
 
-- `push` 到 `main` / `pull_request`：只构建，不发布。
-- `push` `v*` 标签：构建 + 发布 Release：
+- `push` 到 `main`：构建 + **自动发布/更新滚动 Release** `v2.5.8-kitkat-latest`（标题带 `最新构建 #<run_number>`，说明含提交 SHA 与 Actions 运行链接，附件每次覆盖为最新构建；首次推送 workflow 后即自动生成该 Release）。
+- `pull_request`：只构建校验，不发布（fork PR 不会写仓库 Release）。
+- `push` `v*` 标签：构建 + 以该标签发布正式 Release：
   ```bash
   git tag v1.0.0
   git push origin v1.0.0
   ```
+
+> 自动发布使用 `secrets.GITHUB_TOKEN`（`release` job 已声明 `permissions: contents: write`）。仓库 Settings → Actions → General 的 Workflow permissions 若限制为只读，需要允许 actions 创建 release，或把 job 级权限保留为 `contents: write`（本工作流已写死）。
 
 ### 3.2 手动触发（Actions → Build OK影视 Android 4.4 (KitKat) → Run workflow）
 
 | 输入 | 默认 | 说明 |
 |---|---|---|
 | `modes` | `leanback,mobile` | 电视版 / 手机版，逗号分隔 |
-| `apis` | `java,python` | 上游两个 api flavor（源码一致，仅 BuildConfig/输出名不同），逗号分隔 |
 | `abis` | `armeabi_v7a,arm64_v8a` | 默认只构建 4.4 设备最常用的 `armeabi_v7a` 与现代设备的 `arm64_v8a`；可加 `x86` |
-| `build_type` | `release` | `release`（R8 + 签名）/ `debug`（体积大、含 multidex） |
-| `release_tag` | 空 | 如 `v1.0.0`（必须 `v` 开头）；留空则只构建不发布 |
+| `build_type` | `release` | `release`（R8 + 签名，构建后自动发布）/ `debug`（体积大、含 multidex，只上传 artifact 不发布） |
+| `release_tag` | 空 | 如 `v1.0.0`（必须 `v` 开头）；留空则自动发布/更新滚动 Release `v2.5.8-kitkat-latest` |
+
+> 0007 起不再有 `apis` 输入：上游 `java` / `python` 两个 api flavor 已合并为单一 `universal` 通用包（见第七节 FAQ）。
 
 ### 3.3 产物命名
 
-文件名由 OK影视 原 `app/build.gradle` 固定为 `<mode>-<api>-<abi>.apk`：
+0007 起 `api` 维度只有 `universal`，文件名固定为 `<mode>-universal-<abi>.apk`：
 
 ```
-leanback-java-armeabi_v7a.apk     ← Android 4.4 电视盒子首选（32 位 ARM）
-leanback-java-arm64_v8a.apk
-mobile-java-armeabi_v7a.apk       ← Android 4.4 手机首选
-mobile-java-arm64_v8a.apk
-leanback-python-armeabi_v7a.apk   ← python flavor（本版本与 java 二进制内容仅差 BuildConfig）
-...（默认 2 modes × 2 apis × 2 abis = 8 个）
+leanback-universal-armeabi_v7a.apk   ← Android 4.4 电视盒子首选（32 位 ARM）
+leanback-universal-arm64_v8a.apk
+mobile-universal-armeabi_v7a.apk     ← Android 4.4 手机首选
+mobile-universal-arm64_v8a.apk
+...（默认 2 modes × 1 api × 2 abis = 4 个）
 ```
+
+`universal` 是单一通用包：支持 Java jar 爬虫（`spider.jar` 等）与 JS 爬虫，以及应用原有全部功能；上游 2.5.8 已移除 Chaquopy/pyramid Python 引擎，`.py` 站点本来就不受支持（原 java/python 两个包都不能跑，且 Chaquopy 要求 minSdk 21 无法用于 4.4）。
 
 `debug` 构建产物前缀为 `debug-`；`SHA256SUMS.txt` 为每个 APK 的 SHA-256。
 
@@ -129,8 +135,8 @@ EOF
 
 # 3) 构建（示例）
 export JAVA_HOME=/path/to/jdk-17
-./gradlew :app:assembleLeanbackJavaArmeabi_v7aRelease
-# 产物: app/build/outputs/apk/leanbackJavaArmeabi_v7a/release/leanback-java-armeabi_v7a.apk
+./gradlew :app:assembleLeanbackUniversalArmeabi_v7aRelease
+# 产物: app/build/outputs/apk/leanbackUniversalArmeabi_v7a/release/leanback-universal-armeabi_v7a.apk
 ```
 
 > `settings.gradle` 包含 `jcenter()` 与 `http://4thline.org/m2`（clng 依赖），如本地网络访问慢可自行加镜像 init 脚本；GitHub Actions 公共 runner 可正常解析（工作流已带网络重试）。
@@ -145,14 +151,17 @@ export JAVA_HOME=/path/to/jdk-17
 | `Prepare...`/依赖 429 失败 | 工作流 `run_gradle` 会自动重试 3 次；仍失败可查看日志中的具体坐标 |
 | 报 `./gradlew: Permission denied`（退出码 126） | 上游 `gradlew` 的 git 权限位是 `100644`（无可执行位），checkout 后没有 `+x`。工作流已在打补丁前执行 `chmod +x gradlew`，`run_gradle` 里也以 `[ -x ./gradlew ] \|\| chmod +x ./gradlew` 兜底；本地手动构建请先 `chmod +x gradlew` |
 | APK 安装提示签名冲突 | 未配置正式 keystore，使用了临时自签证书；配置 `KEYSTORE_BASE64` 等 Secrets 后重新构建 |
-| 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第七节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
+| 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第十节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
 | 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 申请安装应用/存储等权限**的启发式告警。源码是本仓库公开补丁构建，无恶意行为；正式发布请用自己的 keystore（`KEYSTORE_BASE64` 等 Secrets）签名，避免每次构建 `CN=CI` 临时自签证书；0004 已移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）。仍被拦截时请按机型将安装来源/应用加入信任，或向安全引擎申诉误报 |
 | Android 17 电视版选择本地接口 | 配置对话框已新增「选择文件」按钮：优先调起系统文件选择器（SAF，不必先给存储权限），选完后如仍无法读取 `/sdcard` 原始路径会跳转「所有文件访问权限」页；授权返回后自动加载。Android 4.4–16 沿用 `WRITE_EXTERNAL_STORAGE` 授权即可 |
 | 电视版鼠标/飞鼠/触屏点按钮要两次 | 已由 0005 修复：删除 leanback 布局中 162 处 `android:focusableInTouchMode="true"`（触摸模式下首次点击只 `requestFocus` 不触发 click），仅保留搜索输入框 1 处；遥控器方向键 + 确定键不受影响 |
 | 电视版主页面/列表触摸滑动松手就弹回 | 已由 0006 修复：内置修改版 `leanback-grid`（`GridLayoutManager` 在拖动/fling 期间不按旧焦点重排，并把 `mFocusPosition` 跟随到当前可见项），松手后列表停在当前位置，不再弹回屏幕外；遥控器方向键行为不变 |
 | 本地资源包 `spider.jar` 无法加载 | 需保证 `api.json` 与 `spider.jar` 在同一目录且应用可读；Android 11+ 需授予「所有文件访问权限」（Android 17 上旧版存储已失效，必须此权限） |
+| 为什么只有一个 `universal` 包，不再分 `java` / `python` | 上游 `api` flavor 原本对应 Java 爬虫与 Python 爬虫（Chaquopy + `pyramid`），但 OK影视 2.5.8 已移除 Python 引擎：`pyramid` 未 `include`、app 未依赖，两个 flavor 无任何源码/依赖差异，`*-java-*.apk` 与 `*-python-*.apk` 功能完全相同，`.py` 站点两者都返回空。0007 已把两个空壳合并为单一 `universal`（能力与原 `java` 包一致：Java jar + JS 爬虫）。真正恢复 Python 需 Chaquopy，而 Chaquopy 14 要求 `minSdk 21`，与 Android 4.4 兼容目标冲突，故 4.4 兼容版无法支持 `.py` 站点 |
+| 为什么 push 之后自动多了一个 Release | 0007 起工作流构建成功即自动发布：`push main` 会创建/更新滚动 Release `v2.5.8-kitkat-latest`（附件覆盖为最新构建）；如需正式版本请推 `v*` 标签，或 Run workflow 时填 `release_tag`；`debug` 构建与 PR 不发布 |
+| 滚动 Release 覆盖更新后无法覆盖安装 | 未配置 `KEYSTORE_BASE64` 等 Secrets 时，每次构建使用随机自签证书（CN=CI），签名不同会导致覆盖安装失败。自动发布前请在仓库 Secrets 配好固定 keystore（见第四节），使每次构建签名一致 |
 | 想构建更多 ABI | Run workflow 时 `abis` 填 `armeabi_v7a,arm64_v8a,x86` |
-| 发布标签报 `must start with v` | `release_tag` 必须 `v` 开头，如 `v1.0.0` |
+| 发布标签报 `must start with v` | `release_tag` 必须 `v` 开头，如 `v1.0.0`；留空会自动使用滚动标签 `v2.5.8-kitkat-latest` |
 
 ---
 

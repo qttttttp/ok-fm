@@ -1,0 +1,20 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 80a91b7..ba0ac30 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -36,10 +36,11 @@ android {
+         mobile {
+             dimension "mode"
+         }
+-        java {
+-            dimension "api"
+-        }
+-        python {
++        // 0007: 合并上游 java/python 两个 api flavor 为单一通用包 universal。
++        // 2.5.8 已移除 Chaquopy/pyramid Python 引擎（pyramid 未 include、app 未依赖），
++        // 原 java 与 python 两个 flavor 源码/依赖完全一致；且 Chaquopy 要求 minSdk 21，
++        // 无法在 Android 4.4 上运行，故只保留这一个 API flavor。
++        universal {
+             dimension "api"
+         }
+         x86 {

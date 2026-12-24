@@ -1,0 +1,1035 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 9fdc6c7..103f33a 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -18,6 +18,8 @@
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
++    <!-- Android 16+/17+ Local Network Protection: allow LAN discovery/HTTP to the TV (older systems ignore unknown permissions). -->
++    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+     <!-- Android 11+ "all files access": needed to read a local resource pack (api.json + spider.jar) when legacy storage is unavailable (Android 17+). -->
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/Server.java b/app/src/main/java/com/fongmi/android/tv/server/Server.java
+index 7dbdbee..6c8a60a 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/Server.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/Server.java
+@@ -1,13 +1,23 @@
+ package com.fongmi.android.tv.server;
+ 
++import com.fongmi.android.tv.bean.Device;
+ import com.fongmi.android.tv.player.Players;
++import com.fongmi.android.tv.utils.LanDiscover;
+ import com.github.catvod.Proxy;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Util;
+ 
++import java.net.DatagramPacket;
++import java.net.DatagramSocket;
++import java.net.InetSocketAddress;
++import java.nio.charset.Charset;
++
+ public class Server {
+ 
+     private Players player;
+     private Nano nano;
++    private DatagramSocket udp;
++    private Thread udpThread;
+     private int port;
+ 
+     private static class Loader {
+@@ -51,7 +61,10 @@ public class Server {
+     }
+ 
+     public void start() {
+-        if (nano != null) return;
++        if (nano != null) {
++            startUdp();
++            return;
++        }
+         do {
+             try {
+                 nano = new Nano(port);
+@@ -59,15 +72,66 @@ public class Server {
+                 nano.start();
+                 break;
+             } catch (Exception e) {
+-                ++port;
+-                nano.stop();
++                if (nano != null) try {
++                    nano.stop();
++                } catch (Exception ignored) {
++                }
+                 nano = null;
++                ++port;
+             }
+         } while (port < 9999);
++        if (nano != null) {
++            LogFile.d("Server", "started port=" + port + " ip=" + LanDiscover.localIp());
++            startUdp();
++        }
+     }
+ 
+     public void stop() {
++        stopUdp();
+         if (nano != null) nano.stop();
+         nano = null;
+     }
++
++    /** UDP 局域网发现应答：收到探测包后回本机设备信息，便于手机在部分路由器/多网卡场景下稳定发现。 */
++    private void startUdp() {
++        if (udp != null) return;
++        try {
++            final DatagramSocket socket = new DatagramSocket(null);
++            socket.setReuseAddress(true);
++            socket.setBroadcast(true);
++            socket.bind(new InetSocketAddress(LanDiscover.UDP_PORT));
++            final Charset cs = Charset.forName("UTF-8");
++            udp = socket;
++            udpThread = new Thread(() -> {
++                byte[] buf = new byte[256];
++                while (!socket.isClosed()) {
++                    try {
++                        DatagramPacket in = new DatagramPacket(buf, buf.length);
++                        socket.receive(in);
++                        String text = new String(in.getData(), in.getOffset(), in.getLength(), cs).trim();
++                        if (!LanDiscover.PROBE.equals(text)) continue;
++                        byte[] out = Device.get().toString().getBytes(cs);
++                        socket.send(new DatagramPacket(out, out.length, in.getAddress(), in.getPort()));
++                    } catch (Exception e) {
++                        if (socket.isClosed()) break;
++                    }
++                }
++            }, "oktv-lan-udp");
++            udpThread.setDaemon(true);
++            udpThread.start();
++        } catch (Exception e) {
++            udp = null;
++            udpThread = null;
++            LogFile.e("Server", "udp discover start failed", e);
++        }
++    }
++
++    private void stopUdp() {
++        try {
++            if (udp != null) udp.close();
++        } catch (Exception ignored) {
++        }
++        udp = null;
++        udpThread = null;
++    }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/LanDiscover.java b/app/src/main/java/com/fongmi/android/tv/utils/LanDiscover.java
+new file mode 100644
+index 0000000..2474774
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/LanDiscover.java
+@@ -0,0 +1,130 @@
++package com.fongmi.android.tv.utils;
++
++import android.content.Context;
++import android.net.wifi.WifiManager;
++import android.text.TextUtils;
++import android.text.format.Formatter;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.server.Server;
++
++import java.net.Inet4Address;
++import java.net.InetAddress;
++import java.net.InterfaceAddress;
++import java.net.NetworkInterface;
++import java.util.ArrayList;
++import java.util.Enumeration;
++import java.util.LinkedHashSet;
++import java.util.List;
++
++/** 局域网发现辅助：本机 IPv4、/24 前缀与广播地址。供局域网扫描（ScanTask）与 UDP 发现（Server）共用。 */
++public class LanDiscover {
++
++    public static final int TCP_PORT = 9978;
++    public static final int UDP_PORT = 9979;
++    public static final String PROBE = "OKTV_DISCOVER_V1";
++
++    private static boolean valid(String ip) {
++        if (TextUtils.isEmpty(ip)) return false;
++        if (ip.startsWith("127.") || ip.startsWith("169.254.") || ip.startsWith("0.")) return false;
++        return ip.contains(".");
++    }
++
++    private static String wifiIp() {
++        try {
++            WifiManager manager = (WifiManager) App.get().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
++            if (manager == null) return "";
++            int address = manager.getConnectionInfo().getIpAddress();
++            if (address == 0) return "";
++            return Formatter.formatIpAddress(address);
++        } catch (Exception e) {
++            return "";
++        }
++    }
++
++    private static int score(String name) {
++        String n = name == null ? "" : name.toLowerCase();
++        if (n.startsWith("wlan") || n.startsWith("wifi") || n.startsWith("eth") || n.startsWith("en") || n.startsWith("ap") || n.startsWith("swlan")) return 0;
++        if (n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("pdp") || n.startsWith("tun") || n.startsWith("ppp") || n.startsWith("p2p")) return 2;
++        return 1;
++    }
++
++    /** 所有非回环 IPv4，按「WLAN/有线优先、蜂窝/VPN 靠后」排序并去重。 */
++    public static List<String> localIps() {
++        List<String> wifi = new ArrayList<>();
++        List<String> other = new ArrayList<>();
++        List<String> last = new ArrayList<>();
++        try {
++            for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en != null && en.hasMoreElements(); ) {
++                NetworkInterface nif = en.nextElement();
++                if (!nif.isUp()) continue;
++                int s = score(nif.getName());
++                for (Enumeration<InetAddress> addrs = nif.getInetAddresses(); addrs.hasMoreElements(); ) {
++                    InetAddress addr = addrs.nextElement();
++                    if (!(addr instanceof Inet4Address) || addr.isLoopbackAddress()) continue;
++                    String ip = addr.getHostAddress();
++                    if (!valid(ip) || ip.contains("%")) continue;
++                    if (s == 0) wifi.add(ip);
++                    else if (s == 1) other.add(ip);
++                    else last.add(ip);
++                }
++            }
++        } catch (Exception ignored) {
++        }
++        String w = wifiIp();
++        if (valid(w) && !wifi.contains(w)) wifi.add(0, w);
++        LinkedHashSet<String> all = new LinkedHashSet<>();
++        all.addAll(wifi);
++        all.addAll(other);
++        all.addAll(last);
++        return new ArrayList<>(all);
++    }
++
++    /** 首选的局域网 IPv4，没有则返回空串。 */
++    public static String localIp() {
++        List<String> ips = localIps();
++        return ips.isEmpty() ? "" : ips.get(0);
++    }
++
++    /** "192.168.1." 形式的 /24 前缀，非法返回空串。 */
++    public static String base24(String ip) {
++        if (TextUtils.isEmpty(ip)) return "";
++        int i = ip.lastIndexOf('.');
++        if (i <= 0) return "";
++        return ip.substring(0, i + 1);
++    }
++
++    /** 广播地址：255.255.255.255 + 各网卡广播地址 + 各本机 IP 的 /24 广播。 */
++    public static List<String> broadcastAddresses() {
++        LinkedHashSet<String> set = new LinkedHashSet<>();
++        set.add("255.255.255.255");
++        try {
++            for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en != null && en.hasMoreElements(); ) {
++                NetworkInterface nif = en.nextElement();
++                if (!nif.isUp()) continue;
++                for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
++                    InetAddress b = ia.getBroadcast();
++                    if (!(b instanceof Inet4Address)) continue;
++                    String ip = b.getHostAddress();
++                    if (valid(ip)) set.add(ip);
++                }
++            }
++        } catch (Exception ignored) {
++        }
++        for (String ip : localIps()) {
++            String base = base24(ip);
++            if (TextUtils.isEmpty(base)) continue;
++            String b = base + "255";
++            if (b.endsWith(".255.255")) continue;
++            set.add(b);
++        }
++        return new ArrayList<>(set);
++    }
++
++    /** 本机服务地址（http://ip:port），优先用网卡 IP，拿不到再退回 Server 的实现。 */
++    public static String localUrl() {
++        String ip = localIp();
++        if (TextUtils.isEmpty(ip)) return Server.get().getAddress();
++        return "http://" + ip + ":" + Server.get().getPort();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java b/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
+index bc39c33..b55101e 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
+@@ -1,23 +1,47 @@
+ package com.fongmi.android.tv.utils;
+ 
++import android.text.TextUtils;
++
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.bean.Device;
+-import com.fongmi.android.tv.server.Server;
+ import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
+ 
++import java.net.DatagramPacket;
++import java.net.DatagramSocket;
++import java.net.InetAddress;
++import java.net.SocketTimeoutException;
++import java.nio.charset.Charset;
+ import java.util.ArrayList;
+-import java.util.Arrays;
++import java.util.Collections;
+ import java.util.LinkedHashSet;
+ import java.util.List;
+-import java.util.concurrent.CountDownLatch;
++import java.util.Set;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.Future;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicInteger;
+ 
++import okhttp3.HttpUrl;
+ import okhttp3.OkHttpClient;
++import okhttp3.Response;
+ 
+ public class ScanTask {
+ 
++    private static final int SWEEP_THREADS = 24;
++    private static final int PROBE_TIMEOUT = 800;
++    private static final int MAX_HOSTS = 768;
++    private static final int MAX_SUBNETS = 3;
++    private static final int UDP_WAIT = 1600;
++    private static final Charset UTF8 = Charset.forName("UTF-8");
++
+     private final Listener listener;
+     private final OkHttpClient client;
+     private final List<Device> devices;
++    private final Set<String> keys;
++    private final AtomicInteger done = new AtomicInteger();
++    private final AtomicInteger total = new AtomicInteger();
+ 
+     public static ScanTask create(Listener listener) {
+         return new ScanTask(listener);
+@@ -25,57 +49,260 @@ public class ScanTask {
+ 
+     public ScanTask(Listener listener) {
+         this.listener = listener;
+-        this.client = OkHttp.client(1000);
+-        this.devices = new ArrayList<>();
++        this.client = OkHttp.client(PROBE_TIMEOUT);
++        this.devices = Collections.synchronizedList(new ArrayList<Device>());
++        this.keys = Collections.synchronizedSet(new LinkedHashSet<String>());
+     }
+ 
++    /** 扫描局域网：UDP 广播发现 + 各本机网卡所在 /24 段 TCP 扫描 + 已知设备地址复探。 */
+     public void start(List<String> ips) {
+-        App.execute(() -> run(getUrl(ips)));
++        List<String> seeds = ips == null ? new ArrayList<String>() : new ArrayList<>(ips);
++        App.execute(() -> run(seeds));
+     }
+ 
++    /** 只探测指定地址（扫码得到的一个地址、手动输入的一个地址）。 */
+     public void start(String url) {
+-        App.execute(() -> run(Arrays.asList(url)));
++        final String target = normalizeUrl(url);
++        App.execute(() -> {
++            List<Device> found = new ArrayList<>();
++            Device device = probe(target);
++            if (device != null) found.add(device);
++            final List<Device> result = new ArrayList<>(found);
++            LogFile.d("ScanTask", "probe url=" + target + " found=" + result.size());
++            App.post(() -> {
++                listener.onFind(result);
++                listener.onScanDone(result.size());
++            });
++        });
+     }
+ 
+-    private void run(List<String> items) {
++    private void run(List<String> seeds) {
++        long begin = System.currentTimeMillis();
++        String selfIp = LanDiscover.localIp();
++        int targetCount = 0;
+         try {
+-            getDevice(items);
++            // 1) UDP 广播发现（最快，通常 1 秒内返回）
++            try {
++                discoverUdp();
++            } catch (Exception e) {
++                LogFile.e("ScanTask", "udp discover failed", e);
++            }
++            List<Device> udp = new ArrayList<>(devices);
++            if (!udp.isEmpty()) {
++                final List<Device> snapshot = new ArrayList<>(udp);
++                App.post(() -> listener.onFind(snapshot));
++            }
++            // 2) 组装 TCP 扫描目标并并行探测
++            List<String> targets = buildTargets(seeds, selfIp);
++            targetCount = targets.size();
++            total.set(targetCount);
++            done.set(0);
++            final int tc = targetCount;
++            App.post(() -> listener.onScanStart(tc));
++            sweep(targets);
+         } catch (Exception e) {
+-            e.printStackTrace();
++            LogFile.e("ScanTask", "scan failed", e);
+         } finally {
+-            App.post(() -> listener.onFind(devices));
++            final List<Device> result = new ArrayList<>(devices);
++            LogFile.d("ScanTask", "scan done self=" + selfIp + " targets=" + targetCount + " found=" + result.size() + " cost=" + (System.currentTimeMillis() - begin) + "ms");
++            App.post(() -> {
++                listener.onFind(new ArrayList<>(result));
++                listener.onScanDone(result.size());
++            });
+         }
+     }
+ 
+-    private void getDevice(List<String> urls) throws Exception {
+-        CountDownLatch cd = new CountDownLatch(urls.size());
+-        for (String url : urls) new Thread(() -> findDevice(cd, url)).start();
+-        cd.await();
++    private boolean isSelf(Device device) {
++        if (device == null) return true;
++        String uuid = device.getUuid();
++        return !TextUtils.isEmpty(uuid) && uuid.equals(Util.getAndroidId());
+     }
+ 
+-    private List<String> getUrl(List<String> ips) {
+-        LinkedHashSet<String> urls = new LinkedHashSet<>(ips);
+-        String local = Server.get().getAddress();
+-        String base = local.substring(0, local.lastIndexOf(".") + 1);
+-        for (int i = 1; i < 256; i++) urls.add(base + i + ":9978");
+-        return new ArrayList<>(urls);
++    private Device addDevice(Device device, String ip) {
++        if (device == null || isSelf(device)) return null;
++        if (!TextUtils.isEmpty(ip)) device.setIp(ip);
++        String key = device.getUuid() + "|" + device.getName();
++        if (!keys.add(key)) return null;
++        try {
++            device.save();
++        } catch (Exception e) {
++            LogFile.e("ScanTask", "save device failed", e);
++        }
++        devices.add(device);
++        return device;
+     }
+ 
+-    private void findDevice(CountDownLatch cd, String url) {
++    /** 探测一个地址并注册设备；地址为空/不是本应用服务端返回 null。 */
++    private Device probe(String url) {
++        if (TextUtils.isEmpty(url)) return null;
++        Response response = null;
+         try {
+-            if (url.contains(Server.get().getAddress())) return;
+-            String result = OkHttp.newCall(client, url.concat("/device")).execute().body().string();
++            if (url.equals(LanDiscover.localUrl())) return null;
++            response = OkHttp.newCall(client, url.concat("/device")).execute();
++            if (response.body() == null) return null;
++            String result = response.body().string();
++            if (TextUtils.isEmpty(result)) return null;
+             Device device = Device.objectFrom(result);
+-            if (device == null) return;
+-            devices.add(device.save());
++            return addDevice(device, url);
++        } catch (Exception e) {
++            return null;
++        } finally {
++            if (response != null) try {
++                response.close();
++            } catch (Exception ignored) {
++            }
++        }
++    }
++
++    private void sweep(List<String> targets) {
++        if (targets.isEmpty()) return;
++        ExecutorService pool = Executors.newFixedThreadPool(SWEEP_THREADS);
++        List<Future<?>> futures = new ArrayList<>();
++        try {
++            for (final String url : targets) {
++                futures.add(pool.submit(() -> {
++                    try {
++                        probe(url);
++                    } finally {
++                        int d = done.incrementAndGet();
++                        int t = total.get();
++                        if (t > 0 && (d == t || d % 16 == 0)) App.post(() -> listener.onScanProgress(d, t));
++                    }
++                }));
++            }
++            for (Future<?> future : futures) {
++                try {
++                    future.get(4, TimeUnit.SECONDS);
++                } catch (Exception ignored) {
++                }
++            }
++        } finally {
++            pool.shutdownNow();
++        }
++    }
++
++    private List<String> buildTargets(List<String> seeds, String selfIp) {
++        LinkedHashSet<String> urls = new LinkedHashSet<>();
++        if (seeds != null) {
++            for (String seed : seeds) {
++                String url = normalizeUrl(seed);
++                if (!TextUtils.isEmpty(url)) urls.add(url);
++            }
++        }
++        try {
++            for (Device device : Device.getAll()) {
++                if (!device.isApp()) continue;
++                String url = normalizeUrl(device.getIp());
++                if (!TextUtils.isEmpty(url)) urls.add(url);
++            }
+         } catch (Exception ignored) {
++        }
++        List<String> bases = new ArrayList<>();
++        for (String ip : LanDiscover.localIps()) {
++            String base = LanDiscover.base24(ip);
++            if (!TextUtils.isEmpty(base) && !bases.contains(base)) bases.add(base);
++        }
++        for (int b = 0; b < bases.size() && b < MAX_SUBNETS && urls.size() < MAX_HOSTS; b++) {
++            String base = bases.get(b);
++            for (int i = 1; i < 255 && urls.size() < MAX_HOSTS; i++) {
++                if ((base + i).equals(selfIp)) continue;
++                urls.add("http://" + base + i + ":" + LanDiscover.TCP_PORT);
++            }
++        }
++        return new ArrayList<>(urls);
++    }
++
++    /** UDP 广播发现：向广播地址发探测包，收集应用服务端的应答（TCP 端口以应答里的 ip 为准）。 */
++    private void discoverUdp() {
++        DatagramSocket socket = null;
++        try {
++            socket = new DatagramSocket();
++            socket.setBroadcast(true);
++            socket.setSoTimeout(250);
++            byte[] data = LanDiscover.PROBE.getBytes(UTF8);
++            List<String> broadcasts = LanDiscover.broadcastAddresses();
++            for (int round = 0; round < 2; round++) {
++                for (String addr : broadcasts) {
++                    try {
++                        socket.send(new DatagramPacket(data, data.length, InetAddress.getByName(addr), LanDiscover.UDP_PORT));
++                    } catch (Exception ignored) {
++                    }
++                }
++                if (round == 0) try {
++                    Thread.sleep(80);
++                } catch (InterruptedException ignored) {
++                }
++            }
++            long deadline = System.currentTimeMillis() + UDP_WAIT;
++            byte[] buf = new byte[1024];
++            while (System.currentTimeMillis() < deadline) {
++                try {
++                    DatagramPacket in = new DatagramPacket(buf, buf.length);
++                    socket.receive(in);
++                    String text = new String(in.getData(), in.getOffset(), in.getLength(), UTF8);
++                    Device device = Device.objectFrom(text);
++                    if (device == null) continue;
++                    String host = in.getAddress().getHostAddress();
++                    int port = portOf(device.getIp());
++                    Device saved = addDevice(device, "http://" + host + ":" + port);
++                    if (saved != null) LogFile.d("ScanTask", "udp found " + saved.getIp() + " name=" + saved.getName());
++                } catch (SocketTimeoutException ignored) {
++                } catch (Exception ignored) {
++                }
++            }
++        } catch (Exception e) {
++            LogFile.e("ScanTask", "udp socket failed", e);
+         } finally {
+-            cd.countDown();
++            if (socket != null) try {
++                socket.close();
++            } catch (Exception ignored) {
++            }
++        }
++    }
++
++    private int portOf(String ip) {
++        if (TextUtils.isEmpty(ip)) return LanDiscover.TCP_PORT;
++        int i = ip.lastIndexOf(':');
++        if (i < 0) return LanDiscover.TCP_PORT;
++        try {
++            int port = Integer.parseInt(ip.substring(i + 1).trim());
++            return port > 0 && port < 65536 ? port : LanDiscover.TCP_PORT;
++        } catch (Exception e) {
++            return LanDiscover.TCP_PORT;
++        }
++    }
++
++    /** 把用户输入/保存的地址归一化为 http://host:port（缺省端口 9978）；非法返回空串。 */
++    public static String normalizeUrl(String input) {
++        if (input == null) return "";
++        String s = input.trim();
++        if (s.isEmpty()) return "";
++        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://" + s;
++        if (s.startsWith("https://")) s = "http://" + s.substring(8);
++        try {
++            HttpUrl url = HttpUrl.parse(s);
++            if (url == null) return "";
++            String host = url.host();
++            if (TextUtils.isEmpty(host)) return "";
++            int port = url.port();
++            if (port <= 0 || port == 80) port = LanDiscover.TCP_PORT;
++            return "http://" + host + ":" + port;
++        } catch (Exception e) {
++            return "";
+         }
+     }
+ 
+     public interface Listener {
+ 
+         void onFind(List<Device> devices);
++
++        default void onScanStart(int total) {
++        }
++
++        default void onScanProgress(int done, int total) {
++        }
++
++        default void onScanDone(int found) {
++        }
+     }
+ }
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index bc60327..317a6a2 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -355,6 +355,22 @@
+     <string name="push_episodes_ok">剧集已推送到电视</string>
+     <string name="push_episodes_fail">剧集推送失败</string>
+     <string name="push_episodes_select_tv">请选择安装了本应用的电视</string>
++    <string name="push_episodes_select_device">选择电视</string>
++    <string name="push_episodes_scan_qr">扫描电视二维码</string>
++    <string name="push_episodes_rescan">重新扫描局域网</string>
++    <string name="push_episodes_scanning">正在扫描局域网… 本机 IP：%1$s</string>
++    <string name="push_episodes_no_local">未检测到本机局域网地址，请把手机连接到与电视相同的 Wi-Fi 或热点</string>
++    <string name="push_episodes_scan_progress">正在扫描局域网 %1$d/%2$d…</string>
++    <string name="push_episodes_scan_none">未找到设备：请确认电视端已打开本应用且与手机连接同一 Wi-Fi；部分路由器开启 AP 隔离会阻止自动发现，可点右上角 + 手动输入电视端推送页显示的地址</string>
++    <string name="push_episodes_scan_found">已找到 %1$d 台设备，点击即可推送</string>
++    <string name="push_episodes_manual_title">手动输入电视 IP</string>
++    <string name="push_episodes_manual_hint">例如 192.168.1.7 或 192.168.1.7:9978</string>
++    <string name="push_episodes_manual_invalid">地址格式不正确</string>
++    <string name="push_episodes_manual_connecting">正在连接 %1$s…</string>
++    <string name="push_episodes_manual_added">已添加 %1$s</string>
++    <string name="push_episodes_manual_fail">连接失败：%1$s（请确认电视端已打开本应用）</string>
++    <string name="push_episodes_sending">正在推送到 %1$s…</string>
++    <string name="push_episodes_push_fail">推送失败：%1$s</string>
+ 
+     <!-- 0018: 手机端 AI 字幕/音轨翻译与字幕识别（高版本功能，按系统版本门控） -->
+     <string name="feature_need_api">%1$s 需要 Android %2$s 及以上系统（当前 Android %3$s）</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 16cad0b..3c441ea 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -366,6 +366,22 @@
+     <string name="push_episodes_ok">Episodes pushed to TV</string>
+     <string name="push_episodes_fail">Failed to push episodes</string>
+     <string name="push_episodes_select_tv">Please select a TV with this app installed</string>
++    <string name="push_episodes_select_device">Select TV</string>
++    <string name="push_episodes_scan_qr">Scan TV QR code</string>
++    <string name="push_episodes_rescan">Scan LAN again</string>
++    <string name="push_episodes_scanning">Scanning LAN… this device: %1$s</string>
++    <string name="push_episodes_no_local">No LAN address on this phone. Connect it to the same Wi-Fi or hotspot as the TV.</string>
++    <string name="push_episodes_scan_progress">Scanning LAN %1$d/%2$d…</string>
++    <string name="push_episodes_scan_none">No device found. Keep the TV app open on the same Wi-Fi; if the router isolates clients, tap + and enter the address shown on the TV push page.</string>
++    <string name="push_episodes_scan_found">%1$d device(s) found, tap to push</string>
++    <string name="push_episodes_manual_title">Add TV by IP</string>
++    <string name="push_episodes_manual_hint">e.g. 192.168.1.7 or 192.168.1.7:9978</string>
++    <string name="push_episodes_manual_invalid">Invalid address</string>
++    <string name="push_episodes_manual_connecting">Connecting to %1$s…</string>
++    <string name="push_episodes_manual_added">Added %1$s</string>
++    <string name="push_episodes_manual_fail">Cannot connect to %1$s (is the TV app open?)</string>
++    <string name="push_episodes_sending">Sending to %1$s…</string>
++    <string name="push_episodes_push_fail">Push failed: %1$s</string>
+ 
+     <!-- 0018: mobile AI subtitle/audio translation and subtitle OCR (high-version features, gated by API level) -->
+     <string name="feature_need_api">%1$s requires Android %2$s or newer (current: Android %3$s)</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+index faed3ae..d4690a9 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+@@ -1,46 +1,59 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
++import android.content.pm.PackageManager;
++import android.os.Build;
++import android.text.InputType;
++import android.text.TextUtils;
+ import android.view.LayoutInflater;
+-import android.view.View;
+ import android.view.ViewGroup;
++import android.widget.EditText;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+-import androidx.fragment.app.Fragment;
++import androidx.core.content.ContextCompat;
+ import androidx.fragment.app.FragmentActivity;
+ import androidx.viewbinding.ViewBinding;
+ 
+ import com.fongmi.android.tv.App;
+-import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.bean.Device;
+-import com.fongmi.android.tv.databinding.DialogDeviceBinding;
++import com.fongmi.android.tv.databinding.DialogPushEpisodesBinding;
+ import com.fongmi.android.tv.event.ScanEvent;
+ import com.fongmi.android.tv.ui.activity.ScanActivity;
+ import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
++import com.fongmi.android.tv.utils.LanDiscover;
+ import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.ScanTask;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.LogFile;
+-import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ import org.greenrobot.eventbus.EventBus;
+ import org.greenrobot.eventbus.Subscribe;
+ import org.greenrobot.eventbus.ThreadMode;
+ 
++import java.util.ArrayList;
++import java.util.Collections;
+ import java.util.List;
+ 
+ import okhttp3.MediaType;
+ import okhttp3.OkHttpClient;
+ import okhttp3.RequestBody;
++import okhttp3.Response;
+ 
+ /** 选择局域网内已安装本应用的电视，将已解析好的剧集包 POST 过去。 */
+ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener {
+ 
++    private static final String TAG = "PushEpisodesDialog";
++    private static final int PUSH_TIMEOUT = 15000;
++
+     private final String json;
+     private final OkHttpClient client;
+-    private DialogDeviceBinding binding;
++    private final OkHttpClient probeClient;
++    private DialogPushEpisodesBinding binding;
+     private DeviceAdapter adapter;
++    private boolean scanning;
+ 
+     public static PushEpisodesDialog create(String json) {
+         return new PushEpisodesDialog(json);
+@@ -48,37 +61,79 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+ 
+     private PushEpisodesDialog(String json) {
+         this.json = json;
+-        this.client = OkHttp.client(Constant.TIMEOUT_SYNC);
++        this.client = OkHttp.client(PUSH_TIMEOUT);
++        this.probeClient = OkHttp.client(3000);
+     }
+ 
+     public void show(FragmentActivity activity) {
+-        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof BottomSheetDialogFragment) return;
+-        show(activity.getSupportFragmentManager(), null);
++        if (activity == null || activity.getSupportFragmentManager().isDestroyed()) return;
++        if (activity.getSupportFragmentManager().findFragmentByTag(TAG) != null) return;
++        show(activity.getSupportFragmentManager(), TAG);
+     }
+ 
+     @Override
+     protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
+-        return binding = DialogDeviceBinding.inflate(inflater, container, false);
++        return binding = DialogPushEpisodesBinding.inflate(inflater, container, false);
+     }
+ 
+     @Override
+     protected void initView() {
+         EventBus.getDefault().register(this);
+-        binding.scan.setVisibility(View.VISIBLE);
+         binding.recycler.setHasFixedSize(true);
+         binding.recycler.setAdapter(adapter = new DeviceAdapter(this));
+-        adapter.addAll(Device.getAll());
++        adapter.addAll(cached());
++        ensureLocalNetworkPermission();
++        startScan();
++    }
++
++    /** Android 16+/17+ Local Network Protection：未授权时申请本地网络权限（旧系统直接跳过）。 */
++    private void ensureLocalNetworkPermission() {
++        if (Build.VERSION.SDK_INT < 36 || getActivity() == null) return;
++        try {
++            String permission = "android.permission.ACCESS_LOCAL_NETWORK";
++            if (ContextCompat.checkSelfPermission(getActivity(), permission) != PackageManager.PERMISSION_GRANTED) {
++                requestPermissions(new String[]{permission}, 1001);
++            }
++        } catch (Exception ignored) {
++        }
++    }
++
++    @Override
++    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
++        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
++        if (requestCode == 1001) startScan();
++    }
++
++    private List<Device> cached() {
++        List<Device> items = new ArrayList<>();
++        try {
++            for (Device device : Device.getAll()) if (device.isApp()) items.add(device);
++        } catch (Exception ignored) {
++        }
++        return items;
+     }
+ 
+     @Override
+     protected void initEvent() {
+         binding.scan.setOnClickListener(v -> ScanActivity.start(getActivity()));
++        binding.manual.setOnClickListener(v -> showManual());
+         binding.refresh.setOnClickListener(v -> {
+-            ScanTask.create(this).start(adapter.getIps());
+-            adapter.clear();
++            if (scanning) return;
++            startScan();
+         });
+     }
+ 
++    private void startScan() {
++        scanning = true;
++        String ip = LanDiscover.localIp();
++        setStatus(TextUtils.isEmpty(ip) ? getString(R.string.push_episodes_no_local) : ResUtil.getString(R.string.push_episodes_scanning, ip));
++        ScanTask.create(this).start(adapter.getIps());
++    }
++
++    private void setStatus(String text) {
++        if (binding != null) binding.status.setText(text);
++    }
++
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onScanEvent(ScanEvent event) {
+         ScanTask.create(this).start(event.getAddress());
+@@ -86,7 +141,81 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+ 
+     @Override
+     public void onFind(List<Device> devices) {
+-        if (devices.size() > 0) adapter.addAll(devices);
++        if (devices != null && devices.size() > 0 && adapter != null) adapter.addAll(devices);
++    }
++
++    @Override
++    public void onScanStart(int total) {
++        if (total > 0) setStatus(ResUtil.getString(R.string.push_episodes_scan_progress, 0, total));
++    }
++
++    @Override
++    public void onScanProgress(int done, int total) {
++        if (done < total) setStatus(ResUtil.getString(R.string.push_episodes_scan_progress, done, total));
++    }
++
++    @Override
++    public void onScanDone(int found) {
++        scanning = false;
++        if (binding == null) return;
++        int count = adapter.getItemCount();
++        if (count > 0) setStatus(ResUtil.getString(R.string.push_episodes_scan_found, count));
++        else setStatus(getString(R.string.push_episodes_scan_none));
++    }
++
++    /** 手动输入电视端 IP（部分路由器 AP 隔离或跨网段时使用）。 */
++    private void showManual() {
++        if (getActivity() == null) return;
++        final EditText edit = new EditText(getActivity());
++        edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
++        edit.setSingleLine(true);
++        edit.setHint(R.string.push_episodes_manual_hint);
++        int pad = (int) (20 * getResources().getDisplayMetrics().density);
++        edit.setPadding(pad, pad / 2, pad, pad / 2);
++        new MaterialAlertDialogBuilder(getActivity())
++                .setTitle(R.string.push_episodes_manual_title)
++                .setView(edit)
++                .setNegativeButton(R.string.dialog_negative, null)
++                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> probeManual(edit.getText().toString()))
++                .show();
++    }
++
++    private void probeManual(String input) {
++        final String url = ScanTask.normalizeUrl(input);
++        if (TextUtils.isEmpty(url)) {
++            Notify.show(R.string.push_episodes_manual_invalid);
++            return;
++        }
++        setStatus(ResUtil.getString(R.string.push_episodes_manual_connecting, url));
++        App.execute(() -> {
++            Response response = null;
++            try {
++                response = OkHttp.newCall(probeClient, url.concat("/device")).execute();
++                String body = response.body() == null ? "" : response.body().string();
++                Device device = TextUtils.isEmpty(body) ? null : Device.objectFrom(body);
++                if (device == null) throw new IllegalStateException("no /device response");
++                device.setIp(url);
++                device.save();
++                LogFile.d("PushEpisodes", "manual add " + url + " device=" + device.getName());
++                final Device added = device;
++                App.post(() -> {
++                    if (binding == null) return;
++                    adapter.addAll(Collections.singletonList(added));
++                    setStatus(ResUtil.getString(R.string.push_episodes_manual_added, url));
++                });
++            } catch (Exception e) {
++                LogFile.e("PushEpisodes", "manual probe failed url=" + url, e);
++                App.post(() -> {
++                    Notify.show(ResUtil.getString(R.string.push_episodes_manual_fail, url));
++                    if (binding != null) onScanDone(adapter.getItemCount());
++                });
++            } finally {
++                if (response != null) try {
++                    response.close();
++                } catch (Exception ignored) {
++                }
++            }
++        });
+     }
+ 
+     @Override
+@@ -95,18 +224,36 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+             Notify.show(R.string.push_episodes_select_tv);
+             return;
+         }
++        final String url = ScanTask.normalizeUrl(item.getIp());
++        if (TextUtils.isEmpty(url)) {
++            Notify.show(R.string.push_episodes_manual_invalid);
++            return;
++        }
++        setStatus(ResUtil.getString(R.string.push_episodes_sending, url));
+         App.execute(() -> {
++            Response response = null;
+             try {
+                 RequestBody body = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), json);
+-                String response = OkHttp.newCall(client, item.getIp().concat("/action?do=episodes"), body).execute().body().string();
+-                LogFile.d("PushEpisodes", "to=" + item.getIp() + " response=" + response);
++                response = OkHttp.newCall(client, url.concat("/action?do=episodes"), body).execute();
++                String text = response.body() == null ? "" : response.body().string();
++                LogFile.d("PushEpisodes", "to=" + url + " response=" + text);
++                final boolean ok = text.contains("OK");
+                 App.post(() -> {
+-                    Notify.show(response.contains("OK") ? getString(R.string.push_episodes_ok) : getString(R.string.push_episodes_fail));
+-                    if (response.contains("OK")) dismiss();
++                    Notify.show(ok ? getString(R.string.push_episodes_ok) : getString(R.string.push_episodes_fail));
++                    if (ok) dismiss();
++                    else setStatus(ResUtil.getString(R.string.push_episodes_push_fail, url));
+                 });
+             } catch (Exception e) {
+-                LogFile.e("PushEpisodes", "push failed to=" + item.getIp(), e);
+-                App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
++                LogFile.e("PushEpisodes", "push failed to=" + url, e);
++                App.post(() -> {
++                    Notify.show(getString(R.string.push_episodes_fail));
++                    setStatus(ResUtil.getString(R.string.push_episodes_push_fail, url));
++                });
++            } finally {
++                if (response != null) try {
++                    response.close();
++                } catch (Exception ignored) {
++                }
+             }
+         });
+     }
+diff --git a/app/src/mobile/res/drawable/ic_action_add.xml b/app/src/mobile/res/drawable/ic_action_add.xml
+new file mode 100644
+index 0000000..1ea440d
+--- /dev/null
++++ b/app/src/mobile/res/drawable/ic_action_add.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:tint="?attr/colorControlNormal"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
++</vector>
+diff --git a/app/src/mobile/res/layout/dialog_push_episodes.xml b/app/src/mobile/res/layout/dialog_push_episodes.xml
+new file mode 100644
+index 0000000..4526a96
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_push_episodes.xml
+@@ -0,0 +1,77 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="16dp"
++        android:layout_marginTop="16dp"
++        android:layout_marginEnd="16dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/push_episodes_select_device"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="16sp" />
++
++        <ImageView
++            android:id="@+id/manual"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/push_episodes_manual_title"
++            android:src="@drawable/ic_action_add" />
++
++        <ImageView
++            android:id="@+id/scan"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/push_episodes_scan_qr"
++            android:src="@drawable/ic_action_scan" />
++
++        <ImageView
++            android:id="@+id/refresh"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:contentDescription="@string/push_episodes_rescan"
++            android:src="@drawable/ic_action_refresh" />
++
++    </LinearLayout>
++
++    <TextView
++        android:id="@+id/status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="16dp"
++        android:layout_marginTop="6dp"
++        android:layout_marginEnd="16dp"
++        android:lineSpacingExtra="2dp"
++        android:textColor="?android:attr/textColorSecondary"
++        android:textSize="12sp"
++        tools:text="Scanning LAN..." />
++
++    <androidx.recyclerview.widget.RecyclerView
++        android:id="@+id/recycler"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:clipChildren="false"
++        android:clipToPadding="false"
++        android:overScrollMode="never"
++        android:padding="8dp"
++        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
++        tools:listitem="@layout/adapter_device" />
++
++</LinearLayout>

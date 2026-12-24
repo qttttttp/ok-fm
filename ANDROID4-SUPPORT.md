@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十八个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）+ 手机版 AI 增强（0018：参考影视 5.9.x，新增 AI 字幕翻译、AI 音轨翻译、字幕 OCR 识别并翻译、AI 设置弹窗与手机设置页入口；**保持 minSdk 19**，新功能按系统版本运行时门控——AI 字幕/音轨翻译需 API 21+、OCR 需 API 24+，低版本点击时提示；电视版不提供入口，仅保持编译兼容）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）+ 手机版 AI 增强（0018：参考影视 5.9.x，新增 AI 字幕翻译、AI 音轨翻译、字幕 OCR 识别并翻译、AI 设置弹窗与手机设置页入口；**保持 minSdk 19**，新功能按系统版本运行时门控——AI 字幕/音轨翻译需 API 21+、OCR 需 API 24+，低版本点击时提示；电视版不提供入口，仅保持编译兼容）+ 推送剧集局域网发现可靠性（0019：服务端新增 UDP 9979 发现应答；扫描改为 UDP 广播 + 各网卡 /24 段并行 TCP 探测 + 已知地址复探；推送弹窗打开即自动扫描并显示本机 IP/进度/结果，新增手动输入电视端 IP、推送超时放宽到 15 秒；声明并申请 Android 16/17 本地网络权限，解决「推送到电视找不到设备」）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -34,9 +34,10 @@
 | `0015-oktv-kitkat-jar-load-error-diagnostics.patch` | 2（均为修改） | jar/爬虫加载失败不再静默：`JarLoader` 记录最近一次失败原因，`download()` 重试一次 + 120 秒超时 + 校验 zip 头 + 记录 md5 比对，失败抛出带原因的异常；`SiteViewModel` 失败时写日志并弹 Toast「加载失败：…」，`type==3` 拿到 `SpiderNull` 时抛出带 `JarLoader.lastError()` 的异常 |
 | `0016-oktv-kitkat-parse-webview-fallback.patch` | 3（均为修改） | Android 4.4 播放解析增强：API<21 默认选 X5 内核；`CustomWebView` 补 `shouldInterceptRequest(WebView, String)`（API 19）与内核/嗅探日志；`ParseJob` 解析失败写日志 + 弹「解析失败：…」并自动回退其他线路（JSON 优先，最多 4 条），内层任务改用 cached 线程池避免互等超时 |
 | `0017-oktv-kitkat-episode-pack-push.patch` | 12（新增 2） | 手机端批量解析推送剧集包：新增 `EpisodePack` 与手机 `PushEpisodesDialog`；`SiteViewModel` 抽出 `parseEpisode()` 复用取链逻辑并让 `push_agent` 详情/播放支持标准剧集包；`Action` 新增 `/action?do=episodes` 接收，`ServerEvent` 新增 `EPISODES`；手机选集弹窗加「推送到电视」，两端首页收到后进入标准播放页 |
+| `0019-oktv-kitkat-lan-discovery-reliability.patch` | 9（新增 3） | 局域网发现可靠性：新增 `LanDiscover`（本机 IPv4 排序、/24 前缀、广播地址）；`Server` 新增 UDP 9979 发现应答并修复端口重试空指针；`ScanTask` 重写为 UDP 广播 + 多网卡 /24 段并行探测（24 线程、800ms 超时）+ 已知地址复探，新增 `onScanStart/onScanProgress/onScanDone` 回调；手机 `PushEpisodesDialog` 换独立布局（自动扫描、状态提示、手动输入电视 IP、推送超时 15 秒）；清单声明 `ACCESS_LOCAL_NETWORK` 并在 Android 16+ 申请 |
 | `0018-oktv-kitkat-mobile-ai-subtitle-audio-ocr.patch` | 21（新增 9） | 手机版 AI 增强：`FeatureGate`（按系统版本门控）、`AiConfig`、`AiClient`（OpenAI 兼容 / Gemini）、`AiSubtitleManager`（外挂字幕批量翻译为译文 SRT 并挂载）、`PcmTapAudioProcessor` + `AiAudioTranslator`（EXO 音频管线旁路采样→16k 单声道 WAV→识别+翻译）、`AiOcr`（截当前帧交多模态模型识别硬字幕并翻译）、手机 `AiSettingDialog` 与设置页入口、控制栏「AI音轨」、字幕对话框「AI译」「OCR」、双端字符串 |
 
-十八个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十九个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 → 0019 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -563,7 +564,44 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十一、验证记录（本机实测，2026-12-23 / 24）
+## 二十一、0019：推送剧集局域网发现可靠性（9 个文件，其中新增 3 个）
+
+### 21.1 问题
+
+0017 的「推送到电视」依赖 `ScanTask` 扫描手机所在 /24 网段（254 个地址各起一个线程，1 秒超时）以及 `Server.get().getAddress()`（内部 `catvod.Util.getIp()` 取 Wi-Fi IP）。实测出现「找不到设备」，可能原因与代码缺陷：
+
+| 原因 | 说明 |
+|---|---|
+| 弹窗不自动扫描 | 打开弹窗只读数据库里以前连过的设备，必须手动点右上角刷新图标才会扫描；没连过的用户看到空列表 |
+| `Util.getIp()` 失败时返回空串 | 取 IP 异常直接 `return ""`，不回落网卡枚举；此时 `base` 为空，生成的全是非法地址，扫描必然 0 结果 |
+| 只扫一个网段 | 手机同时有 Wi-Fi / 热点 / 有线等多个 IPv4 时只取 Wi-Fi 一个 /24；跨网段或 Wi-Fi 非默认网络时扫不到 |
+| 254 个裸线程 | 一次性创建 254 个线程 + 254 个 OkHttp 调用，低端机或省电模式下容易失败且无任何提示 |
+| 没有发现结果反馈 | 扫描中/扫描完/失败界面完全一样，用户无法判断是在扫、扫完了还是手机没拿到 IP |
+| 推送超时过短 | 原用 `Constant.TIMEOUT_SYNC = 2000ms`，剧集包最大 2 MB，Wi-Fi 稍慢就写超时 |
+| Android 16/17 本地网络保护 | 新系统可能要求本地网络权限，未声明/未申请时局域网访问被拦 |
+| 弹窗被其他 BottomSheet 挡住后静默不显示 | `show()` 发现任意 BottomSheet 存在就直接 return，没有提示 |
+
+### 21.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `main/.../utils/LanDiscover.java`（新增） | `localIps()` 枚举所有非回环 IPv4，按「wlan/wifi/eth 优先、rmnet/tun 靠后」排序并合并 `WifiManager` 取得的 IP（取不到不再返回空）；`localIp()`/`base24()`/`broadcastAddresses()`（255.255.255.255 + 各网卡广播 + 各 /24 的 .255）；`localUrl()`；常量 `TCP_PORT=9978`、`UDP_PORT=9979`、探测包 `OKTV_DISCOVER_V1` |
+| `main/.../server/Server.java` | `start()` 成功后启动 UDP 发现应答线程（绑定 UDP 9979，收到 `OKTV_DISCOVER_V1` 回本机 `Device.get()` JSON；停止服务时关闭）；修复端口重试时 `nano.stop()` 可能空指针；启动日志记录 `port` 与 `ip` |
+| `main/.../utils/ScanTask.java` | 重写扫描：`start(List)` = UDP 广播发现（向所有广播地址发 2 轮探测包，按应答来源 IP 校正设备地址）+ 已知/已保存地址 + 各本机网卡所在 /24（最多 3 个子网、最多 768 地址）并行探测（24 线程、800ms 超时、自动跳过本机 IP 与自身 uuid）+ 结果去重保存；`start(String)` = 只探测单个地址（扫码/手动输入）；新增 `normalizeUrl()`（补 `http://`、补默认端口 9978、去掉多余路径）；`Listener` 新增默认方法 `onScanStart/onScanProgress/onScanDone`（不影响既有 4 处调用）；扫描结束写 `oktv-debug.log`（`ScanTask scan done self=... targets=... found=... cost=...ms`） |
+| `mobile/.../ui/dialog/PushEpisodesDialog.java`、`mobile/res/layout/dialog_push_episodes.xml`（新增）、`mobile/res/drawable/ic_action_add.xml`（新增） | 独立布局：标题「选择电视」+ 三个图标（`+` 手动添加、扫码、重新扫描）+ 状态行 + 设备列表。打开即自动扫描，状态行显示「正在扫描局域网… 本机 IP：x.x.x.x」→「正在扫描局域网 done/total…」→「已找到 N 台设备」或「未找到设备：…（含 AP 隔离/手动添加提示）」；本机无 IP 时提示检查 Wi-Fi；`+` 弹窗输入 IP（支持 `192.168.1.7`、`192.168.1.7:9978`、带 `http://`），后台探测 `/device` 成功后保存并加入列表；推送改用 15 秒超时客户端并在状态行显示「正在推送到 …」/失败地址；`show()` 用 tag 判重，不再被其他 BottomSheet 静默拦截；Android 16+ 检查/申请 `ACCESS_LOCAL_NETWORK`，授权回调后重新扫描 |
+| `main/AndroidManifest.xml` | 声明 `android.permission.ACCESS_LOCAL_NETWORK`（旧系统忽略） |
+| `main/res/values/strings.xml`、`values-zh-rCN/strings.xml` | 0019 新增 16 条中英文案（扫描状态、未找到提示、手动添加等） |
+
+### 21.3 使用与排查
+
+1. 手机播放页 → 选集 → 「推送到电视」，弹窗打开即自动扫描，1–3 秒内显示电视设备；点电视即推送。
+2. 找不到时：点标题栏「+」输入电视端显示的地址（电视端「推送/配置」页有 `http://192.168.x.x:9978`），或点相机图标扫电视二维码。
+3. 常见环境问题（非程序问题）：电视端应用未运行/被系统杀掉；手机与电视不在同一路由器（访客网络、AP 隔离、光猫与路由分层）；手机连了需登录的公共 Wi-Fi 导致本机 IP 为空；Android 16/17 未允许本地网络权限。
+4. 排查日志：`oktv-debug.log` 中 `D/Server: started port=9978 ip=...`（电视端是否启动及端口）、`D/ScanTask: scan done self=... targets=... found=... cost=...ms`（手机端扫描了哪些网段、找到几个、耗时）。
+
+---
+
+## 二十二、验证记录（本机实测，2026-12-23 / 24）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -657,6 +695,8 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 | 0018 补丁对上游干净树（`verify15`：`_ok/clean` + 全部 18 个补丁）`git apply` | 通过，0 reject；18 个补丁按序全部干净应用；0018 共 21 个文件（新增 9、修改 12）；`.rej`/`.orig` 0 个 |
 | 0018 应用后 `app/src` 全量比对（归一 CRLF） | 与 `_ok/patchgen8`/`_ok/work` 0 差异 |
 | 0018 后双端 Java 编译（`verify15`：`:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` + `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac`） | 两个任务 BUILD SUCCESSFUL（1m48s，0 error）；patchgen8 二次增量编译 10s 成功；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0019 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 19 个补丁）`git apply` | 通过，0 reject；19 个补丁按序全部干净应用；0019 共 9 个文件（新增 3、修改 6）；`.rej`/`.orig` 0 个；与 `_ok/patchgen8`/`_ok/work` 的 `app/src` 0 差异 |
+| 0019 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（1m57s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -664,7 +704,7 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十二、Android 4.4 上的已知边界
+## 二十三、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -678,3 +718,4 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。
 11. **手机版 AI 功能（0018）**：需用户自备 OpenAI 兼容或 Gemini 的 API Key 并联网，调用费用自理；Key 只保存在本机 `Prefers`，不会上传到本项目。AI 字幕/音轨翻译要求 Android 5.0+，OCR 要求 Android 7.0+，低版本点击会提示需要更高系统而不会崩溃；AI 字幕翻译与 AI 音轨翻译仅 EXO 播放器支持，OCR 截取的是片源画面帧，EXO/IJK 均可用；电视版不提供这些入口。AI 字幕翻译为整批 24 条送模型，可能对个别语气词/断句做合并改写，字幕时间轴不变；音轨翻译约 4 秒窗口 + 网络耗时，整体约 6 秒延迟，属于辅助理解而非精确实时字幕；OCR 由多模态模型直接识别并翻译，清晰硬字幕效果较好，花体/竖排/复杂背景/遮挡时可能漏字误识，且显示会滞后画面约 1–3 秒。
 12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、模块化爬虫运行时（Python/Chaquopy 要求 minSdk 21+，与 Android 4.4 冲突）均未移植；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。
+13. **推送剧集的局域网前提（0019）**：手机与电视必须在同一路由器/热点下且未开启 AP 隔离；电视端本应用需保持运行（服务在进入首页时启动、退出应用时停止，端口默认 9978，被占用时自动顺延）；UDP 广播发现依赖路由器转发局域网广播，若被拦截会自动回落到各网卡 /24 段 TCP 探测（最多 3 个子网、每地址 800ms 超时，约 2–4 秒）；部分 Android 16/17 系统需要授予本地网络权限（弹窗首次打开时会申请）。跨网段/AP 隔离环境请用「+」手动输入电视端 IP，若仍连不上即为网络本身不通。

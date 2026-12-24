@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -33,8 +33,9 @@
 | `0014-oktv-kitkat-file-debug-log.patch` | 7（新增 1） | 新增文件调试日志 `LogFile`（`/sdcard/oktv/oktv-debug.log`，1 MB 轮转）；记录设备/版本、配置加载与解析、`JarLoader` 加载 jar/实例化爬虫失败、`SiteViewModel` 任务异常与耗时/结果数量、爬虫返回片段、`OkHttp.string` 异常与未捕获崩溃栈 |
 | `0015-oktv-kitkat-jar-load-error-diagnostics.patch` | 2（均为修改） | jar/爬虫加载失败不再静默：`JarLoader` 记录最近一次失败原因，`download()` 重试一次 + 120 秒超时 + 校验 zip 头 + 记录 md5 比对，失败抛出带原因的异常；`SiteViewModel` 失败时写日志并弹 Toast「加载失败：…」，`type==3` 拿到 `SpiderNull` 时抛出带 `JarLoader.lastError()` 的异常 |
 | `0016-oktv-kitkat-parse-webview-fallback.patch` | 3（均为修改） | Android 4.4 播放解析增强：API<21 默认选 X5 内核；`CustomWebView` 补 `shouldInterceptRequest(WebView, String)`（API 19）与内核/嗅探日志；`ParseJob` 解析失败写日志 + 弹「解析失败：…」并自动回退其他线路（JSON 优先，最多 4 条），内层任务改用 cached 线程池避免互等超时 |
+| `0017-oktv-kitkat-episode-pack-push.patch` | 12（新增 2） | 手机端批量解析推送剧集包：新增 `EpisodePack` 与手机 `PushEpisodesDialog`；`SiteViewModel` 抽出 `parseEpisode()` 复用取链逻辑并让 `push_agent` 详情/播放支持标准剧集包；`Action` 新增 `/action?do=episodes` 接收，`ServerEvent` 新增 `EPISODES`；手机选集弹窗加「推送到电视」，两端首页收到后进入标准播放页 |
 
-十六个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十七个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -487,7 +488,30 @@ Android 4.4 系统 WebView 是 Chromium 33 且无法像 5.0+ 那样通过应用�
 
 ---
 
-## 十八、验证记录（本机实测，2026-12-23）
+## 十九、0017：手机端批量解析直链 + 推送老电视端生成标准剧集列表（12 个文件，其中新增 2 个）
+
+### 19.1 思路
+
+Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其在 4.4 上硬移植 QuickJS，不如把「解析」放在 Android 9+ 的手机上：手机一次把同一节目当前线路的全部剧集解析成直链，通过已有的局域网 9978 端口推给电视；电视端把包还原成标准 `Result/Vod/Flag/Episode`，**完全复用**现有选集弹窗、自动连播下一集、历史续播与遥控器导航，不需要新增播放列表 UI，也不碰 JS/WebView。
+
+### 19.2 数据流与文件
+
+| 端 | 文件 | 改动 |
+|---|---|---|
+| 共用 | `bean/EpisodePack.java`（新增） | 剧集包模型 `{title, pic, ts, flags:[{flag, episodes:[{name, url, header, parse}]}]}`；校验上限 2 MB / 500 集；`save()` 写入 `cache/push-episodes.json` 并记 `lastFile`；`toResult()` 构造标准 `Vod/Flag/Episode`；`player()` 按 url 返回带 header/parse 的播放 `Result`；`build()` 供手机端组包 |
+| 共用 | `server/process/Action.java`、`event/ServerEvent.java` | 新增 `POST /action?do=episodes`（读 `postData`、校验并保存、记录 `LogFile`）与 `ServerEvent.Type.EPISODES` |
+| 共用 | `model/SiteViewModel.java` | 抽出 `fetchPlayer()`；`executePlayer()` 在其前后保持原行为；新增 `parseEpisode()` 供手机批量解析时不停止当前播放；`push_agent` 详情分支识别剧集包返回 `pack.toResult()`，播放分支按包返回带 header/parse 的直链 |
+| 电视端 | `leanback/.../HomeActivity.java`、`mobile/.../MainActivity.java` | `onServerEvent` 收到 `EPISODES` 后加载包并以 `key="push_agent"`、`id=包路径`、`name=标题` 启动 `VideoActivity`，之后与正常点播完全一致 |
+| 手机端 | `mobile/.../dialog/EpisodeGridDialog.java`、`res/layout/dialog_episode_grid.xml` | 选集弹窗标题行新增「推送到电视」按钮（下载模式隐藏），点击回调 `Listener.onPushEpisodes()` |
+| 手机端 | `mobile/.../activity/VideoActivity.java`、`ui/dialog/PushEpisodesDialog.java`（新增）、`strings.xml` / `values-zh-rCN/strings.xml` | `onPushEpisodes()` 后台逐集调 `parseEpisode()`（限 500 集，失败集跳过并提示），组包后弹出设备列表（复用 `Device.getAll()`/`ScanTask`/`DialogDeviceBinding`），点选电视 POST `/action?do=episodes` |
+
+**使用**：手机端打开任一剧集 → 点击「选集」→ 点右上「推送到电视」→ 选择局域网内已安装本应用的电视。电视端收到后直接进入该剧集页面，自动播放第一集，播完自动下一集，选集切集与历史记录与原先一致。
+
+**注意**：推送依赖两端处于同一局域网且电视端 `Server`（端口 9978）已启动；若电视未出现在列表，可点「扫描」或手动在手机配置推送处添加电视 IP。直链带 token/时效时以手机解析时刻为准，失效后重新推送即可。
+
+---
+
+## 二十、验证记录（本机实测，2026-12-23 / 24）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -574,6 +598,10 @@ Android 4.4 系统 WebView 是 Chromium 33 且无法像 5.0+ 那样通过应用�
 | 0016 补丁对上游干净树（`verify13`：`_ok/clean` + 全部 16 个补丁）`git apply` | 通过，0 reject；16 个补丁按序全部干净应用；0016 共 3 个文件（均为修改）；`.rej`/`.orig` 0 个 |
 | 0016 应用后 `app/src` + `catvod/src` 全量比对（907 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
 | 0016 后双端 Java 编译（`:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`，`verify13`） | 两个任务 BUILD SUCCESSFUL（2m52s，0 error）；按用户要求本次不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| GitHub Actions #36 构建错误修复 | 16 个补丁全部应用成功，但结构校验 `0013 清单缺少媒体键接收器` 失败：清单实际写法为相对类名 `android:name=".receiver.MediaButtonReceiver"`，原校验误用全限定名；已改为精确匹配相对类名，并逐条复核工作流全部结构校验条件（64 条，含上游动态 `$m` 展开）全部通过 |
+| 0017 补丁对上游干净树（`verify14`：`_ok/clean` + 全部 17 个补丁）`git apply` | 通过，0 reject；17 个补丁按序全部干净应用；0017 共 12 个文件（新增 2）；`.rej`/`.orig` 0 个 |
+| 0017 应用后 `app/src` + `catvod/src` 全量比对（909 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0017 后双端 Java/资源编译（`verify14`） | 两个任务 BUILD SUCCESSFUL（1m48s，0 error）；按用户要求不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -581,7 +609,7 @@ Android 4.4 系统 WebView 是 Chromium 33 且无法像 5.0+ 那样通过应用�
 
 ---
 
-## 十九、Android 4.4 上的已知边界
+## 二十一、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -592,3 +620,4 @@ Android 4.4 系统 WebView 是 Chromium 33 且无法像 5.0+ 那样通过应用�
 7. **Android 4.4 不存在 64 位系统**：`arm64_v8a` 产物用于现代设备安装 4.4 基线版本；纯 4.4 电视盒子/手机请选择 `armeabi_v7a`。
 8. **jar 源首次下载**：`csp_` 站点的 jar 首次使用需从配置里的地址下载（例如本配置指向 `www.gitlink.org.cn` 的 4.78 MB jar）。若设备到该地址不通或下载失败，0015 起会写入日志并弹「加载失败：…」（下载失败重试一次、单次超时 120 秒）；如设备网络始终无法访问该地址，可把 jar 拷到设备后把配置的 `spider` 改成 `file:///sdcard/…/spider.jar;md5;…` 本地路径使用。
 9. **解析内核与线路**：4.4 默认启用 leanback APK 内置的 X5（46914/46279 内核，兼容 API 19），请勿升级 TBS SDK 或 `x5.tbs.apk` 到新版（新版官方只支持 Android 6.0+）；解析失败会自动尝试最多 4 条线路，全部失败时弹「解析失败：…」。若解析页依赖现代 JS 仍失败，优先在配置里使用 type=1 JSON 解析接口，不依赖 WebView。
+10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。

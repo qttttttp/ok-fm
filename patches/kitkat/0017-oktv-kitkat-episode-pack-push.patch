@@ -1,0 +1,822 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 38f48ba..fbcc02d 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -35,6 +35,7 @@ import com.fongmi.android.tv.api.config.WallConfig;
+ import com.fongmi.android.tv.bean.Button;
+ import com.fongmi.android.tv.bean.Class;
+ import com.fongmi.android.tv.bean.Config;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.bean.Filter;
+ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.bean.Site;
+@@ -71,6 +72,7 @@ import com.github.catvod.utils.Trans;
+ import org.greenrobot.eventbus.Subscribe;
+ import org.greenrobot.eventbus.ThreadMode;
+ 
++import java.io.File;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Map;
+@@ -461,6 +463,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+             case PUSH:
+                 VideoActivity.push(this, event.getText());
+                 break;
++            case EPISODES:
++                EpisodePack pushed = EpisodePack.load(new File(event.getText()));
++                if (pushed != null) VideoActivity.start(this, EpisodePack.KEY, event.getText(), pushed.getTitle(), pushed.getPic());
++                break;
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java b/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java
+new file mode 100644
+index 0000000..502677d
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java
+@@ -0,0 +1,193 @@
++package com.fongmi.android.tv.bean;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.App;
++import com.github.catvod.utils.Json;
++import com.github.catvod.utils.Path;
++import com.google.gson.annotations.SerializedName;
++
++import java.io.File;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * 手机端批量解析后推送给老电视端的剧集包。
++ * 内容是已经解析好的直链，电视端直接转成标准 Result/Vod/Flag/Episode，
++ * 复用现有选集、自动连播与历史记录逻辑，不依赖 JS/WebView。
++ */
++public class EpisodePack {
++
++    public static final String KEY = "push_agent";
++    public static final String FILE = "push-episodes.json";
++    public static final int MAX_BYTES = 2 * 1024 * 1024;
++    public static final int MAX_EPISODES = 500;
++    private static File lastFile;
++
++    @SerializedName("title")
++    private String title;
++    @SerializedName("pic")
++    private String pic;
++    @SerializedName("ts")
++    private long ts;
++    @SerializedName("flags")
++    private List<Group> flags;
++
++    public static class Group {
++        @SerializedName("flag")
++        private String flag;
++        @SerializedName("episodes")
++        private List<Item> episodes;
++
++        public String getFlag() {
++            return TextUtils.isEmpty(flag) ? "手机解析" : flag;
++        }
++
++        public List<Item> getEpisodes() {
++            return episodes == null ? Collections.<Item>emptyList() : episodes;
++        }
++    }
++
++    public static class Item {
++        @SerializedName("name")
++        private String name;
++        @SerializedName("url")
++        private String url;
++        @SerializedName("header")
++        private String header;
++        @SerializedName("parse")
++        private Integer parse;
++
++        public String getName() {
++            return TextUtils.isEmpty(name) ? "" : name;
++        }
++
++        public String getUrl() {
++            return TextUtils.isEmpty(url) ? "" : url;
++        }
++
++        public String getHeader() {
++            return TextUtils.isEmpty(header) ? "" : header;
++        }
++
++        public Integer getParse() {
++            return parse;
++        }
++    }
++
++    public static EpisodePack objectFrom(String json) {
++        if (TextUtils.isEmpty(json) || json.length() > MAX_BYTES) return null;
++        try {
++            EpisodePack pack = App.gson().fromJson(json, EpisodePack.class);
++            return pack != null && pack.isValid() ? pack : null;
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    public static EpisodePack load(File file) {
++        if (file == null || !file.exists() || file.length() > MAX_BYTES) return null;
++        return objectFrom(Path.read(file));
++    }
++
++    public static File save(String json) throws Exception {
++        if (objectFrom(json) == null) throw new IllegalArgumentException("剧集包格式无效或集数过多");
++        lastFile = Path.write(Path.cache(FILE), json.getBytes("UTF-8"));
++        return lastFile;
++    }
++
++    public static EpisodePack current() {
++        return load(lastFile != null ? lastFile : Path.cache(FILE));
++    }
++
++    /** 手机端将已解析结果组装成剧集包 JSON；items 每项为 {name, url, header, parse}。 */
++    public static String build(String title, String pic, String flag, List<String[]> items) {
++        EpisodePack pack = new EpisodePack();
++        pack.title = title;
++        pack.pic = pic;
++        pack.ts = System.currentTimeMillis();
++        Group group = new Group();
++        group.flag = flag;
++        group.episodes = new ArrayList<Item>();
++        for (String[] row : items) {
++            Item item = new Item();
++            item.name = row.length > 0 ? row[0] : "";
++            item.url = row.length > 1 ? row[1] : "";
++            item.header = row.length > 2 ? row[2] : "";
++            try {
++                item.parse = row.length > 3 && !TextUtils.isEmpty(row[3]) ? Integer.valueOf(row[3]) : Integer.valueOf(0);
++            } catch (NumberFormatException ignored) {
++                item.parse = Integer.valueOf(0);
++            }
++            group.episodes.add(item);
++        }
++        pack.flags = Collections.singletonList(group);
++        return App.gson().toJson(pack);
++    }
++
++    public String getTitle() {
++        return TextUtils.isEmpty(title) ? "推送剧集" : title;
++    }
++
++    public String getPic() {
++        return TextUtils.isEmpty(pic) ? "" : pic;
++    }
++
++    public long getTs() {
++        return ts;
++    }
++
++    public List<Group> getFlags() {
++        return flags == null ? Collections.<Group>emptyList() : flags;
++    }
++
++    private boolean isValid() {
++        int count = 0;
++        for (Group group : getFlags()) {
++            for (Item item : group.getEpisodes()) {
++                if (TextUtils.isEmpty(item.getUrl())) return false;
++                if (++count > MAX_EPISODES) return false;
++            }
++        }
++        return count > 0;
++    }
++
++    public Result toResult() {
++        Vod vod = new Vod();
++        vod.setVodId(KEY);
++        vod.setVodName(getTitle());
++        vod.setVodPic(getPic());
++        List<Flag> resultFlags = new ArrayList<Flag>();
++        for (Group group : getFlags()) {
++            Flag flag = Flag.create(group.getFlag());
++            for (Item item : group.getEpisodes()) {
++                flag.getEpisodes().add(Episode.create(item.getName(), item.getUrl()));
++            }
++            resultFlags.add(flag);
++        }
++        vod.setVodFlags(resultFlags);
++        return Result.vod(vod);
++    }
++
++    public Item find(String url) {
++        for (Group group : getFlags()) {
++            for (Item item : group.getEpisodes()) {
++                if (item.getUrl().equals(url)) return item;
++            }
++        }
++        return null;
++    }
++
++    public Result player(String url, String flag) {
++        Item item = find(url);
++        if (item == null) return null;
++        Result result = new Result();
++        result.setKey(KEY);
++        result.setFlag(TextUtils.isEmpty(flag) ? KEY : flag);
++        result.setParse(item.getParse() == null ? Integer.valueOf(0) : item.getParse());
++        result.setUrl(Url.create().add(item.getUrl()));
++        if (!TextUtils.isEmpty(item.getHeader())) result.setHeader(Json.parse(item.getHeader()));
++        return result;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java b/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
+index 3eed972..d58f346 100644
+--- a/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
++++ b/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
+@@ -16,6 +16,10 @@ public class ServerEvent {
+         EventBus.getDefault().post(new ServerEvent(Type.PUSH, text));
+     }
+ 
++    public static void episodes(String text) {
++        EventBus.getDefault().post(new ServerEvent(Type.EPISODES, text));
++    }
++
+     public static void setting(String text) {
+         EventBus.getDefault().post(new ServerEvent(Type.SETTING, text));
+     }
+@@ -47,6 +51,6 @@ public class ServerEvent {
+     }
+ 
+     public enum Type {
+-        SEARCH, PUSH, SETTING
++        SEARCH, PUSH, EPISODES, SETTING
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 166cb6d..b3987cd 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -14,6 +14,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.loader.JarLoader;
+ import com.fongmi.android.tv.bean.Danmu;
+ import com.fongmi.android.tv.bean.Episode;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.bean.Flag;
+ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.bean.Site;
+@@ -32,6 +33,7 @@ import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Trans;
+ import com.github.catvod.utils.Util;
+ 
++import java.io.File;
+ import java.io.IOException;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+@@ -136,6 +138,8 @@ public class SiteViewModel extends ViewModel {
+                 if (!result.getList().isEmpty()) Source.get().parse(result.getList().get(0).getVodFlags());
+                 return result;
+             } else if (site.isEmpty() && "push_agent".equals(key)) {
++                EpisodePack pack = EpisodePack.load(new File(id));
++                if (pack != null) return pack.toResult();
+                 Vod vod = new Vod();
+                 vod.setVodId(id);
+                 vod.setVodName(id);
+@@ -160,52 +164,72 @@ public class SiteViewModel extends ViewModel {
+     private void executePlayer(MutableLiveData<Result> data, String key, String flag, String id) {
+         execute(data, () -> {
+             Source.get().stop();
+-            Site site = VodConfig.get().getSite(key);
+-            if (site.getType() == 3) {
+-                Spider spider = getSpider(site, true);
+-                String playerContent = spider.playerContent(flag, id, VodConfig.get().getFlags());
+-                SpiderDebug.log(playerContent);
+-                Result result = Result.fromJson(playerContent);
+-                if (result.getFlag().isEmpty()) result.setFlag(flag);
+-                result.setUrl(Source.get().fetch(result));
+-                result.setHeader(site.getHeader());
+-                result.setKey(key);
+-                return result;
+-            } else if (site.getType() == 4) {
+-                ArrayMap<String, String> params = new ArrayMap<>();
+-                params.put("play", id);
+-                params.put("flag", flag);
+-                String playerContent = call(site, params, true);
+-                SpiderDebug.log(playerContent);
+-                Result result = Result.fromJson(playerContent);
+-                if (result.getFlag().isEmpty()) result.setFlag(flag);
+-                result.setUrl(Source.get().fetch(result));
+-                result.setHeader(site.getHeader());
+-                return result;
+-            } else if (site.isEmpty() && "push_agent".equals(key)) {
+-                Result result = new Result();
+-                result.setParse(0);
+-                result.setFlag(flag);
+-                result.setUrl(Url.create().add(id));
+-                result.setUrl(Source.get().fetch(result));
+-                return result;
+-            } else {
+-                Url url = Url.create().add(id);
+-                String type = Uri.parse(id).getQueryParameter("type");
+-                if ("json".equals(type)) url = Result.fromJson(OkHttp.newCall(id, site.getHeaders()).execute().body().string()).getUrl();
+-                Result result = new Result();
+-                result.setUrl(url);
+-                result.setFlag(flag);
+-                result.setHeader(site.getHeader());
+-                result.setPlayUrl(site.getPlayUrl());
+-                result.setUrl(Source.get().fetch(result));
+-                result.setParse(Sniffer.isVideoFormat(url.v()) && result.getPlayUrl().isEmpty() ? 0 : 1);
+-                SpiderDebug.log(result.toString());
+-                return result;
+-            }
++            return fetchPlayer(key, flag, id);
+         });
+     }
+ 
++    /** 手机端批量解析单集时复用与正常播放一致的取链逻辑，但不停止当前播放。 */
++    public Result parseEpisode(String key, String flag, String id) {
++        try {
++            return fetchPlayer(key, flag, id);
++        } catch (Exception e) {
++            LogFile.e("SiteViewModel", "parse episode failed flag=" + flag + " id=" + id, e);
++            return null;
++        }
++    }
++
++    private Result fetchPlayer(String key, String flag, String id) throws Exception {
++        Site site = VodConfig.get().getSite(key);
++        if (site.getType() == 3) {
++            Spider spider = getSpider(site, true);
++            String playerContent = spider.playerContent(flag, id, VodConfig.get().getFlags());
++            SpiderDebug.log(playerContent);
++            Result result = Result.fromJson(playerContent);
++            if (result.getFlag().isEmpty()) result.setFlag(flag);
++            result.setUrl(Source.get().fetch(result));
++            result.setHeader(site.getHeader());
++            result.setKey(key);
++            return result;
++        } else if (site.getType() == 4) {
++            ArrayMap<String, String> params = new ArrayMap<>();
++            params.put("play", id);
++            params.put("flag", flag);
++            String playerContent = call(site, params, true);
++            SpiderDebug.log(playerContent);
++            Result result = Result.fromJson(playerContent);
++            if (result.getFlag().isEmpty()) result.setFlag(flag);
++            result.setUrl(Source.get().fetch(result));
++            result.setHeader(site.getHeader());
++            return result;
++        } else if (site.isEmpty() && "push_agent".equals(key)) {
++            EpisodePack pack = EpisodePack.current();
++            Result cached = pack == null ? null : pack.player(id, flag);
++            if (cached != null) {
++                cached.setUrl(Source.get().fetch(cached));
++                return cached;
++            }
++            Result result = new Result();
++            result.setParse(0);
++            result.setFlag(flag);
++            result.setUrl(Url.create().add(id));
++            result.setUrl(Source.get().fetch(result));
++            return result;
++        } else {
++            Url url = Url.create().add(id);
++            String type = Uri.parse(id).getQueryParameter("type");
++            if ("json".equals(type)) url = Result.fromJson(OkHttp.newCall(id, site.getHeaders()).execute().body().string()).getUrl();
++            Result result = new Result();
++            result.setUrl(url);
++            result.setFlag(flag);
++            result.setHeader(site.getHeader());
++            result.setPlayUrl(site.getPlayUrl());
++            result.setUrl(Source.get().fetch(result));
++            result.setParse(Sniffer.isVideoFormat(url.v()) && result.getPlayUrl().isEmpty() ? 0 : 1);
++            SpiderDebug.log(result.toString());
++            return result;
++        }
++    }
++
+     public void playerContent(String key, String flag, String id) {
+         executePlayer(player, key, flag, id);
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+index bdc94e4..28ad83d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+@@ -10,6 +10,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+ import com.fongmi.android.tv.bean.Config;
+ import com.fongmi.android.tv.bean.Device;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.bean.History;
+ import com.fongmi.android.tv.bean.Keep;
+ import com.fongmi.android.tv.db.AppDatabase;
+@@ -21,6 +22,7 @@ import com.fongmi.android.tv.server.Nano;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ 
+ import java.io.File;
+@@ -47,6 +49,7 @@ public class Action implements Process {
+         String param = params.get("do");
+         if ("file".equals(param)) onFile(params);
+         else if ("push".equals(param)) onPush(params);
++        else if ("episodes".equals(param)) onEpisodes(files);
+         else if ("cast".equals(param)) onCast(params);
+         else if ("sync".equals(param)) onSync(params);
+         else if ("search".equals(param)) onSearch(params);
+@@ -68,6 +71,18 @@ public class Action implements Process {
+         ServerEvent.push(url);
+     }
+ 
++    private void onEpisodes(Map<String, String> files) {
++        String json = files == null ? "" : files.get("postData");
++        if (TextUtils.isEmpty(json)) return;
++        try {
++            File file = EpisodePack.save(json);
++            LogFile.d("Action", "episodes pack saved " + file.getAbsolutePath() + " size=" + file.length());
++            ServerEvent.episodes(file.getAbsolutePath());
++        } catch (Exception e) {
++            LogFile.e("Action", "episodes pack failed", e);
++        }
++    }
++
+     private void onSetting(Map<String, String> params) {
+         String text = params.get("text");
+         String name = params.get("name");
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index d389968..9df231d 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -349,4 +349,10 @@
+         <item>选择字幕</item>
+     </string-array>
+ 
++    <string name="push_episodes">推送到电视</string>
++    <string name="push_episodes_parsing">正在解析剧集：</string>
++    <string name="push_episodes_partial">部分剧集解析失败：</string>
++    <string name="push_episodes_ok">剧集已推送到电视</string>
++    <string name="push_episodes_fail">剧集推送失败</string>
++    <string name="push_episodes_select_tv">请选择安装了本应用的电视</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index bdac1a5..c72ccff 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -360,4 +360,10 @@
+         <item>TCP</item>
+     </string-array>
+ 
++    <string name="push_episodes">Push to TV</string>
++    <string name="push_episodes_parsing">Parsing episodes: </string>
++    <string name="push_episodes_partial">Some episodes failed to parse: </string>
++    <string name="push_episodes_ok">Episodes pushed to TV</string>
++    <string name="push_episodes_fail">Failed to push episodes</string>
++    <string name="push_episodes_select_tv">Please select a TV with this app installed</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+index fdb2c09..9c43915 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+@@ -15,12 +15,15 @@ import androidx.core.graphics.drawable.IconCompat;
+ import androidx.fragment.app.Fragment;
+ import androidx.viewbinding.ViewBinding;
+ 
++import java.io.File;
++
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+ import com.fongmi.android.tv.bean.Config;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.databinding.ActivityMainBinding;
+ import com.fongmi.android.tv.db.AppDatabase;
+ import com.fongmi.android.tv.event.RefreshEvent;
+@@ -174,8 +177,12 @@ public class MainActivity extends BaseActivity implements NavigationBarView.OnIt
+ 
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onServerEvent(ServerEvent event) {
+-        if (event.getType() != ServerEvent.Type.PUSH) return;
+-        VideoActivity.push(this, event.getText());
++        if (event.getType() == ServerEvent.Type.PUSH) {
++            VideoActivity.push(this, event.getText());
++        } else if (event.getType() == ServerEvent.Type.EPISODES) {
++            EpisodePack pushed = EpisodePack.load(new File(event.getText()));
++            if (pushed != null) VideoActivity.start(this, EpisodePack.KEY, event.getText(), pushed.getTitle(), pushed.getPic());
++        }
+     }
+ 
+     @Override
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 6c584ce..24ec2cc 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -46,6 +46,7 @@ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.bean.Episode;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.bean.Flag;
+ import com.fongmi.android.tv.bean.History;
+ import com.fongmi.android.tv.bean.Keep;
+@@ -94,6 +95,7 @@ import com.fongmi.android.tv.ui.dialog.DanmuDialog;
+ import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
+ import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
+ import com.fongmi.android.tv.ui.dialog.InfoDialog;
++import com.fongmi.android.tv.ui.dialog.PushEpisodesDialog;
+ import com.fongmi.android.tv.ui.dialog.ReceiveDialog;
+ import com.fongmi.android.tv.ui.dialog.TrackDialog;
+ import com.fongmi.android.tv.utils.Clock;
+@@ -134,7 +136,7 @@ import master.flame.danmaku.danmaku.model.IDisplayer;
+ import master.flame.danmaku.danmaku.model.android.DanmakuContext;
+ import tv.danmaku.ijk.media.player.ui.IjkVideoView;
+ 
+-public class VideoActivity extends BaseActivity implements Clock.Callback, CustomKeyDownVod.Listener, TrackDialog.Listener, PlayerDialog.Listener, ControlDialog.Listener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
++public class VideoActivity extends BaseActivity implements Clock.Callback, CustomKeyDownVod.Listener, TrackDialog.Listener, PlayerDialog.Listener, ControlDialog.Listener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, EpisodeGridDialog.Listener {
+ 
+     private ActivityVideoBinding mBinding;
+     private ViewGroup.LayoutParams mFrameParams;
+@@ -797,6 +799,43 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         EpisodeGridDialog.create().reverse(mHistory.isRevSort()).episodes(mEpisodeAdapter.getItems()).show(this);
+     }
+ 
++    /** 一次性解析当前线路全部剧集，并推送已解析直链到局域网电视。 */
++    @Override
++    public void onPushEpisodes() {
++        final Flag flag = getFlag();
++        if (flag == null || flag.getEpisodes().isEmpty()) return;
++        final String key = getKey();
++        final String flagName = flag.getFlag();
++        final List<Episode> episodes = flag.getEpisodes();
++        final String title = mBinding.name.getText().toString();
++        final String pic = Objects.toString(getIntent().getStringExtra("pic"), "");
++        Notify.show(getString(R.string.push_episodes_parsing) + episodes.size());
++        App.execute(() -> {
++            List<String[]> items = new ArrayList<String[]>();
++            int failed = 0;
++            for (Episode episode : episodes) {
++                Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
++                String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
++                if (TextUtils.isEmpty(url)) {
++                    failed++;
++                    continue;
++                }
++                String header = result.getHeader() == null ? "" : result.getHeader().toString();
++                items.add(new String[]{episode.getName(), url, header, String.valueOf(result.getParse() == null ? 0 : result.getParse())});
++            }
++            final int failCount = failed;
++            if (items.isEmpty()) {
++                App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
++                return;
++            }
++            final String json = EpisodePack.build(title, pic, flagName, items);
++            App.post(() -> {
++                if (failCount > 0) Notify.show(getString(R.string.push_episodes_partial) + failCount);
++                PushEpisodesDialog.create(json).show(this);
++            });
++        });
++    }
++
+     private void onDownload() {
+         EpisodeGridDialog.create().reverse(mHistory.isRevSort()).episodes(mEpisodeAdapter.getItems()).download(true).show(this);
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpisodeGridDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpisodeGridDialog.java
+index 5da5d6b..0618571 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpisodeGridDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/EpisodeGridDialog.java
+@@ -1,6 +1,7 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.view.LayoutInflater;
++import android.view.View;
+ import android.view.ViewGroup;
+ 
+ import androidx.annotation.NonNull;
+@@ -30,6 +31,7 @@ public class EpisodeGridDialog extends BaseDialog {
+     private boolean reverse;
+     private int spanCount;
+     private int itemCount;
++    private Listener listener;
+ 
+     public static EpisodeGridDialog create() {
+         return new EpisodeGridDialog();
+@@ -59,6 +61,7 @@ public class EpisodeGridDialog extends BaseDialog {
+     public void show(FragmentActivity activity) {
+         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof BottomSheetDialogFragment) return;
+         show(activity.getSupportFragmentManager(), null);
++        this.listener = (Listener) activity;
+     }
+ 
+     @Override
+@@ -69,11 +72,20 @@ public class EpisodeGridDialog extends BaseDialog {
+     @Override
+     protected void initView() {
+         binding.episode.setText(download ? R.string.detail_download : R.string.detail_episode);
++        binding.pushTv.setVisibility(download ? View.GONE : View.VISIBLE);
+         setSpanCount();
+         setTitles();
+         setPager();
+     }
+ 
++    @Override
++    protected void initEvent() {
++        binding.pushTv.setOnClickListener(v -> {
++            if (listener != null) listener.onPushEpisodes();
++            dismiss();
++        });
++    }
++
+     private void setSpanCount() {
+         int total = 0;
+         int row = ResUtil.isLand(getActivity()) ? 5 : 10;
+@@ -123,4 +135,8 @@ public class EpisodeGridDialog extends BaseDialog {
+             return titles.size();
+         }
+     }
++
++    public interface Listener {
++        void onPushEpisodes();
++    }
+ }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+new file mode 100644
+index 0000000..faed3ae
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+@@ -0,0 +1,124 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.fragment.app.Fragment;
++import androidx.fragment.app.FragmentActivity;
++import androidx.viewbinding.ViewBinding;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.Constant;
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.bean.Device;
++import com.fongmi.android.tv.databinding.DialogDeviceBinding;
++import com.fongmi.android.tv.event.ScanEvent;
++import com.fongmi.android.tv.ui.activity.ScanActivity;
++import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ScanTask;
++import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
++import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
++
++import org.greenrobot.eventbus.EventBus;
++import org.greenrobot.eventbus.Subscribe;
++import org.greenrobot.eventbus.ThreadMode;
++
++import java.util.List;
++
++import okhttp3.MediaType;
++import okhttp3.OkHttpClient;
++import okhttp3.RequestBody;
++
++/** 选择局域网内已安装本应用的电视，将已解析好的剧集包 POST 过去。 */
++public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener {
++
++    private final String json;
++    private final OkHttpClient client;
++    private DialogDeviceBinding binding;
++    private DeviceAdapter adapter;
++
++    public static PushEpisodesDialog create(String json) {
++        return new PushEpisodesDialog(json);
++    }
++
++    private PushEpisodesDialog(String json) {
++        this.json = json;
++        this.client = OkHttp.client(Constant.TIMEOUT_SYNC);
++    }
++
++    public void show(FragmentActivity activity) {
++        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof BottomSheetDialogFragment) return;
++        show(activity.getSupportFragmentManager(), null);
++    }
++
++    @Override
++    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
++        return binding = DialogDeviceBinding.inflate(inflater, container, false);
++    }
++
++    @Override
++    protected void initView() {
++        EventBus.getDefault().register(this);
++        binding.scan.setVisibility(View.VISIBLE);
++        binding.recycler.setHasFixedSize(true);
++        binding.recycler.setAdapter(adapter = new DeviceAdapter(this));
++        adapter.addAll(Device.getAll());
++    }
++
++    @Override
++    protected void initEvent() {
++        binding.scan.setOnClickListener(v -> ScanActivity.start(getActivity()));
++        binding.refresh.setOnClickListener(v -> {
++            ScanTask.create(this).start(adapter.getIps());
++            adapter.clear();
++        });
++    }
++
++    @Subscribe(threadMode = ThreadMode.MAIN)
++    public void onScanEvent(ScanEvent event) {
++        ScanTask.create(this).start(event.getAddress());
++    }
++
++    @Override
++    public void onFind(List<Device> devices) {
++        if (devices.size() > 0) adapter.addAll(devices);
++    }
++
++    @Override
++    public void onItemClick(final Device item) {
++        if (item.isDLNA()) {
++            Notify.show(R.string.push_episodes_select_tv);
++            return;
++        }
++        App.execute(() -> {
++            try {
++                RequestBody body = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), json);
++                String response = OkHttp.newCall(client, item.getIp().concat("/action?do=episodes"), body).execute().body().string();
++                LogFile.d("PushEpisodes", "to=" + item.getIp() + " response=" + response);
++                App.post(() -> {
++                    Notify.show(response.contains("OK") ? getString(R.string.push_episodes_ok) : getString(R.string.push_episodes_fail));
++                    if (response.contains("OK")) dismiss();
++                });
++            } catch (Exception e) {
++                LogFile.e("PushEpisodes", "push failed to=" + item.getIp(), e);
++                App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
++            }
++        });
++    }
++
++    @Override
++    public boolean onLongClick(Device item) {
++        return false;
++    }
++
++    @Override
++    public void onDestroyView() {
++        super.onDestroyView();
++        EventBus.getDefault().unregister(this);
++    }
++}
+diff --git a/app/src/mobile/res/layout/dialog_episode_grid.xml b/app/src/mobile/res/layout/dialog_episode_grid.xml
+index 35148f6..3f1ccfe 100644
+--- a/app/src/mobile/res/layout/dialog_episode_grid.xml
++++ b/app/src/mobile/res/layout/dialog_episode_grid.xml
+@@ -5,16 +5,35 @@
+     android:layout_height="wrap_content"
+     android:orientation="vertical">
+ 
+-    <TextView
+-        android:id="@+id/episode"
+-        android:layout_width="wrap_content"
++    <LinearLayout
++        android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:layout_marginStart="16dp"
+-        android:layout_marginTop="16dp"
+-        android:layout_marginEnd="16dp"
+-        android:text="@string/detail_episode"
+-        android:textColor="?android:attr/textColorPrimary"
+-        android:textSize="16sp" />
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/episode"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="16dp"
++            android:layout_marginTop="16dp"
++            android:layout_marginEnd="16dp"
++            android:layout_weight="1"
++            android:text="@string/detail_episode"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="16sp" />
++
++        <TextView
++            android:id="@+id/push_tv"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="16dp"
++            android:layout_marginEnd="16dp"
++            android:padding="8dp"
++            android:text="@string/push_episodes"
++            android:textColor="?attr/colorControlActivated"
++            android:textSize="14sp" />
++    </LinearLayout>
+ 
+     <com.google.android.material.tabs.TabLayout
+         android:id="@+id/tabs"

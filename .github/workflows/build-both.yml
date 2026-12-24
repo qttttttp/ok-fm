@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 16 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 17 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -20,7 +20,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0015 jar/爬虫加载失败不再静默：记录失败原因并在首页弹 Toast 提示；jar 下载改为重试一次 + 120s 超时
 #      + 校验 zip 头并记录 md5 比对结果（Android 4.4 设备首页列表不加载时可直接看到原因）；
 # 0016 播放解析兼容与回退：API<21 默认启用已内置的 X5 内核；补 API 19 系统 WebView 的
-#      shouldInterceptRequest(WebView, String) 回调；解析失败写日志+Toast 并自动尝试下一条线路，
+#      shouldInterceptRequest(WebView, String) 回调；解析失败写日志+Toast 并自动尝试下一条线路；
+# 0017 手机批量解析推送剧集包：手机端一次解析当前线路全部剧集直链，局域网推送至老电视端，
+#      电视端生成标准 Vod/Flag/Episode 复用原有选集与自动连播（无需 JS/WebView），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -36,7 +38,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + API 19 播放页/媒体键与 X5 回调线程崩溃修复（0013）
 #           + 文件调试日志（0014）
 #           + jar/爬虫加载失败可见化与下载重试（0015）
-#           + 4.4 解析内核/嗅探回调兼容与失败自动回退（0016）。
+#           + 4.4 解析内核/嗅探回调兼容与失败自动回退（0016）
+#           + 手机端批量解析直链并推送老电视端生成标准剧集列表（0017）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -266,7 +269,7 @@ jobs:
           grep -q 'event.getUrl()' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0012 电视版接收端未使用投屏地址"; exit 1; }
           # 0013: API 19 MediaSession 媒体键接收组件 + X5 安装回调切回主线程
           test -f app/src/main/java/com/fongmi/android/tv/receiver/MediaButtonReceiver.java || { echo "!! 0013 缺少媒体键接收器"; exit 1; }
-          grep -q 'com.fongmi.android.tv.receiver.MediaButtonReceiver' app/src/main/AndroidManifest.xml || { echo "!! 0013 清单缺少媒体键接收器"; exit 1; }
+          grep -q 'android:name=".receiver.MediaButtonReceiver"' app/src/main/AndroidManifest.xml || { echo "!! 0013 清单缺少媒体键接收器"; exit 1; }
           grep -q 'new MediaSessionCompat(activity, tag, component, intent)' app/src/main/java/com/fongmi/android/tv/player/Players.java || { echo "!! 0013 Players 缺少 API 19 会话兜底"; exit 1; }
           grep -q 'App.post(() -> callback.onX5Success())' app/src/main/java/com/fongmi/android/tv/utils/Tbs.java || { echo "!! 0013 Tbs 安装回调未切主线程"; exit 1; }
           # 0014: 文件调试日志（无法取 logcat 时排查用）
@@ -283,6 +286,12 @@ jobs:
           grep -q 'shouldInterceptRequest(WebView view, String url)' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java || { echo "!! 0016 缺少 API19 嗅探回调"; exit 1; }
           grep -q '解析失败：' app/src/main/java/com/fongmi/android/tv/player/ParseJob.java || { echo "!! 0016 解析失败未在界面提示"; exit 1; }
           grep -q 'fallback to ' app/src/main/java/com/fongmi/android/tv/player/ParseJob.java || { echo "!! 0016 缺少解析线路自动回退"; exit 1; }
+          # 0017: 手机端批量解析 + 局域网剧集包推送 + 电视端复用标准剧集列表
+          test -f app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java || { echo "!! 0017 缺少剧集包模型"; exit 1; }
+          grep -q '"episodes".equals(param)' app/src/main/java/com/fongmi/android/tv/server/process/Action.java || { echo "!! 0017 缺少剧集包接收接口"; exit 1; }
+          grep -q 'EPISODES' app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java || { echo "!! 0017 缺少剧集包接收事件"; exit 1; }
+          test -f app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java || { echo "!! 0017 手机端缺少电视选择推送对话框"; exit 1; }
+          grep -q 'push_episodes_parsing' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0017 手机端缺少批量解析入口"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -648,6 +657,7 @@ jobs:
           - 0014：新增文件调试日志 `/sdcard/oktv/oktv-debug.log`（记录设备信息、配置加载、应用 jar/爬虫加载与首页请求异常、崩溃栈），便于在无法获取 logcat 的 Android 4.4 设备上排查首页空白等问题
           - 0015：jar/爬虫加载失败不再静默空白——`JarLoader` 记录最近一次失败原因（下载失败/文件不存在/DexClassLoader 失败/爬虫类加载或 init 异常），`SiteViewModel` 在失败时弹 Toast「加载失败：…」并写入日志；jar 下载改为最多 2 次尝试、单次超时放宽到 120 秒、校验下载内容是否为有效 zip（PK 头）并记录 md5 比对结果
           - 0016：Android 4.4 播放解析增强——API<21 默认选用已内置于 leanback APK 的 X5 内核（不再默认用 Chromium 33 系统 WebView）；补齐 API 19 系统 WebView 的 `shouldInterceptRequest(WebView, String)` 嗅探回调；解析任务记录线路/异常/耗时到调试日志，失败弹 Toast「解析失败：…」并自动回退最多 4 条线路（JSON 优先）；修正解析线程池嵌套提交可能互等至超时的问题
+          - 0017：手机端批量解析推送剧集包（适配 Android 5/9 以下老电视）——手机选集弹窗新增「推送到电视」，一次解析当前线路全部剧集直链（含请求头与时效），通过局域网 9978 端口 `/action?do=episodes` 推送到电视；电视端生成标准 `Vod/Flag/Episode`，复用现有选集、自动连播与历史记录，全程不依赖 JS 引擎或 WebView
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -659,7 +669,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0016` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0017` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

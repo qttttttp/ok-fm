@@ -1,0 +1,413 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java b/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java
+new file mode 100644
+index 0000000..8208cb7
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java
+@@ -0,0 +1,390 @@
++package com.fongmi.android.tv.api.loader;
++
++import android.os.Build;
++
++import com.github.catvod.utils.LogFile;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.security.MessageDigest;
++import java.util.zip.Adler32;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++import java.util.zip.ZipOutputStream;
++
++/**
++ * 0021: Android 4.4(Dalvik) 兼容补丁。
++ *
++ * 第三方加固爬虫 jar（如 np.protect + SignGate 加固）的 classes.dex 里存在对高版本平台类的
++ * check-cast 引用：android.content.pm.SigningInfo(API28)、java.util.Base64$Decoder/$Encoder
++ * 与 java.nio.file.Path(API26)、java.util.concurrent.ThreadLocalRandom(API21)。
++ * Dalvik 在加载/校验类时会解析这些类型，解析失败抛 VerifyError；加固壳把 Class.forName 的
++ * Error 吞掉返回 null，随后在 Method.invoke(null, ...) 上抛 NullPointerException，导致
++ * csp_Yidong4K 等站点 init 失败。
++ *
++ * 这些缺失类型在该 dex 中只作为 check-cast 的目标出现（没有任何方法调用/字段/构造引用），
++ * 因此把 check-cast 的类型索引改成 java.lang.Object 不影响任何真实执行逻辑（相关分支本身
++ * 只在 API>=21/26/28 上才会走到），只改写 2 字节索引，再重算 dex 的 SHA-1 与 Adler32。
++ * 加载前生成补丁副本（*.p21.jar）交给 DexClassLoader，原 jar 不改动。
++ */
++public class DexCompatPatcher {
++
++    private static final String TAG = "DexPatch";
++
++    /** 仅在 check-cast 中出现、在 Android 4.4(API19) 上不存在的平台类型 */
++    private static final String[] MISSING_TYPES = {
++            "Landroid/content/pm/SigningInfo;",
++            "Ljava/util/Base64$Decoder;",
++            "Ljava/util/Base64$Encoder;",
++            "Ljava/nio/file/Path;",
++            "Ljava/util/concurrent/ThreadLocalRandom;"
++    };
++
++    private static final int[] WIDTH = new int[256];
++
++    static {
++        for (int i = 0; i < 256; i++) WIDTH[i] = 1;
++        WIDTH[0x02] = 2; WIDTH[0x05] = 2; WIDTH[0x08] = 2; WIDTH[0x13] = 2; WIDTH[0x15] = 2; WIDTH[0x16] = 2; WIDTH[0x19] = 2;
++        WIDTH[0x1a] = 2; WIDTH[0x1c] = 2; WIDTH[0x1f] = 2; WIDTH[0x20] = 2; WIDTH[0x22] = 2; WIDTH[0x23] = 2; WIDTH[0x29] = 2;
++        WIDTH[0xfe] = 2; WIDTH[0xff] = 2;
++        for (int i = 0x2d; i <= 0x3d; i++) WIDTH[i] = 2;
++        for (int i = 0x44; i <= 0x6d; i++) WIDTH[i] = 2;
++        for (int i = 0x90; i <= 0xaf; i++) WIDTH[i] = 2;
++        for (int i = 0xd0; i <= 0xe2; i++) WIDTH[i] = 2;
++        WIDTH[0x03] = 3; WIDTH[0x06] = 3; WIDTH[0x09] = 3; WIDTH[0x14] = 3; WIDTH[0x17] = 3; WIDTH[0x1b] = 3; WIDTH[0x24] = 3;
++        WIDTH[0x25] = 3; WIDTH[0x26] = 3; WIDTH[0x2a] = 3; WIDTH[0x2b] = 3; WIDTH[0x2c] = 3; WIDTH[0xfc] = 3; WIDTH[0xfd] = 3;
++        for (int i = 0x6e; i <= 0x72; i++) WIDTH[i] = 3;
++        for (int i = 0x74; i <= 0x78; i++) WIDTH[i] = 3;
++        WIDTH[0xfa] = 4; WIDTH[0xfb] = 4; WIDTH[0x18] = 5;
++    }
++
++    private DexCompatPatcher() {
++    }
++
++    /**
++     * 返回实际应交给 DexClassLoader 的 jar 文件；不需要/无法补丁时返回原文件。
++     */
++    public static File patch(File jarFile) {
++        if (jarFile == null || !jarFile.exists() || jarFile.length() == 0) return jarFile;
++        if (Build.VERSION.SDK_INT >= 21) return jarFile;
++        try {
++            File out = patchedFile(jarFile);
++            if (out.exists() && out.length() > 0 && out.lastModified() >= jarFile.lastModified()) return out;
++            File tmp = new File(out.getAbsolutePath() + ".tmp");
++            if (tmp.exists() && !tmp.delete()) {
++                LogFile.w(TAG, "patch tmp delete failed: " + tmp.getAbsolutePath());
++            }
++            int[] counts = new int[MISSING_TYPES.length];
++            int changed = 0;
++            int dexCount = 0;
++            ZipInputStream zin = new ZipInputStream(new FileInputStream(jarFile));
++            ZipOutputStream zout = new ZipOutputStream(new FileOutputStream(tmp));
++            try {
++                byte[] buf = new byte[8192];
++                ZipEntry entry;
++                while ((entry = zin.getNextEntry()) != null) {
++                    String name = entry.getName();
++                    if (entry.isDirectory()) continue;
++                    ZipEntry ne = new ZipEntry(name);
++                    zout.putNextEntry(ne);
++                    if (isDex(name)) {
++                        dexCount++;
++                        byte[] dex = readAll(zin);
++                        byte[] patched = null;
++                        try {
++                            patched = patchDex(dex, counts);
++                        } catch (Throwable e) {
++                            LogFile.e(TAG, "patchDex failed entry=" + name, e);
++                        }
++                        if (patched != null) {
++                            changed++;
++                            dex = patched;
++                        }
++                        zout.write(dex);
++                    } else {
++                        int n;
++                        while ((n = zin.read(buf)) > 0) zout.write(buf, 0, n);
++                    }
++                    zout.closeEntry();
++                }
++            } finally {
++                try {
++                    zout.close();
++                } catch (Throwable ignored) {
++                }
++                try {
++                    zin.close();
++                } catch (Throwable ignored) {
++                }
++            }
++            if (changed == 0) {
++                tmp.delete();
++                return jarFile;
++            }
++            if (out.exists()) out.delete();
++            if (!tmp.renameTo(out)) {
++                copyFile(tmp, out);
++                tmp.delete();
++            }
++            LogFile.d(TAG, "dex compat patched jar=" + jarFile.getName() + " dex=" + dexCount + " changed=" + changed + " detail=" + detail(counts) + " out=" + out.getName());
++            return out;
++        } catch (Throwable e) {
++            LogFile.e(TAG, "dex compat patch failed, fallback original jar=" + jarFile.getAbsolutePath(), e);
++            return jarFile;
++        }
++    }
++
++    private static File patchedFile(File jarFile) {
++        String name = jarFile.getName();
++        String outName = name.endsWith(".jar") ? name.substring(0, name.length() - 4) + ".p21.jar" : name + ".p21.jar";
++        return new File(jarFile.getParentFile(), outName);
++    }
++
++    private static boolean isDex(String name) {
++        if (name == null) return false;
++        if (!name.startsWith("classes") || !name.endsWith(".dex")) return false;
++        String mid = name.substring(7, name.length() - 4);
++        if (mid.length() == 0) return true;
++        for (int i = 0; i < mid.length(); i++) {
++            if (mid.charAt(i) < '0' || mid.charAt(i) > '9') return false;
++        }
++        return true;
++    }
++
++    private static byte[] readAll(InputStream in) throws IOException {
++        ByteArrayOutputStream out = new ByteArrayOutputStream();
++        byte[] buf = new byte[8192];
++        int n;
++        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
++        return out.toByteArray();
++    }
++
++    private static void copyFile(File from, File to) throws IOException {
++        InputStream in = new FileInputStream(from);
++        FileOutputStream out = new FileOutputStream(to);
++        try {
++            byte[] buf = new byte[8192];
++            int n;
++            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
++        } finally {
++            try {
++                in.close();
++            } catch (Throwable ignored) {
++            }
++            try {
++                out.close();
++            } catch (Throwable ignored) {
++            }
++        }
++    }
++
++    private static String detail(int[] counts) {
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < counts.length; i++) {
++            if (counts[i] == 0) continue;
++            if (sb.length() > 0) sb.append(',');
++            String n = MISSING_TYPES[i];
++            int slash = n.lastIndexOf('/');
++            sb.append(slash >= 0 ? n.substring(slash + 1) : n).append('=').append(counts[i]);
++        }
++        return sb.toString();
++    }
++
++    /**
++     * 就地克隆并改写 dex；无改动/格式异常返回 null。
++     */
++    private static byte[] patchDex(byte[] data, int[] counts) throws Exception {
++        if (data == null || data.length < 0x70) return null;
++        if (data[0] != 'd' || data[1] != 'e' || data[2] != 'x' || data[3] != '\n') return null;
++        int stringIdsOff = le32(data, 0x3c);
++        int typeIdsSize = le32(data, 0x40);
++        int typeIdsOff = le32(data, 0x44);
++        int mapOff = le32(data, 0x34);
++        if (stringIdsOff < 0 || typeIdsOff < 0 || mapOff < 0) return null;
++        long typeEnd = (long) typeIdsOff + 4L * typeIdsSize;
++        if (typeEnd > data.length || (long) stringIdsOff + 4L > data.length || (long) mapOff + 4L > data.length) return null;
++
++        byte[] objName = "Ljava/lang/Object;".getBytes("US-ASCII");
++        int objIdx = -1;
++        int[] missIdx = new int[MISSING_TYPES.length];
++        for (int i = 0; i < missIdx.length; i++) missIdx[i] = -1;
++
++        for (int i = 0; i < typeIdsSize; i++) {
++            int strIdx = le32(data, typeIdsOff + 4 * i);
++            if (strIdx < 0 || (long) stringIdsOff + 4L * strIdx + 4L > data.length) continue;
++            int strOff = le32(data, stringIdsOff + 4 * strIdx);
++            if (strOff < 0 || strOff >= data.length) continue;
++            int p = strOff;
++            while (p < data.length && (data[p] & 0x80) != 0) p++;
++            if (p >= data.length) continue;
++            p++;
++            if (p >= data.length) continue;
++            int end = p;
++            while (end < data.length && data[end] != 0) end++;
++            int blen = end - p;
++            if (blen == objName.length && regionEquals(data, p, objName)) {
++                objIdx = i;
++                continue;
++            }
++            for (int t = 0; t < MISSING_TYPES.length; t++) {
++                byte[] target = MISSING_TYPES[t].getBytes("US-ASCII");
++                if (blen == target.length && regionEquals(data, p, target)) missIdx[t] = i;
++            }
++        }
++        if (objIdx < 0) return null;
++        boolean any = false;
++        for (int id : missIdx) {
++            if (id >= 0) {
++                any = true;
++                break;
++            }
++        }
++        if (!any) return null;
++
++        byte[] out = data.clone();
++        int changed = 0;
++        int mapSize = le32(data, mapOff);
++        if (mapSize <= 0 || mapSize > 4096 || (long) mapOff + 4L + 12L * mapSize > data.length) return null;
++        for (int i = 0; i < mapSize; i++) {
++            int p = mapOff + 4 + 12 * i;
++            int type = u16(data, p);
++            if (type != 0x2001) continue; // TYPE_CODE_ITEM
++            int size = le32(data, p + 4);
++            int off = le32(data, p + 8);
++            int ci = off;
++            for (int k = 0; k < size; k++) {
++                if (ci < 0 || (long) ci + 16L > data.length) return null;
++                int tries = u16(data, ci + 6);
++                int insnsSize = le32(data, ci + 12);
++                if (insnsSize < 0 || (long) ci + 16L + 2L * insnsSize > data.length) return null;
++                int insBase = ci + 16;
++                int pc = 0;
++                while (pc < insnsSize) {
++                    int unit = u16(data, insBase + 2 * pc);
++                    if (unit == 0x0100) {
++                        int sz = u16(data, insBase + 2 * (pc + 1));
++                        pc += 4 + sz * 2;
++                        continue;
++                    }
++                    if (unit == 0x0200) {
++                        int sz = u16(data, insBase + 2 * (pc + 1));
++                        pc += 2 + sz * 4;
++                        continue;
++                    }
++                    if (unit == 0x0300) {
++                        int ew = u16(data, insBase + 2 * (pc + 1));
++                        long sz = le32u(data, insBase + 2 * (pc + 2));
++                        pc += 4 + (int) ((sz * ew + 1) / 2);
++                        continue;
++                    }
++                    int op = unit & 0xff;
++                    if (op == 0x1f) { // check-cast 21c
++                        if (pc + 1 >= insnsSize) break;
++                        int tidx = u16(data, insBase + 2 * (pc + 1));
++                        for (int t = 0; t < missIdx.length; t++) {
++                            if (missIdx[t] >= 0 && tidx == missIdx[t]) {
++                                writeU16(out, insBase + 2 * (pc + 1), objIdx);
++                                counts[t]++;
++                                changed++;
++                                break;
++                            }
++                        }
++                        pc += 2;
++                        continue;
++                    }
++                    int w = WIDTH[op];
++                    if (w <= 0) break;
++                    pc += w;
++                }
++                long next = (long) insBase + 2L * insnsSize;
++                if (tries > 0) {
++                    if ((insnsSize & 1) != 0) next += 2;
++                    next += (long) tries * 8L;
++                    if (next < 0 || next >= data.length) return null;
++                    int[] pp = { (int) next };
++                    int cnt = readUleb(data, pp);
++                    for (int h = 0; h < cnt; h++) {
++                        int sz = readSleb(data, pp);
++                        int n = sz <= 0 ? -sz : sz;
++                        for (int e = 0; e < n; e++) {
++                            readUleb(data, pp);
++                            readUleb(data, pp);
++                        }
++                        if (sz <= 0) readUleb(data, pp);
++                    }
++                    next = pp[0];
++                }
++                ci = (int) next;
++                if ((ci & 3) != 0) ci += 4 - (ci & 3);
++            }
++        }
++        if (changed == 0) return null;
++        MessageDigest md = MessageDigest.getInstance("SHA-1");
++        md.update(out, 32, out.length - 32);
++        byte[] sig = md.digest();
++        System.arraycopy(sig, 0, out, 12, 20);
++        Adler32 ad = new Adler32();
++        ad.update(out, 12, out.length - 12);
++        writeU32(out, 8, (int) ad.getValue());
++        return out;
++    }
++
++    private static boolean regionEquals(byte[] data, int off, byte[] target) {
++        for (int i = 0; i < target.length; i++) {
++            if (data[off + i] != target[i]) return false;
++        }
++        return true;
++    }
++
++    private static int u16(byte[] d, int off) {
++        return (d[off] & 0xff) | ((d[off + 1] & 0xff) << 8);
++    }
++
++    private static void writeU16(byte[] d, int off, int v) {
++        d[off] = (byte) (v & 0xff);
++        d[off + 1] = (byte) ((v >> 8) & 0xff);
++    }
++
++    private static int le32(byte[] d, int off) {
++        return (d[off] & 0xff) | ((d[off + 1] & 0xff) << 8) | ((d[off + 2] & 0xff) << 16) | ((d[off + 3] & 0xff) << 24);
++    }
++
++    private static long le32u(byte[] d, int off) {
++        return le32(d, off) & 0xffffffffL;
++    }
++
++    private static void writeU32(byte[] d, int off, int v) {
++        d[off] = (byte) (v & 0xff);
++        d[off + 1] = (byte) ((v >> 8) & 0xff);
++        d[off + 2] = (byte) ((v >> 16) & 0xff);
++        d[off + 3] = (byte) ((v >> 24) & 0xff);
++    }
++
++    private static int readUleb(byte[] d, int[] pos) {
++        int result = 0;
++        int shift = 0;
++        while (true) {
++            int b = d[pos[0]++] & 0xff;
++            result |= (b & 0x7f) << shift;
++            if ((b & 0x80) == 0) return result;
++            shift += 7;
++        }
++    }
++
++    private static int readSleb(byte[] d, int[] pos) {
++        int result = 0;
++        int shift = 0;
++        int b;
++        do {
++            b = d[pos[0]++] & 0xff;
++            result |= (b & 0x7f) << shift;
++            shift += 7;
++        } while ((b & 0x80) != 0);
++        if (shift < 32 && (b & 0x40) != 0) result |= -(1 << shift);
++        return result;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index 6640da0..800f4db 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -70,7 +70,11 @@ public class JarLoader {
+             throw new RuntimeException(msg);
+         }
+         try {
+-            loaders.put(key, new DexClassLoader(file.getAbsolutePath(), Path.jar().getAbsolutePath(), null, App.get().getClassLoader()));
++            // 0021: Android 4.4(Dalvik) 上先给 dex 打兼容补丁（缺失平台类的 check-cast 改为 Object），
++            // 否则加固壳内 SignGate 等类校验失败被吞成 null 后在反射调用处 NPE；无需补丁时返回原文件
++            File dexFile = DexCompatPatcher.patch(file);
++            LogFile.d("JarLoader", "load dexFile=" + dexFile.getName() + " patched=" + (dexFile != file));
++            loaders.put(key, new DexClassLoader(dexFile.getAbsolutePath(), Path.jar().getAbsolutePath(), null, App.get().getClassLoader()));
+         } catch (Throwable e) {
+             String msg = "jar 载入失败(DexClassLoader): " + e;
+             setLastError(msg);

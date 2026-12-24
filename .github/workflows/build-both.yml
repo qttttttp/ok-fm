@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 20 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 22 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -36,6 +36,13 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      _stop）不再在主线程崩溃，直播页切换接口/点停止安全降级并自动切换到 EXO 播放器；
 #      加固爬虫 jar（如 np.protect）init 失败时换新 ClassLoader 重试一次并记录兼容性提示；
 #      首页站点爬虫加载失败时自动尝试其他已缓存站点并临时切换首页（不写回配置），
+# 0021 Android 4.4 加固爬虫 dex 兼容自动补丁：DexClassLoader 加载前扫描 jar 内 classes*.dex，
+#      把对高版本平台类（SigningInfo / Base64$Decoder / Base64$Encoder / Path / ThreadLocalRandom）
+#      的 check-cast 类型索引改写为 java.lang.Object 并重算 dex SHA-1 与 Adler32，生成 *.p21.jar
+#      副本加载（原 jar 不改动，API>=21 不处理），修复 SignGate 等类校验失败被吞成 null 后的
+#      反射调用 NPE（csp_Yidong4K 等加固站点 init 失败），
+# 0022 空播放地址防御与可读错误提示：Url.replace 在 values 为空时不再抛 IndexOutOfBoundsException；
+#      SiteViewModel.fetchPlayer 在爬虫/解析接口返回空 url 且无 msg 时给出可读提示，不再只显示「错误代码：-1」，
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -55,7 +62,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 手机端批量解析直链并推送老电视端生成标准剧集列表（0017）
 #           + 手机版 AI 字幕/音轨翻译与字幕 OCR（高版本功能运行时门控，电视版不受影响）（0018）
 #           + 推送剧集局域网发现可靠性（UDP 广播 + 多网卡扫描 + 手动输入 IP + 状态提示）（0019）
-#           + 播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退（0020）。
+#           + 播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退（0020）
+#           + 加固爬虫 dex 兼容自动补丁（check-cast 高版本平台类改写为 Object，0021）
+#           + 空播放地址防御与可读错误提示（0022）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -333,6 +342,17 @@ jobs:
           grep -q 'createSpider' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫重试实现"; exit 1; }
           grep -q 'np.protect' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少加固壳兼容性提示"; exit 1; }
           grep -q 'setHomeTemp' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0020 VodConfig 缺少首页临时切换"; exit 1; }
+          # 0021: Android 4.4 加固爬虫 dex 兼容自动补丁（check-cast 缺失平台类 -> Object）
+          test -f app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 缺少 dex 兼容补丁器"; exit 1; }
+          grep -q 'check-cast' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 DexCompatPatcher 缺少 check-cast 说明"; exit 1; }
+          grep -q 'Landroid/content/pm/SigningInfo;' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 DexCompatPatcher 缺少 SigningInfo 类型补丁"; exit 1; }
+          grep -q 'Ljava/util/Base64\$Decoder;' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 DexCompatPatcher 缺少 Base64 类型补丁"; exit 1; }
+          grep -q 'Ljava/nio/file/Path;' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 DexCompatPatcher 缺少 Path 类型补丁"; exit 1; }
+          grep -q 'Ljava/util/concurrent/ThreadLocalRandom;' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0021 DexCompatPatcher 缺少 ThreadLocalRandom 类型补丁"; exit 1; }
+          grep -q 'DexCompatPatcher.patch' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0021 JarLoader 未调用 dex 兼容补丁"; exit 1; }
+          # 0022: 空播放地址防御与可读错误提示
+          grep -q 'if (getValues().isEmpty()) return add(url)' app/src/main/java/com/fongmi/android/tv/bean/Url.java || { echo "!! 0022 Url.replace 缺少空列表保护"; exit 1; }
+          grep -q 'emptyUrlHint' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0022 SiteViewModel 缺少空播放地址提示"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -702,6 +722,9 @@ jobs:
           - 0018：手机端 AI 增强（高版本系统功能，运行时按系统版本门控；电视版仍完整兼容 Android 4.4）——设置页新增「AI 翻译与字幕识别」（OpenAI 兼容 / Google Gemini 接口、API Key、模型与目标语言，仅保存在本机）；字幕轨对话框新增「AI译」（把当前外挂字幕分批翻译并生成译文 SRT 挂载，复用字幕偏移/缩放/样式）与「OCR」（定时截取当前画面帧识别硬字幕并翻译，浮层显示译文）；控制栏新增「AI音轨」（从 EXO 音频管线取 PCM 分段识别并翻译，浮层显示，约数秒延迟）。AI 翻译需要 Android 5.0+，字幕 OCR 需要 Android 7.0+，低版本点击会提示系统版本要求；需自行填写可用的 AI 服务 API Key
           - 0019：修复「推送到电视」找不到设备——服务端新增 UDP 9979 局域网发现应答；手机端扫描改为 UDP 广播 + 各网卡所在子网并行探测 + 已保存地址复探，打开推送弹窗自动扫描并显示本机 IP、扫描进度与结果提示；新增右上角「+」手动输入电视端 IP（路由器开启 AP 隔离或跨网段时可用）；推送超时由 2 秒放宽到 15 秒；新增 Android 16+/17+ 本地网络权限声明与申请
           - 0020：修复直播界面切换直播接口/点停止时的崩溃——IJK 原生库旧版 `libplayer.so` 残留导致 `UnsatisfiedLinkError: Native method not found: IjkMediaPlayer._stop`，现对 IJK 生命周期 native 调用统一兜底拦截并标记不可用，`Players` 自动降级为 EXO 播放器（IJK 加载失败时回退系统播放器并记录日志）；爬虫加载失败（如 `np.protect` 加固 jar 在 Android 4.4 上 `init` 抛 NPE）时换新 `DexClassLoader` 重试一次并给出兼容性提示；首页站点爬虫加载失败时自动尝试配置中的其他已缓存站点并临时切换首页（不写回配置，下次启动仍按原首页尝试），首页不再直接空白
+          - 0021：Android 4.4（Dalvik）加载第三方加固爬虫 jar 时自动做 dex 兼容补丁——在交给 `DexClassLoader` 之前扫描 jar 内 `classes*.dex`，把对 API 19 不存在的平台类（`android.content.pm.SigningInfo`、`java.util.Base64$Decoder/$Encoder`、`java.nio.file.Path`、`java.util.concurrent.ThreadLocalRandom`）的 `check-cast` 类型索引改写为 `java.lang.Object` 并重算 dex 的 SHA-1/Adler32，生成 `*.p21.jar` 副本加载（原 jar 不修改；Android 5.0+ 不处理）。修复 `np.protect`/`SignGate` 加固的 `csp_Yidong4K` 等站点在 Android 4.4 上因类校验失败返回 null、随后反射调用抛 NPE 导致初始化失败的问题；日志记录 `DexPatch` 补丁处数与 `JarLoader` 实际加载的文件
+
+          - 0022：空播放地址防御与可读错误提示——`Url.replace` 在解析/爬虫返回空 `url` 列表时不再抛 `IndexOutOfBoundsException`；`SiteViewModel.fetchPlayer` 对空播放地址且无错误说明的结果给出可读提示（「该线路未返回播放地址（源站或解析服务不可用），请切换其他线路或站点」），替代晦涩的「错误代码：-1」，并保留原有自动切换下一条线路逻辑
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -713,7 +736,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0020` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0022` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

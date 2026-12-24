@@ -1,0 +1,53 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Url.java b/app/src/main/java/com/fongmi/android/tv/bean/Url.java
+index ae7f640..852ac46 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Url.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Url.java
+@@ -58,8 +58,11 @@ public class Url {
+         return this;
+     }
+ 
++    // 0022: 解析/爬虫返回空 url 时 Url.values 可能为空，直接 get(position) 会抛 IndexOutOfBoundsException
+     public Url replace(String url) {
+-        getValues().get(getPosition()).setV(url);
++        if (getValues().isEmpty()) return add(url);
++        int pos = Math.min(Math.max(getPosition(), 0), getValues().size() - 1);
++        getValues().get(pos).setV(url);
+         return this;
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index ec81228..86eea85 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -239,6 +239,7 @@ public class SiteViewModel extends ViewModel {
+             Result result = Result.fromJson(playerContent);
+             if (result.getFlag().isEmpty()) result.setFlag(flag);
+             result.setUrl(Source.get().fetch(result));
++            emptyUrlHint(result);
+             result.setHeader(site.getHeader());
+             result.setKey(key);
+             return result;
+@@ -251,6 +252,7 @@ public class SiteViewModel extends ViewModel {
+             Result result = Result.fromJson(playerContent);
+             if (result.getFlag().isEmpty()) result.setFlag(flag);
+             result.setUrl(Source.get().fetch(result));
++            emptyUrlHint(result);
+             result.setHeader(site.getHeader());
+             return result;
+         } else if (site.isEmpty() && "push_agent".equals(key)) {
+@@ -282,6 +284,15 @@ public class SiteViewModel extends ViewModel {
+         }
+     }
+ 
++    // 0022: 爬虫/解析接口返回空播放地址时给出可读原因，避免只显示「错误代码：-1」
++    private void emptyUrlHint(Result result) {
++        boolean useParse = VodConfig.hasParse() && (VodConfig.get().getFlags().contains(result.getFlag()) || result.getJx() == 1);
++        if (!useParse && result.getUrl().isEmpty() && !result.hasMsg()) {
++            result.setMsg("该线路未返回播放地址（源站或解析服务不可用），请切换其他线路或站点");
++            LogFile.d("SiteViewModel", "player empty url flag=" + result.getFlag() + " key=" + result.getKey());
++        }
++    }
++
+     public void playerContent(String key, String flag, String id) {
+         executePlayer(player, key, flag, id);
+     }

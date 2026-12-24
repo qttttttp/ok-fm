@@ -1,0 +1,2196 @@
+diff --git a/app/src/leanback/res/layout/dialog_track.xml b/app/src/leanback/res/layout/dialog_track.xml
+index 6f55284..afcb4e1 100644
+--- a/app/src/leanback/res/layout/dialog_track.xml
++++ b/app/src/leanback/res/layout/dialog_track.xml
+@@ -22,6 +22,29 @@
+             android:textSize="16sp"
+             tools:text="選擇字幕" />
+ 
++        <!-- 0018: 手机端字幕工具按钮占位（电视版不显示，由 TrackDialog 按 listener 控制显隐） -->
++        <TextView
++            android:id="@+id/translate"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:padding="4dp"
++            android:text="@string/play_track_ai"
++            android:textColor="@color/text"
++            android:textSize="14sp"
++            android:visibility="gone" />
++
++        <TextView
++            android:id="@+id/ocr"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="16dp"
++            android:padding="4dp"
++            android:text="@string/play_track_ocr"
++            android:textColor="@color/text"
++            android:textSize="14sp"
++            android:visibility="gone" />
++
+         <ImageView
+             android:id="@+id/search"
+             android:layout_width="wrap_content"
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/AiClient.java b/app/src/main/java/com/fongmi/android/tv/api/AiClient.java
+new file mode 100644
+index 0000000..5dd737a
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/AiClient.java
+@@ -0,0 +1,346 @@
++package com.fongmi.android.tv.api;
++
++import android.util.Base64;
++
++import com.fongmi.android.tv.utils.AiConfig;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParser;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++
++import okhttp3.HttpUrl;
++import okhttp3.MediaType;
++import okhttp3.MultipartBody;
++import okhttp3.OkHttpClient;
++import okhttp3.Request;
++import okhttp3.RequestBody;
++import okhttp3.Response;
++
++/**
++ * 0018: 手机端 AI 能力的网络客户端（字幕翻译 / 音轨识别翻译 / 画面字幕 OCR 翻译）。
++ *
++ * 同步调用，必须在后台线程执行。支持 OpenAI 兼容协议与 Google Gemini 原生接口。
++ */
++public final class AiClient {
++
++    private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
++    private static final MediaType WAV = MediaType.parse("audio/wav");
++    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
++            .connectTimeout(15, TimeUnit.SECONDS)
++            .writeTimeout(90, TimeUnit.SECONDS)
++            .readTimeout(180, TimeUnit.SECONDS)
++            .build();
++
++    private AiClient() {
++    }
++
++    /* ---------------- 对外功能 ---------------- */
++
++    /** 测试连通性，返回模型回复。 */
++    public static String test() throws IOException {
++        return chat("You are a connectivity test. Reply with OK only.", "ping", null, null);
++    }
++
++    /** 翻译单段文本。 */
++    public static String translateText(String text, String targetName) throws IOException {
++        String system = "You are a professional subtitle translator. Translate the user's text into " + targetName
++                + ". If the text is already in " + targetName + ", output it unchanged. Keep names, numbers and line breaks. Output ONLY the translation, no explanation.";
++        return chat(system, text, null, null).trim();
++    }
++
++    /**
++     * 批量翻译字幕行：输入与输出顺序、数量一一对应。模型若返回数量不一致会抛异常，由上层重试或报错。
++     */
++    public static List<String> translateLines(List<String> lines, String targetName) throws IOException {
++        JsonArray array = new JsonArray();
++        for (String line : lines) array.add(line);
++        String system = "You are a professional subtitle translator. The user sends a JSON array of subtitle lines. Translate every item into " + targetName
++                + ". Keep the same number of items and the same order. If an item is already in " + targetName + ", keep it unchanged. Keep names, numbers and punctuation natural."
++                + " Output ONLY a JSON array of strings, no markdown, no code fences, no comments, no extra text.";
++        String content = chat(system, array.toString(), null, null);
++        List<String> result = parseStringArray(content);
++        if (result.size() != lines.size()) {
++            throw new IOException("Model returned " + result.size() + " lines, expected " + lines.size());
++        }
++        return result;
++    }
++
++    /**
++     * 识别 WAV（16k 单声道 16bit）语音并翻译为目标语言，返回译文。
++     * OpenAI 兼容协议先 /audio/transcriptions 识别再调用文本翻译；Gemini 一次 generateContent 完成识别与翻译。
++     */
++    public static String transcribe(byte[] wav, String targetName) throws IOException {
++        if (AiConfig.isGemini()) {
++            String prompt = "Listen to this audio clip. Transcribe the speech and translate it into " + targetName
++                    + ". If the speech is already in " + targetName + ", just transcribe it. Output ONLY the final translated text, no quotes, no explanation."
++                    + " If there is no clear speech (only music or noise), output an empty string.";
++            return cleanText(geminiGenerate(AiConfig.getAudioModel(), null, prompt, wav, "audio/wav"));
++        }
++        String text = openAiTranscribe(wav, AiConfig.getAudioModel());
++        text = cleanText(text);
++        if (text.isEmpty()) return "";
++        return translateText(text, targetName);
++    }
++
++    /**
++     * 画面字幕 OCR 并翻译。返回 {原文, 译文}；没有识别到文字时两项均为空字符串。
++     */
++    public static String[] ocrTranslate(byte[] jpeg, String targetName) throws IOException {
++        String system = "You are a subtitle OCR and translation assistant. The image is a frame from a video."
++                + " Find the dialogue/subtitle text burned into the picture (usually near the bottom), extract it exactly as shown,"
++                + " then translate it into " + targetName + " (if it is already in " + targetName + ", keep it unchanged)."
++                + " Ignore watermarks, logos and UI overlays that are not dialogue."
++                + " Output ONLY a JSON object like {\"source\":\"...\",\"translation\":\"...\"} with no markdown and no extra text."
++                + " If there is no readable subtitle text, output {\"source\":\"\",\"translation\":\"\"}.";
++        String content = chat(system, "Extract the subtitle text and translate it.", jpeg, "image/jpeg");
++        JsonObject object = extractObject(content);
++        String source = object == null ? "" : safeString(object, "source");
++        String translation = object == null ? "" : safeString(object, "translation");
++        return new String[]{source, translation};
++    }
++
++    /* ---------------- 协议分发 ---------------- */
++
++    private static String chat(String system, String userText, byte[] media, String mediaMime) throws IOException {
++        if (AiConfig.isGemini()) return geminiGenerate(AiConfig.getModel(), system, userText, media, mediaMime);
++        return openAiChat(AiConfig.getModel(), system, userText, media, mediaMime);
++    }
++
++    private static String openAiChat(String model, String system, String userText, byte[] media, String mediaMime) throws IOException {
++        JsonObject body = new JsonObject();
++        body.addProperty("model", model);
++        JsonArray messages = new JsonArray();
++        if (system != null && !system.isEmpty()) {
++            JsonObject sys = new JsonObject();
++            sys.addProperty("role", "system");
++            sys.addProperty("content", system);
++            messages.add(sys);
++        }
++        JsonObject user = new JsonObject();
++        user.addProperty("role", "user");
++        if (media == null) {
++            user.addProperty("content", userText);
++        } else {
++            JsonArray parts = new JsonArray();
++            JsonObject textPart = new JsonObject();
++            textPart.addProperty("type", "text");
++            textPart.addProperty("text", userText);
++            parts.add(textPart);
++            JsonObject imagePart = new JsonObject();
++            imagePart.addProperty("type", "image_url");
++            JsonObject imageUrl = new JsonObject();
++            imageUrl.addProperty("url", "data:" + mediaMime + ";base64," + Base64.encodeToString(media, Base64.NO_WRAP));
++            imagePart.add("image_url", imageUrl);
++            parts.add(imagePart);
++            user.add("content", parts);
++        }
++        messages.add(user);
++        body.add("messages", messages);
++
++        Request request = new Request.Builder()
++                .url(AiConfig.getBaseUrl() + "/chat/completions")
++                .header("Authorization", "Bearer " + AiConfig.getApiKey())
++                .post(RequestBody.create(JSON, body.toString()))
++                .build();
++        JsonObject root = executeJson(request);
++        JsonArray choices = root.getAsJsonArray("choices");
++        if (choices == null || choices.size() == 0) throw new IOException("Empty chat response");
++        JsonObject message = choices.get(0).getAsJsonObject().getAsJsonObject("message");
++        if (message == null) throw new IOException("Empty chat message");
++        return contentToText(message.get("content"));
++    }
++
++    private static String openAiTranscribe(byte[] wav, String model) throws IOException {
++        MultipartBody body = new MultipartBody.Builder()
++                .setType(MultipartBody.FORM)
++                .addFormDataPart("file", "audio.wav", RequestBody.create(WAV, wav))
++                .addFormDataPart("model", model)
++                .addFormDataPart("response_format", "json")
++                .build();
++        Request request = new Request.Builder()
++                .url(AiConfig.getBaseUrl() + "/audio/transcriptions")
++                .header("Authorization", "Bearer " + AiConfig.getApiKey())
++                .post(body)
++                .build();
++        JsonObject root = executeJson(request);
++        return safeString(root, "text");
++    }
++
++    private static String geminiGenerate(String model, String system, String userText, byte[] media, String mediaMime) throws IOException {
++        JsonObject body = new JsonObject();
++        if (system != null && !system.isEmpty()) {
++            JsonObject instruction = new JsonObject();
++            JsonArray parts = new JsonArray();
++            JsonObject part = new JsonObject();
++            part.addProperty("text", system);
++            parts.add(part);
++            instruction.add("parts", parts);
++            body.add("systemInstruction", instruction);
++        }
++        JsonObject content = new JsonObject();
++        content.addProperty("role", "user");
++        JsonArray parts = new JsonArray();
++        if (userText != null && !userText.isEmpty()) {
++            JsonObject text = new JsonObject();
++            text.addProperty("text", userText);
++            parts.add(text);
++        }
++        if (media != null) {
++            JsonObject inline = new JsonObject();
++            inline.addProperty("mime_type", mediaMime);
++            inline.addProperty("data", Base64.encodeToString(media, Base64.NO_WRAP));
++            JsonObject part = new JsonObject();
++            part.add("inline_data", inline);
++            parts.add(part);
++        }
++        content.add("parts", parts);
++        JsonArray contents = new JsonArray();
++        contents.add(content);
++        body.add("contents", contents);
++
++        HttpUrl url = HttpUrl.parse(AiConfig.getBaseUrl() + "/models/" + model + ":generateContent");
++        if (url == null) throw new IOException("Invalid base URL");
++        String endpoint = url.newBuilder().addQueryParameter("key", AiConfig.getApiKey()).build().toString();
++        Request request = new Request.Builder().url(endpoint).post(RequestBody.create(JSON, body.toString())).build();
++        JsonObject root = executeJson(request);
++        JsonArray candidates = root.getAsJsonArray("candidates");
++        if (candidates == null || candidates.size() == 0) {
++            JsonObject feedback = root.getAsJsonObject("promptFeedback");
++            String reason = feedback == null ? "" : safeString(feedback, "blockReason");
++            throw new IOException(reason.isEmpty() ? "Empty Gemini response" : "Gemini blocked: " + reason);
++        }
++        JsonObject candidate = candidates.get(0).getAsJsonObject();
++        JsonObject contentNode = candidate.getAsJsonObject("content");
++        if (contentNode == null) return "";
++        JsonArray responseParts = contentNode.getAsJsonArray("parts");
++        if (responseParts == null) return "";
++        StringBuilder builder = new StringBuilder();
++        for (JsonElement element : responseParts) {
++            if (!element.isJsonObject()) continue;
++            JsonObject part = element.getAsJsonObject();
++            if (part.has("text") && !part.get("text").isJsonNull()) builder.append(part.get("text").getAsString());
++        }
++        return builder.toString();
++    }
++
++    /* ---------------- 解析与工具 ---------------- */
++
++    private static JsonObject executeJson(Request request) throws IOException {
++        try (Response response = CLIENT.newCall(request).execute()) {
++            String text = response.body() == null ? "" : response.body().string();
++            if (!response.isSuccessful()) throw new IOException(readError(response.code(), text));
++            if (text.isEmpty()) throw new IOException("Empty response");
++            JsonElement element = JsonParser.parseString(text);
++            if (!element.isJsonObject()) throw new IOException("Unexpected response");
++            return element.getAsJsonObject();
++        }
++    }
++
++    private static String readError(int code, String text) {
++        String message = text;
++        try {
++            JsonElement element = JsonParser.parseString(text);
++            if (element.isJsonObject()) {
++                JsonObject root = element.getAsJsonObject();
++                if (root.has("error")) {
++                    JsonElement error = root.get("error");
++                    if (error.isJsonObject()) {
++                        String m = safeString(error.getAsJsonObject(), "message");
++                        if (!m.isEmpty()) message = m;
++                    } else if (error.isJsonPrimitive()) {
++                        message = error.getAsString();
++                    }
++                } else {
++                    String m = safeString(root, "message");
++                    if (!m.isEmpty()) message = m;
++                }
++            }
++        } catch (Exception ignored) {
++        }
++        if (message.length() > 240) message = message.substring(0, 240) + "…";
++        return "HTTP " + code + ": " + message;
++    }
++
++    private static String contentToText(JsonElement content) {
++        if (content == null || content.isJsonNull()) return "";
++        if (content.isJsonPrimitive()) return content.getAsString();
++        if (content.isJsonArray()) {
++            StringBuilder builder = new StringBuilder();
++            for (JsonElement item : content.getAsJsonArray()) {
++                if (item.isJsonObject()) {
++                    JsonObject object = item.getAsJsonObject();
++                    if (object.has("text") && object.get("text").isJsonPrimitive()) builder.append(object.get("text").getAsString());
++                } else if (item.isJsonPrimitive()) {
++                    builder.append(item.getAsString());
++                }
++            }
++            return builder.toString();
++        }
++        return content.toString();
++    }
++
++    private static List<String> parseStringArray(String content) throws IOException {
++        String text = stripFences(content);
++        int start = text.indexOf('[');
++        int end = text.lastIndexOf(']');
++        if (start < 0 || end <= start) throw new IOException("Invalid batch translation response");
++        try {
++            JsonElement element = JsonParser.parseString(text.substring(start, end + 1));
++            if (!element.isJsonArray()) throw new IOException("Invalid batch translation response");
++            List<String> result = new ArrayList<>();
++            for (JsonElement item : element.getAsJsonArray()) result.add(item == null || item.isJsonNull() ? "" : item.isJsonPrimitive() ? item.getAsString() : item.toString());
++            return result;
++        } catch (IOException e) {
++            throw e;
++        } catch (Exception e) {
++            throw new IOException("Invalid batch translation response");
++        }
++    }
++
++    private static JsonObject extractObject(String content) {
++        String text = stripFences(content);
++        int start = text.indexOf('{');
++        int end = text.lastIndexOf('}');
++        if (start < 0 || end <= start) return null;
++        try {
++            JsonElement element = JsonParser.parseString(text.substring(start, end + 1));
++            return element.isJsonObject() ? element.getAsJsonObject() : null;
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static String stripFences(String content) {
++        if (content == null) return "";
++        String text = content.trim();
++        if (text.startsWith("```")) {
++            int first = text.indexOf('\n');
++            int last = text.lastIndexOf("```");
++            if (first > 0 && last > first) text = text.substring(first + 1, last).trim();
++        }
++        return text;
++    }
++
++    private static String cleanText(String text) {
++        if (text == null) return "";
++        String value = text.trim();
++        if (value.equalsIgnoreCase("null") || value.equalsIgnoreCase("\"\"")) return "";
++        return value;
++    }
++
++    private static String safeString(JsonObject object, String key) {
++        try {
++            JsonElement element = object.get(key);
++            if (element == null || element.isJsonNull()) return "";
++            return element.isJsonPrimitive() ? element.getAsString() : element.toString();
++        } catch (Exception e) {
++            return "";
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/AiAudioTranslator.java b/app/src/main/java/com/fongmi/android/tv/player/AiAudioTranslator.java
+new file mode 100644
+index 0000000..e855092
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/AiAudioTranslator.java
+@@ -0,0 +1,216 @@
++package com.fongmi.android.tv.player;
++
++import android.os.SystemClock;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.api.AiClient;
++import com.fongmi.android.tv.player.exo.PcmTapAudioProcessor;
++import com.fongmi.android.tv.utils.AiConfig;
++
++import java.io.ByteArrayOutputStream;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++/**
++ * 0018: 手机端 AI 音轨翻译。
++ *
++ * 通过 PcmTapAudioProcessor 从 EXO 音频管线拿到播放中的 16-bit PCM，按固定时长分段，降混为 16k 单声道 WAV 后
++ * 上传到语音识别接口（OpenAI /audio/transcriptions 或 Gemini generateContent），再翻译成目标语言，以浮层形式显示。
++ */
++public final class AiAudioTranslator implements PcmTapAudioProcessor.Listener {
++
++    public interface Callback {
++
++        void onTranscript(String translated);
++
++        void onError(String message);
++    }
++
++    private static final int WINDOW_MS = 4000;
++    private static final long ERROR_INTERVAL_MS = 15000;
++    private static final AiAudioTranslator INSTANCE = new AiAudioTranslator();
++
++    private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
++    private final ExecutorService executor = Executors.newSingleThreadExecutor();
++    private final AtomicBoolean busy = new AtomicBoolean(false);
++
++    private volatile Callback callback;
++    private volatile boolean running;
++    private volatile int generation;
++    private long lastErrorAt;
++    private int sampleRate;
++    private int channelCount;
++
++    private AiAudioTranslator() {
++    }
++
++    public static AiAudioTranslator get() {
++        return INSTANCE;
++    }
++
++    public boolean isRunning() {
++        return running;
++    }
++
++    public void start(Callback callback) {
++        this.callback = callback;
++        this.running = true;
++        this.generation++;
++        reset();
++        PcmTapAudioProcessor.get().setListener(this);
++    }
++
++    public void stop() {
++        this.running = false;
++        this.callback = null;
++        this.generation++;
++        PcmTapAudioProcessor.get().setListener(null);
++        reset();
++    }
++
++    public void reset() {
++        synchronized (buffer) {
++            buffer.reset();
++            sampleRate = 0;
++            channelCount = 0;
++        }
++    }
++
++    @Override
++    public void onPcm(byte[] pcm, int sampleRate, int channelCount) {
++        if (!running || pcm == null || pcm.length == 0) return;
++        if (sampleRate <= 0 || channelCount <= 0) return;
++        if (busy.get()) return;
++        byte[] window = null;
++        synchronized (buffer) {
++            if (this.sampleRate != sampleRate || this.channelCount != channelCount) {
++                buffer.reset();
++                this.sampleRate = sampleRate;
++                this.channelCount = channelCount;
++            }
++            buffer.write(pcm, 0, pcm.length);
++            long bytesPerMs = Math.max(1L, (long) sampleRate * channelCount * 2L / 1000L);
++            int maxBytes = (int) Math.min(Integer.MAX_VALUE - 8, bytesPerMs * WINDOW_MS);
++            if (buffer.size() >= maxBytes) {
++                window = buffer.toByteArray();
++                buffer.reset();
++            }
++        }
++        if (window != null && busy.compareAndSet(false, true)) submit(window, sampleRate, channelCount, generation);
++    }
++
++    private void submit(final byte[] pcm, final int rate, final int channels, final int gen) {
++        executor.execute(() -> {
++            try {
++                if (!running || gen != generation) return;
++                byte[] wav = toWav16kMono(pcm, rate, channels);
++                if (wav == null) return;
++                String result = AiClient.transcribe(wav, AiConfig.getTargetLangName());
++                if (result == null) return;
++                String text = result.trim();
++                if (text.isEmpty()) return;
++                Callback target = callback;
++                if (target != null && running && gen == generation) App.post(() -> {
++                    if (running && gen == generation && callback != null) callback.onTranscript(text);
++                });
++            } catch (Exception e) {
++                long now = SystemClock.elapsedRealtime();
++                if (now - lastErrorAt < ERROR_INTERVAL_MS) return;
++                lastErrorAt = now;
++                String message = e.getMessage() == null ? e.toString() : e.getMessage();
++                Callback target = callback;
++                if (target != null && running && gen == generation) App.post(() -> {
++                    if (running && gen == generation && callback != null) callback.onError(message);
++                });
++            } finally {
++                busy.set(false);
++            }
++        });
++    }
++
++    /**
++     * 将任意采样率/声道数的 16-bit PCM 降混为 16kHz 单声道并封装成 WAV 字节。
++     */
++    static byte[] toWav16kMono(byte[] pcm, int rate, int channels) {
++        if (pcm == null || rate <= 0 || channels <= 0) return null;
++        int frameSize = channels * 2;
++        int frames = pcm.length / frameSize;
++        if (frames <= 0) return null;
++        final int targetRate = 16000;
++        int[] mono = new int[frames];
++        for (int i = 0; i < frames; i++) {
++            int sum = 0;
++            int base = i * frameSize;
++            for (int c = 0; c < channels; c++) {
++                int index = base + c * 2;
++                int low = pcm[index] & 0xFF;
++                int high = pcm[index + 1];
++                sum += (short) ((high << 8) | low);
++            }
++            mono[i] = sum / channels;
++        }
++        // 静音/极低音量片段直接丢弃，避免无意义上传以及模型对静音产生幻觉文本
++        long energy = 0;
++        for (int i = 0; i < frames; i++) energy += Math.abs(mono[i]);
++        if (energy / Math.max(1, frames) < 150) return null;
++        int outFrames = (int) Math.max(1L, Math.round(frames * (double) targetRate / rate));
++        byte[] data = new byte[outFrames * 2];
++        for (int i = 0; i < outFrames; i++) {
++            double position = i * (double) rate / targetRate;
++            int index = (int) position;
++            if (index >= frames - 1) {
++                writeSample(data, i, mono[frames - 1]);
++                continue;
++            }
++            double fraction = position - index;
++            int value = (int) Math.round(mono[index] * (1 - fraction) + mono[index + 1] * fraction);
++            writeSample(data, i, value);
++        }
++        return buildWav(data, targetRate, 1);
++    }
++
++    private static void writeSample(byte[] data, int frame, int value) {
++        if (value > 32767) value = 32767;
++        if (value < -32768) value = -32768;
++        data[frame * 2] = (byte) (value & 0xFF);
++        data[frame * 2 + 1] = (byte) ((value >> 8) & 0xFF);
++    }
++
++    private static byte[] buildWav(byte[] data, int rate, int channels) {
++        int byteRate = rate * channels * 2;
++        int dataLength = data.length;
++        byte[] wav = new byte[44 + dataLength];
++        writeAscii(wav, 0, "RIFF");
++        writeInt(wav, 4, 36 + dataLength);
++        writeAscii(wav, 8, "WAVE");
++        writeAscii(wav, 12, "fmt ");
++        writeInt(wav, 16, 16);
++        writeShort(wav, 20, 1);
++        writeShort(wav, 22, channels);
++        writeInt(wav, 24, rate);
++        writeInt(wav, 28, byteRate);
++        writeShort(wav, 32, channels * 2);
++        writeShort(wav, 34, 16);
++        writeAscii(wav, 36, "data");
++        writeInt(wav, 40, dataLength);
++        System.arraycopy(data, 0, wav, 44, dataLength);
++        return wav;
++    }
++
++    private static void writeAscii(byte[] target, int offset, String text) {
++        for (int i = 0; i < text.length(); i++) target[offset + i] = (byte) text.charAt(i);
++    }
++
++    private static void writeInt(byte[] target, int offset, int value) {
++        target[offset] = (byte) (value & 0xFF);
++        target[offset + 1] = (byte) ((value >> 8) & 0xFF);
++        target[offset + 2] = (byte) ((value >> 16) & 0xFF);
++        target[offset + 3] = (byte) ((value >> 24) & 0xFF);
++    }
++
++    private static void writeShort(byte[] target, int offset, int value) {
++        target[offset] = (byte) (value & 0xFF);
++        target[offset + 1] = (byte) ((value >> 8) & 0xFF);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/AiOcr.java b/app/src/main/java/com/fongmi/android/tv/player/AiOcr.java
+new file mode 100644
+index 0000000..d71435f
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/AiOcr.java
+@@ -0,0 +1,94 @@
++package com.fongmi.android.tv.player;
++
++import android.graphics.Bitmap;
++import android.media.MediaMetadataRetriever;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.api.AiClient;
++import com.fongmi.android.tv.utils.AiConfig;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ * 0018: 手机端字幕 OCR（硬字幕识别 + 翻译）。
++ *
++ * 用 MediaMetadataRetriever 取当前播放位置的一帧画面，压缩成 JPEG 后交给多模态模型识别画面中的字幕文本并翻译。
++ */
++public final class AiOcr {
++
++    public interface Callback {
++
++        void onResult(String source, String translation);
++
++        void onEmpty();
++
++        void onError(String message);
++    }
++
++    private static final int MAX_WIDTH = 1280;
++
++    private AiOcr() {
++    }
++
++    public static void recognize(final String url, final Map<String, String> headers, final long positionMs, final Callback callback) {
++        App.execute(() -> {
++            try {
++                byte[] jpeg = capture(url, headers, positionMs);
++                if (jpeg == null || jpeg.length == 0) {
++                    App.post(() -> callback.onError("Frame capture failed"));
++                    return;
++                }
++                String[] result = AiClient.ocrTranslate(jpeg, AiConfig.getTargetLangName());
++                final String source = result != null && result.length > 0 && result[0] != null ? result[0].trim() : "";
++                final String translation = result != null && result.length > 1 && result[1] != null ? result[1].trim() : "";
++                if (source.isEmpty() && translation.isEmpty()) App.post(callback::onEmpty);
++                else App.post(() -> callback.onResult(source, translation));
++            } catch (Exception e) {
++                final String message = e.getMessage() == null ? e.toString() : e.getMessage();
++                App.post(() -> callback.onError(message));
++            }
++        });
++    }
++
++    private static byte[] capture(String url, Map<String, String> headers, long positionMs) throws IOException {
++        if (url == null || url.isEmpty()) return null;
++        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
++        Bitmap frame = null;
++        Bitmap scaled = null;
++        try {
++            if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("content://")) {
++                Map<String, String> map = headers == null ? new HashMap<>() : headers;
++                retriever.setDataSource(url, map);
++            } else {
++                String path = url.startsWith("file://") ? url.substring(7) : url;
++                retriever.setDataSource(path);
++            }
++            frame = retriever.getFrameAtTime(Math.max(0, positionMs) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
++            if (frame == null) frame = retriever.getFrameAtTime(Math.max(0, positionMs) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
++            if (frame == null) return null;
++            int width = frame.getWidth();
++            int height = frame.getHeight();
++            if (width <= 0 || height <= 0) return null;
++            if (width > MAX_WIDTH) {
++                int targetHeight = Math.max(1, height * MAX_WIDTH / width);
++                scaled = Bitmap.createScaledBitmap(frame, MAX_WIDTH, targetHeight, true);
++            }
++            Bitmap target = scaled != null ? scaled : frame;
++            ByteArrayOutputStream output = new ByteArrayOutputStream();
++            if (!target.compress(Bitmap.CompressFormat.JPEG, 82, output)) return null;
++            return output.toByteArray();
++        } catch (RuntimeException e) {
++            throw new IOException("Frame capture failed: " + e.getMessage());
++        } finally {
++            if (scaled != null && scaled != frame) scaled.recycle();
++            if (frame != null) frame.recycle();
++            try {
++                retriever.release();
++            } catch (Exception ignored) {
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/AiSubtitleManager.java b/app/src/main/java/com/fongmi/android/tv/player/AiSubtitleManager.java
+new file mode 100644
+index 0000000..4d6988c
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/AiSubtitleManager.java
+@@ -0,0 +1,244 @@
++package com.fongmi.android.tv.player;
++
++import androidx.media3.common.C;
++import androidx.media3.common.Format;
++import androidx.media3.common.text.Cue;
++import androidx.media3.common.util.Consumer;
++import androidx.media3.extractor.text.CuesWithTiming;
++import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
++import androidx.media3.extractor.text.SubtitleParser;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.api.AiClient;
++import com.fongmi.android.tv.bean.Sub;
++import com.fongmi.android.tv.player.exo.ExoUtil;
++import com.fongmi.android.tv.utils.AiConfig;
++import com.github.catvod.utils.Path;
++import com.github.catvod.utils.Util;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++import okhttp3.OkHttpClient;
++import okhttp3.Request;
++import okhttp3.Response;
++import okhttp3.ResponseBody;
++
++/**
++ * 0018: 手机端 AI 字幕翻译。
++ *
++ * 流程：读取当前外挂字幕 → 用 media3 解析出每条字幕的时间与文本 → 分批调用 AI 翻译 → 生成译文 SRT 缓存文件 →
++ * 交给 ExoPlayer 作为普通外挂字幕加载（偏移量、字号、样式等既有逻辑全部复用）。
++ */
++public final class AiSubtitleManager {
++
++    public interface Callback {
++
++        void onProgress(int done, int total);
++
++        void onSuccess(Sub sub);
++
++        void onError(String message);
++    }
++
++    private static final OkHttpClient CLIENT = new OkHttpClient();
++    private static final int BATCH_SIZE = 24;
++    private static final int MAX_BATCHES = 400;
++
++    private AiSubtitleManager() {
++    }
++
++    public static void translate(final Sub source, final Callback callback) {
++        App.execute(() -> {
++            try {
++                Sub result = doTranslate(source, callback);
++                App.post(() -> callback.onSuccess(result));
++            } catch (Exception e) {
++                String message = e.getMessage() == null ? e.toString() : e.getMessage();
++                App.post(() -> callback.onError(message));
++            }
++        });
++    }
++
++    private static Sub doTranslate(Sub source, Callback callback) throws IOException {
++        File dir = Path.cache("ai");
++        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) throw new IOException("Cannot create cache dir");
++        String key = source.getUrl() + "|" + source.getFormat() + "|" + AiConfig.getProvider() + "|" + AiConfig.getModel() + "|" + AiConfig.getTargetLang();
++        File output = new File(dir, "sub_" + Util.md5(key) + ".srt");
++        if (output.exists() && output.length() > 0) return Sub.from(output.getAbsolutePath());
++
++        byte[] data = load(source);
++        if (data.length == 0) throw new IOException("Empty subtitle file");
++        List<Entry> entries = parse(source, data);
++        if (entries.isEmpty()) throw new IOException("No subtitle cue parsed");
++
++        int total = entries.size();
++        List<String> lines = new ArrayList<>(total);
++        for (Entry entry : entries) lines.add(entry.text);
++
++        List<String> translated = new ArrayList<>(total);
++        String targetName = AiConfig.getTargetLangName();
++        int done = 0;
++        for (int start = 0; start < total; start += BATCH_SIZE) {
++            int end = Math.min(start + BATCH_SIZE, total);
++            List<String> batch = new ArrayList<>(lines.subList(start, end));
++            List<String> result = translateBatch(batch, targetName);
++            translated.addAll(result);
++            done = end;
++            final int progressDone = done;
++            App.post(() -> callback.onProgress(progressDone, total));
++        }
++
++        fillDurations(entries);
++        String srt = buildSrt(entries, translated);
++        write(output, srt);
++        return Sub.from(output.getAbsolutePath());
++    }
++
++    private static List<String> translateBatch(List<String> batch, String targetName) throws IOException {
++        try {
++            return AiClient.translateLines(batch, targetName);
++        } catch (IOException e) {
++            if (batch.size() <= 1) throw e;
++            int mid = batch.size() / 2;
++            List<String> result = new ArrayList<>();
++            result.addAll(translateBatch(new ArrayList<>(batch.subList(0, mid)), targetName));
++            result.addAll(translateBatch(new ArrayList<>(batch.subList(mid, batch.size())), targetName));
++            return result;
++        }
++    }
++
++    private static byte[] load(Sub sub) throws IOException {
++        String url = sub.getUrl();
++        if (url.startsWith("http://") || url.startsWith("https://")) {
++            Request.Builder builder = new Request.Builder().url(url);
++            String ua = Setting.getUa();
++            if (ua != null && !ua.isEmpty()) builder.header("User-Agent", ua);
++            try (Response response = CLIENT.newCall(builder.build()).execute()) {
++                if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
++                ResponseBody body = response.body();
++                if (body == null) throw new IOException("Empty subtitle response");
++                return body.bytes();
++            }
++        }
++        String path = url.startsWith("file://") ? url.substring(7) : url;
++        File file = new File(path);
++        if (!file.exists()) file = Path.local(url);
++        if (!file.exists()) throw new IOException("Subtitle file not found");
++        try (FileInputStream input = new FileInputStream(file)) {
++            ByteArrayOutputStream output = new ByteArrayOutputStream();
++            byte[] buffer = new byte[8192];
++            int count;
++            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
++            return output.toByteArray();
++        }
++    }
++
++    private static List<Entry> parse(Sub sub, byte[] data) throws IOException {
++        String mime = sub.getFormat();
++        if (mime == null || mime.isEmpty() || !mime.contains("/")) {
++            String name = sub.getName().isEmpty() ? sub.getUrl() : sub.getName();
++            mime = ExoUtil.getMimeType(name);
++        }
++        Format format = new Format.Builder().setSampleMimeType(mime).setLanguage(sub.getLang()).build();
++        DefaultSubtitleParserFactory factory = new DefaultSubtitleParserFactory();
++        if (!factory.supportsFormat(format)) throw new IOException("Unsupported subtitle format: " + mime);
++        final List<Entry> entries = new ArrayList<>();
++        try {
++            factory.create(format).parse(data, 0, data.length, SubtitleParser.OutputOptions.allCues(), new Consumer<CuesWithTiming>() {
++                @Override
++                public void accept(CuesWithTiming cues) {
++                    if (cues == null || cues.cues == null) return;
++                    long startUs = cues.startTimeUs;
++                    if (startUs == C.TIME_UNSET || startUs < 0) return;
++                    StringBuilder text = new StringBuilder();
++                    for (Cue cue : cues.cues) {
++                        if (cue == null || cue.text == null) continue;
++                        String line = cleanCue(cue.text.toString());
++                        if (line.isEmpty()) continue;
++                        if (text.length() > 0) text.append(' ');
++                        text.append(line);
++                    }
++                    if (text.length() == 0) return;
++                    long startMs = startUs / 1000;
++                    long durationMs = cues.durationUs > 0 ? cues.durationUs / 1000 : -1;
++                    entries.add(new Entry(startMs, durationMs, text.toString()));
++                }
++            });
++        } catch (RuntimeException e) {
++            throw new IOException("Parse subtitle failed: " + e.getMessage());
++        }
++        if (entries.size() > BATCH_SIZE * MAX_BATCHES) throw new IOException("Subtitle has too many lines");
++        return entries;
++    }
++
++    private static String cleanCue(String raw) {
++        String text = raw.replaceAll("\\{[^}]*}", "").replaceAll("<[^>]+>", "");
++        text = text.replace('\r', ' ').replace('\n', ' ').replace('\u00a0', ' ');
++        return text.trim().replaceAll("\\s+", " ");
++    }
++
++    private static void fillDurations(List<Entry> entries) {
++        for (int i = 0; i < entries.size(); i++) {
++            Entry entry = entries.get(i);
++            long next = i + 1 < entries.size() ? entries.get(i + 1).startMs : -1;
++            if (entry.durationMs <= 0) {
++                entry.durationMs = next > entry.startMs ? Math.min(next - entry.startMs, 7000) : 3000;
++            }
++            if (entry.durationMs < 300) entry.durationMs = 300;
++            if (next > entry.startMs && entry.startMs + entry.durationMs > next) entry.durationMs = Math.max(300, next - entry.startMs);
++        }
++    }
++
++    private static String buildSrt(List<Entry> entries, List<String> translated) {
++        StringBuilder builder = new StringBuilder();
++        for (int i = 0; i < entries.size(); i++) {
++            Entry entry = entries.get(i);
++            String text = i < translated.size() ? translated.get(i) : entry.text;
++            if (text == null || text.trim().isEmpty()) text = entry.text;
++            builder.append(i + 1).append('\n');
++            builder.append(time(entry.startMs)).append(" --> ").append(time(entry.startMs + entry.durationMs)).append('\n');
++            builder.append(text.trim()).append("\n\n");
++        }
++        return builder.toString();
++    }
++
++    private static void write(File file, String content) throws IOException {
++        try (FileOutputStream output = new FileOutputStream(file)) {
++            output.write(content.getBytes(StandardCharsets.UTF_8));
++            output.flush();
++        }
++    }
++
++    private static String time(long ms) {
++        if (ms < 0) ms = 0;
++        long hour = ms / 3600000;
++        ms %= 3600000;
++        long minute = ms / 60000;
++        ms %= 60000;
++        long second = ms / 1000;
++        ms %= 1000;
++        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hour, minute, second, ms);
++    }
++
++    private static final class Entry {
++
++        final long startMs;
++        long durationMs;
++        final String text;
++
++        Entry(long startMs, long durationMs, String text) {
++            this.startMs = startMs;
++            this.durationMs = durationMs;
++            this.text = text;
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index 2a2897d..65d0530 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -220,6 +220,11 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+         setMediaSource();
+     }
+ 
++    // 0018: 读取当前选中的外挂字幕（手机端 AI 字幕翻译据此判断当前字幕来源）
++    public Sub getSub() {
++        return sub;
++    }
++
+     public void refreshSubtitle() {
+         if (!isExo() || exoPlayer == null || isEmpty()) return;
+         setPosition(getPosition());
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java b/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
+index f514970..013cb24 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java
+@@ -4,11 +4,13 @@ import android.content.Context;
+ import android.os.Handler;
+ 
+ import androidx.annotation.NonNull;
++import androidx.media3.common.audio.AudioProcessor;
+ import androidx.media3.common.util.Log;
+ import androidx.media3.exoplayer.DefaultRenderersFactory;
+ import androidx.media3.exoplayer.Renderer;
+ import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+ import androidx.media3.exoplayer.audio.AudioSink;
++import androidx.media3.exoplayer.audio.DefaultAudioSink;
+ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+ import androidx.media3.exoplayer.video.VideoRendererEventListener;
+ 
+@@ -29,6 +31,16 @@ public class NextRenderersFactory extends DefaultRenderersFactory {
+         setExtensionRendererMode(Players.isHard(decode) ? EXTENSION_RENDERER_MODE_ON : EXTENSION_RENDERER_MODE_PREFER);
+     }
+ 
++    // 0018: 与父类默认 AudioSink 配置一致，只额外挂载透传的 PCM 采样处理器（手机端 AI 音轨翻译取流用）。
++    @Override
++    protected AudioSink buildAudioSink(@NonNull Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
++        return new DefaultAudioSink.Builder(context)
++                .setEnableFloatOutput(enableFloatOutput)
++                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
++                .setAudioProcessors(new AudioProcessor[]{PcmTapAudioProcessor.get()})
++                .build();
++    }
++
+     @Override
+     protected void buildAudioRenderers(@NonNull Context context, int extensionRendererMode, @NonNull MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, @NonNull AudioSink audioSink, @NonNull Handler eventHandler, @NonNull AudioRendererEventListener eventListener, @NonNull ArrayList<Renderer> out) {
+         super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/PcmTapAudioProcessor.java b/app/src/main/java/com/fongmi/android/tv/player/exo/PcmTapAudioProcessor.java
+new file mode 100644
+index 0000000..3b96d58
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/PcmTapAudioProcessor.java
+@@ -0,0 +1,57 @@
++package com.fongmi.android.tv.player.exo;
++
++import androidx.media3.common.C;
++import androidx.media3.common.audio.BaseAudioProcessor;
++
++import java.nio.ByteBuffer;
++
++/**
++ * 0018: 音频 PCM 采样处理器（手机端 AI 音轨翻译取流用）。
++ *
++ * 位于 media3 默认音频管线中 ToInt16/声道映射/裁剪之后、Sonic 变速之前：
++ * 把 16-bit PCM 的副本交给监听器，原数据原样透传，不改变任何播放行为；
++ * 没有监听器时只多一次内存拷贝。
++ */
++public final class PcmTapAudioProcessor extends BaseAudioProcessor {
++
++    public interface Listener {
++
++        void onPcm(byte[] pcm, int sampleRate, int channelCount);
++    }
++
++    private static final PcmTapAudioProcessor INSTANCE = new PcmTapAudioProcessor();
++
++    private volatile Listener listener;
++
++    private PcmTapAudioProcessor() {
++    }
++
++    public static PcmTapAudioProcessor get() {
++        return INSTANCE;
++    }
++
++    public void setListener(Listener listener) {
++        this.listener = listener;
++    }
++
++    @Override
++    protected AudioFormat onConfigure(AudioFormat inputAudioFormat) throws UnhandledAudioFormatException {
++        // 只接管 16-bit PCM；float 输出等其它格式直接透传（处理器保持非激活）。
++        return inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ? inputAudioFormat : AudioFormat.NOT_SET;
++    }
++
++    @Override
++    public void queueInput(ByteBuffer input) {
++        int size = input.remaining();
++        if (size <= 0) return;
++        Listener target = listener;
++        if (target != null && inputAudioFormat != null) {
++            byte[] copy = new byte[size];
++            input.duplicate().get(copy);
++            target.onPcm(copy, inputAudioFormat.sampleRate, inputAudioFormat.channelCount);
++        }
++        ByteBuffer output = replaceOutputBuffer(size);
++        output.put(input);
++        output.flip();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
+index 3d193dc..ee238fe 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/TrackDialog.java
+@@ -75,8 +75,9 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+ 
+     public void show(FragmentActivity activity) {
+         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof BottomSheetDialogFragment) return;
+-        show(activity.getSupportFragmentManager(), null);
++        // 0018: 先记录 listener，initView 才能据此决定手机端字幕工具按钮的显隐与状态
+         this.listener = (Listener) activity;
++        show(activity.getSupportFragmentManager(), null);
+     }
+ 
+     @Override
+@@ -95,6 +96,11 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+         binding.subtitle.setVisibility(type == C.TRACK_TYPE_TEXT ? View.VISIBLE : View.GONE);
+         binding.search.setVisibility(type == C.TRACK_TYPE_TEXT && vod ? View.VISIBLE : View.GONE);
+         binding.offset.setVisibility(type == C.TRACK_TYPE_TEXT && vod ? View.VISIBLE : View.GONE);
++        boolean tools = type == C.TRACK_TYPE_TEXT && listener != null && listener.isSubtitleToolsVisible();
++        binding.translate.setVisibility(tools ? View.VISIBLE : View.GONE);
++        binding.ocr.setVisibility(tools ? View.VISIBLE : View.GONE);
++        binding.translate.setActivated(tools && listener.isSubtitleAiOn());
++        binding.ocr.setActivated(tools && listener.isSubtitleOcrOn());
+         binding.title.setText(ResUtil.getStringArray(R.array.select_track)[type - 1]);
+     }
+ 
+@@ -104,6 +110,20 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+         binding.subtitle.setOnClickListener(this::onSubtitle);
+         binding.search.setOnClickListener(this::onSearch);
+         binding.offset.setOnClickListener(this::onOffset);
++        binding.translate.setOnClickListener(this::onTranslate);
++        binding.ocr.setOnClickListener(this::onOcr);
++    }
++
++    private void onTranslate(View view) {
++        final Listener target = listener;
++        dismiss();
++        if (target != null) App.post(target::onSubtitleAiClick, 150);
++    }
++
++    private void onOcr(View view) {
++        final Listener target = listener;
++        dismiss();
++        if (target != null) App.post(target::onSubtitleOcrClick, 150);
+     }
+ 
+     private void onSearch(View view) {
+@@ -194,6 +214,25 @@ public final class TrackDialog extends BaseDialog implements TrackAdapter.OnClic
+ 
+         default void onOffsetClick() {
+         }
++
++        // 0018: 手机端字幕工具（AI 字幕翻译 / 字幕识别 OCR），电视版不实现即隐藏
++        default boolean isSubtitleToolsVisible() {
++            return false;
++        }
++
++        default boolean isSubtitleAiOn() {
++            return false;
++        }
++
++        default boolean isSubtitleOcrOn() {
++            return false;
++        }
++
++        default void onSubtitleAiClick() {
++        }
++
++        default void onSubtitleOcrClick() {
++        }
+     }
+ 
+     public interface ChooserListener {
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/AiConfig.java b/app/src/main/java/com/fongmi/android/tv/utils/AiConfig.java
+new file mode 100644
+index 0000000..01648b8
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/AiConfig.java
+@@ -0,0 +1,143 @@
++package com.fongmi.android.tv.utils;
++
++import com.fongmi.android.tv.R;
++import com.github.catvod.utils.Prefers;
++
++/**
++ * 0018: 手机端 AI 字幕翻译 / AI 音轨翻译 / 字幕 OCR 的配置存储。
++ *
++ * 支持两种协议：OpenAI 兼容（/chat/completions、/audio/transcriptions）与 Google Gemini（generateContent）。
++ * 配置只保存在本机 SharedPreferences。
++ */
++public final class AiConfig {
++
++    public static final String PROVIDER_OPENAI = "openai";
++    public static final String PROVIDER_GEMINI = "gemini";
++
++    public static final String[] LANGS = {"zh-CN", "zh-TW", "en", "ja", "ko"};
++    private static final String[] LANG_NAMES = {"Simplified Chinese", "Traditional Chinese", "English", "Japanese", "Korean"};
++    private static final int[] LANG_LABELS = {R.string.ai_lang_zh_cn, R.string.ai_lang_zh_tw, R.string.ai_lang_en, R.string.ai_lang_ja, R.string.ai_lang_ko};
++
++    private static final String DEFAULT_OPENAI_URL = "https://api.openai.com/v1";
++    private static final String DEFAULT_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta";
++    private static final String DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
++    private static final String DEFAULT_GEMINI_MODEL = "gemini-2.0-flash";
++    private static final String DEFAULT_OPENAI_AUDIO_MODEL = "whisper-1";
++
++    private static final String KEY_PROVIDER = "ai_provider";
++    private static final String KEY_BASE_URL = "ai_base_url";
++    private static final String KEY_MODEL = "ai_chat_model";
++    private static final String KEY_AUDIO_MODEL = "ai_audio_model";
++    private static final String KEY_KEY = "ai_api_key";
++    private static final String KEY_LANG = "ai_target_lang";
++
++    private AiConfig() {
++    }
++
++    public static String getProvider() {
++        return PROVIDER_GEMINI.equals(Prefers.getString(KEY_PROVIDER, PROVIDER_OPENAI)) ? PROVIDER_GEMINI : PROVIDER_OPENAI;
++    }
++
++    public static void setProvider(String provider) {
++        Prefers.put(KEY_PROVIDER, PROVIDER_GEMINI.equals(provider) ? PROVIDER_GEMINI : PROVIDER_OPENAI);
++    }
++
++    public static boolean isGemini() {
++        return PROVIDER_GEMINI.equals(getProvider());
++    }
++
++    public static boolean isOpenAi() {
++        return PROVIDER_OPENAI.equals(getProvider());
++    }
++
++    /** 用户填写的原始地址（弹窗回显用），为空表示使用默认地址。 */
++    public static String getRawBaseUrl() {
++        return Prefers.getString(KEY_BASE_URL, "").trim();
++    }
++
++    public static void setBaseUrl(String baseUrl) {
++        Prefers.put(KEY_BASE_URL, baseUrl == null ? "" : baseUrl.trim());
++    }
++
++    public static String getBaseUrl() {
++        String url = getRawBaseUrl();
++        if (url.isEmpty()) url = isGemini() ? DEFAULT_GEMINI_URL : DEFAULT_OPENAI_URL;
++        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
++        return url;
++    }
++
++    public static String getRawModel() {
++        return Prefers.getString(KEY_MODEL, "").trim();
++    }
++
++    public static void setModel(String model) {
++        Prefers.put(KEY_MODEL, model == null ? "" : model.trim());
++    }
++
++    public static String getModel() {
++        String model = getRawModel();
++        if (!model.isEmpty()) return model;
++        return isGemini() ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENAI_MODEL;
++    }
++
++    public static String getRawAudioModel() {
++        return Prefers.getString(KEY_AUDIO_MODEL, "").trim();
++    }
++
++    public static void setAudioModel(String model) {
++        Prefers.put(KEY_AUDIO_MODEL, model == null ? "" : model.trim());
++    }
++
++    /**
++     * 音轨识别模型：OpenAI 兼容协议默认 whisper-1；Gemini 走 generateContent，默认沿用文本模型。
++     */
++    public static String getAudioModel() {
++        String model = getRawAudioModel();
++        if (!model.isEmpty()) return model;
++        return isGemini() ? getModel() : DEFAULT_OPENAI_AUDIO_MODEL;
++    }
++
++    public static String getApiKey() {
++        return Prefers.getString(KEY_KEY, "").trim();
++    }
++
++    public static void setApiKey(String key) {
++        Prefers.put(KEY_KEY, key == null ? "" : key.trim());
++    }
++
++    public static boolean isConfigured() {
++        return !getApiKey().isEmpty();
++    }
++
++    public static int getLangIndex() {
++        int index = Prefers.getInt(KEY_LANG, 0);
++        return index < 0 || index >= LANGS.length ? 0 : index;
++    }
++
++    public static void setLangIndex(int index) {
++        Prefers.put(KEY_LANG, Math.max(0, Math.min(index, LANGS.length - 1)));
++    }
++
++    public static String getTargetLang() {
++        return LANGS[getLangIndex()];
++    }
++
++    /** 用于提示词的英文语言名。 */
++    public static String getTargetLangName() {
++        return LANG_NAMES[getLangIndex()];
++    }
++
++    public static int getTargetLangLabel() {
++        return getLangLabel(getLangIndex());
++    }
++
++    public static int getLangLabel(int index) {
++        return LANG_LABELS[Math.max(0, Math.min(index, LANG_LABELS.length - 1))];
++    }
++
++    public static String getSummary() {
++        if (!isConfigured()) return "";
++        String provider = isGemini() ? "Gemini" : "OpenAI";
++        return provider + " · " + getModel();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/FeatureGate.java b/app/src/main/java/com/fongmi/android/tv/utils/FeatureGate.java
+new file mode 100644
+index 0000000..21bb009
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/FeatureGate.java
+@@ -0,0 +1,46 @@
++package com.fongmi.android.tv.utils;
++
++import android.os.Build;
++
++import com.fongmi.android.tv.R;
++
++/**
++ * 0018: 手机端高版本功能门控。
++ *
++ * 电视版（leanback）继续完整保持 Android 4.4 兼容；手机版不再为 Android 4.4 限制新功能，
++ * 依赖较新系统能力的功能在低版本上直接拦截并提示，避免低版本因缺少接口而崩溃。
++ */
++public final class FeatureGate {
++
++    public enum Feature {
++        SUBTITLE_AI(R.string.feature_subtitle_ai, 21, "5.0"),
++        AUDIO_AI(R.string.feature_audio_ai, 21, "5.0"),
++        SUBTITLE_OCR(R.string.feature_subtitle_ocr, 24, "7.0");
++
++        public final int label;
++        public final int minApi;
++        public final String version;
++
++        Feature(int label, int minApi, String version) {
++            this.label = label;
++            this.minApi = minApi;
++            this.version = version;
++        }
++    }
++
++    private FeatureGate() {
++    }
++
++    public static boolean isSupported(Feature feature) {
++        return Build.VERSION.SDK_INT >= feature.minApi;
++    }
++
++    /**
++     * 低版本系统不支持时弹出提示并返回 false；支持时返回 true。
++     */
++    public static boolean check(Feature feature) {
++        if (isSupported(feature)) return true;
++        Notify.show(ResUtil.getString(R.string.feature_need_api, ResUtil.getString(feature.label), feature.version, Build.VERSION.RELEASE));
++        return false;
++    }
++}
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 9df231d..bc60327 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -355,4 +355,52 @@
+     <string name="push_episodes_ok">剧集已推送到电视</string>
+     <string name="push_episodes_fail">剧集推送失败</string>
+     <string name="push_episodes_select_tv">请选择安装了本应用的电视</string>
++
++    <!-- 0018: 手机端 AI 字幕/音轨翻译与字幕识别（高版本功能，按系统版本门控） -->
++    <string name="feature_need_api">%1$s 需要 Android %2$s 及以上系统（当前 Android %3$s）</string>
++    <string name="feature_subtitle_ai">AI 字幕翻译</string>
++    <string name="feature_audio_ai">AI 音轨翻译</string>
++    <string name="feature_subtitle_ocr">字幕识别（OCR）</string>
++    <string name="ai_need_exo">仅 EXO 播放器支持</string>
++    <string name="ai_subtitle_on">AI 字幕翻译已开启</string>
++    <string name="ai_subtitle_off">AI 字幕翻译已关闭</string>
++    <string name="ai_audio_on">AI 音轨翻译已开启（约 6 秒延迟）</string>
++    <string name="ai_audio_off">AI 音轨翻译已关闭</string>
++    <string name="ai_ocr_on">字幕识别已开启</string>
++    <string name="ai_ocr_off">字幕识别已关闭</string>
++    <string name="ai_translating">翻译中…</string>
++    <string name="ai_translate_failed">翻译失败：%s</string>
++    <string name="ai_transcribe_failed">音轨识别失败：%s</string>
++    <string name="ai_setting">AI 翻译与字幕识别</string>
++    <string name="ai_setting_title">AI 翻译与字幕识别</string>
++    <string name="ai_setting_provider">接口协议</string>
++    <string name="ai_provider_openai">OpenAI 兼容</string>
++    <string name="ai_provider_gemini">Google Gemini</string>
++    <string name="ai_setting_base_url">接口地址（留空用默认）</string>
++    <string name="ai_setting_model">文本模型</string>
++    <string name="ai_setting_audio_model">语音识别模型（音轨翻译）</string>
++    <string name="ai_setting_key">API Key</string>
++    <string name="ai_setting_lang">翻译目标语言</string>
++    <string name="ai_setting_note">OpenAI 兼容协议：文本走 /chat/completions，音轨走 /audio/transcriptions（如 whisper-1）；Gemini 走原生 generateContent 接口。API Key 只保存在本机。AI 翻译需要 Android 5.0 及以上，字幕识别需要 Android 7.0 及以上。</string>
++    <string name="ai_setting_save">保存</string>
++    <string name="ai_setting_cancel">取消</string>
++    <string name="ai_setting_test">测试</string>
++    <string name="ai_setting_testing">测试中…</string>
++    <string name="ai_setting_test_ok">测试成功：%s</string>
++    <string name="ai_setting_test_fail">测试失败：%s</string>
++    <string name="ai_setting_key_required">请填写 API Key</string>
++    <string name="ai_setting_saved">AI 设置已保存</string>
++    <string name="ai_lang_zh_cn">简体中文</string>
++    <string name="ai_lang_zh_tw">繁體中文</string>
++    <string name="ai_lang_en">English</string>
++    <string name="ai_lang_ja">日本語</string>
++    <string name="ai_lang_ko">한국어</string>
++    <string name="ai_summary_unconfigured">未配置</string>
++    <string name="ai_summary">%1$s · %2$s</string>
++    <string name="play_track_ai">AI译</string>
++    <string name="play_track_ocr">OCR</string>
++    <string name="play_audio_ai">AI音轨</string>
++    <string name="ai_subtitle_need_sub">请先选择字幕</string>
++    <string name="ai_ocr_failed">字幕识别失败：%s</string>
++    <string name="ai_ocr_no_video">当前没有正在播放的视频</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index c72ccff..16cad0b 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -366,4 +366,52 @@
+     <string name="push_episodes_ok">Episodes pushed to TV</string>
+     <string name="push_episodes_fail">Failed to push episodes</string>
+     <string name="push_episodes_select_tv">Please select a TV with this app installed</string>
++
++    <!-- 0018: mobile AI subtitle/audio translation and subtitle OCR (high-version features, gated by API level) -->
++    <string name="feature_need_api">%1$s requires Android %2$s or newer (current: Android %3$s)</string>
++    <string name="feature_subtitle_ai">AI subtitle translation</string>
++    <string name="feature_audio_ai">AI audio translation</string>
++    <string name="feature_subtitle_ocr">Subtitle OCR</string>
++    <string name="ai_need_exo">Only supported by the EXO player</string>
++    <string name="ai_subtitle_on">AI subtitle translation on</string>
++    <string name="ai_subtitle_off">AI subtitle translation off</string>
++    <string name="ai_audio_on">AI audio translation on (about 6s behind)</string>
++    <string name="ai_audio_off">AI audio translation off</string>
++    <string name="ai_ocr_on">Subtitle OCR on</string>
++    <string name="ai_ocr_off">Subtitle OCR off</string>
++    <string name="ai_translating">Translating…</string>
++    <string name="ai_translate_failed">Translation failed: %s</string>
++    <string name="ai_transcribe_failed">Audio transcription failed: %s</string>
++    <string name="ai_setting">AI translation &amp; subtitle OCR</string>
++    <string name="ai_setting_title">AI translation &amp; subtitle OCR</string>
++    <string name="ai_setting_provider">API protocol</string>
++    <string name="ai_provider_openai">OpenAI compatible</string>
++    <string name="ai_provider_gemini">Google Gemini</string>
++    <string name="ai_setting_base_url">Base URL (empty = default)</string>
++    <string name="ai_setting_model">Text model</string>
++    <string name="ai_setting_audio_model">Speech model (audio translation)</string>
++    <string name="ai_setting_key">API Key</string>
++    <string name="ai_setting_lang">Target language</string>
++    <string name="ai_setting_note">OpenAI compatible: /chat/completions for text and /audio/transcriptions for audio (for example whisper-1). Gemini: native generateContent API. The key is stored only on this device. These features need Android 5.0+; subtitle OCR needs Android 7.0+.</string>
++    <string name="ai_setting_save">Save</string>
++    <string name="ai_setting_cancel">Cancel</string>
++    <string name="ai_setting_test">Test</string>
++    <string name="ai_setting_testing">Testing…</string>
++    <string name="ai_setting_test_ok">Test OK: %s</string>
++    <string name="ai_setting_test_fail">Test failed: %s</string>
++    <string name="ai_setting_key_required">Please enter the API Key</string>
++    <string name="ai_setting_saved">AI settings saved</string>
++    <string name="ai_lang_zh_cn">简体中文</string>
++    <string name="ai_lang_zh_tw">繁體中文</string>
++    <string name="ai_lang_en">English</string>
++    <string name="ai_lang_ja">日本語</string>
++    <string name="ai_lang_ko">한국어</string>
++    <string name="ai_summary_unconfigured">Not configured</string>
++    <string name="ai_summary">%1$s · %2$s</string>
++    <string name="play_track_ai">AI</string>
++    <string name="play_track_ocr">OCR</string>
++    <string name="play_audio_ai">AI audio</string>
++    <string name="ai_subtitle_need_sub">Please select a subtitle first</string>
++    <string name="ai_ocr_failed">Subtitle OCR failed: %s</string>
++    <string name="ai_ocr_no_video">No video is playing</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 24ec2cc..07e0266 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.SystemClock;
+ import android.provider.Settings;
+ import android.text.Html;
+ import android.text.SpannableStringBuilder;
+@@ -67,7 +68,11 @@ import com.fongmi.android.tv.event.ErrorEvent;
+ import com.fongmi.android.tv.event.PlayerEvent;
+ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.model.SiteViewModel;
++import com.fongmi.android.tv.player.AiAudioTranslator;
++import com.fongmi.android.tv.player.AiOcr;
++import com.fongmi.android.tv.player.AiSubtitleManager;
+ import com.fongmi.android.tv.player.IjkUtil;
++import com.fongmi.android.tv.ui.dialog.AiSettingDialog;
+ import com.fongmi.android.tv.ui.dialog.OffsetDialog;
+ import com.fongmi.android.tv.ui.dialog.PlayerDialog;
+ import com.fongmi.android.tv.ui.dialog.SubtitleSearchDialog;
+@@ -98,7 +103,9 @@ import com.fongmi.android.tv.ui.dialog.InfoDialog;
+ import com.fongmi.android.tv.ui.dialog.PushEpisodesDialog;
+ import com.fongmi.android.tv.ui.dialog.ReceiveDialog;
+ import com.fongmi.android.tv.ui.dialog.TrackDialog;
++import com.fongmi.android.tv.utils.AiConfig;
+ import com.fongmi.android.tv.utils.Clock;
++import com.fongmi.android.tv.utils.FeatureGate;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.IDMUtil;
+ import com.fongmi.android.tv.utils.ImgUtil;
+@@ -179,6 +186,18 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     private Clock mClock;
+     private PiP mPiP;
+ 
++    // 0018: 手机端 AI 字幕/音轨翻译与字幕 OCR 状态
++    private final Runnable mAiHide = () -> {
++        if (mBinding != null) mBinding.aiText.setVisibility(View.GONE);
++    };
++    private Sub mAiOriginSub;
++    private Sub mAiTranslatedSub;
++    private boolean mAiSubtitleOn;
++    private boolean mAiOcrRunning;
++    private boolean mAiOcrBusy;
++    private int mAiOcrGen;
++    private long mAiOcrErrorAt;
++
+     public static void push(FragmentActivity activity, String text) {
+         if (FileChooser.isValid(activity, Uri.parse(text))) file(activity, FileChooser.getPathFromUri(activity, Uri.parse(text)));
+         else start(activity, Sniffer.getUrl(text));
+@@ -415,6 +434,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         mBinding.control.action.audio.setOnClickListener(this::onTrack);
+         mBinding.control.action.video.setOnClickListener(this::onTrack);
+         mBinding.control.action.loop.setOnClickListener(view -> onLoop());
++        mBinding.control.action.aiAudio.setOnClickListener(view -> onAiAudio());
+         mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
+         mBinding.control.action.scale.setOnClickListener(view -> onScale());
+         mBinding.control.action.speed.setOnClickListener(view -> onSpeed());
+@@ -458,6 +478,11 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+ 
+     private void setPlayerView() {
+         getIjk().setPlayer(mPlayers.getPlayer());
++        if (AiAudioTranslator.get().isRunning() && !mPlayers.isExo()) {
++            AiAudioTranslator.get().stop();
++            mBinding.control.action.aiAudio.setActivated(false);
++            if (!mAiOcrRunning) App.post(mAiHide);
++        }
+         mBinding.control.action.player.setText(mPlayers.getPlayerText());
+         mBinding.control.action.speed.setEnabled(mPlayers.canAdjustSpeed());
+         mBinding.control.action.speed.setText(mPlayers.setSpeed(mHistory.getSpeed()));
+@@ -473,6 +498,7 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+ 
+     private void setVideoView() {
+         mPlayers.init(getExo(), getIjk());
++        AiAudioTranslator.get().reset();
+         ExoUtil.setSubtitleView(mBinding.exo);
+         IjkUtil.setSubtitleView(mBinding.ijk);
+         if (isPort() && ResUtil.isLand(this)) enterFullscreen();
+@@ -1371,6 +1397,196 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         }).show(this);
+     }
+ 
++    /* ---------------- 0018: 手机端 AI 字幕翻译 / AI 音轨翻译 / 字幕 OCR ---------------- */
++
++    @Override
++    public boolean isSubtitleToolsVisible() {
++        return true;
++    }
++
++    @Override
++    public boolean isSubtitleAiOn() {
++        if (!mAiSubtitleOn || mAiTranslatedSub == null || mPlayers == null) return false;
++        Sub current = mPlayers.getSub();
++        return current != null && current.equals(mAiTranslatedSub);
++    }
++
++    @Override
++    public boolean isSubtitleOcrOn() {
++        return mAiOcrRunning;
++    }
++
++    @Override
++    public void onSubtitleAiClick() {
++        if (!FeatureGate.check(FeatureGate.Feature.SUBTITLE_AI)) return;
++        if (!mPlayers.isExo()) {
++            Notify.show(R.string.ai_need_exo);
++            return;
++        }
++        if (!AiConfig.isConfigured()) {
++            Notify.show(R.string.ai_setting_key_required);
++            AiSettingDialog.show(this);
++            return;
++        }
++        if (isSubtitleAiOn()) {
++            mAiSubtitleOn = false;
++            if (mAiOriginSub != null) mPlayers.setSub(mAiOriginSub);
++            Notify.show(R.string.ai_subtitle_off);
++            return;
++        }
++        final Sub source = mPlayers.getSub();
++        if (source == null || source.getUrl().isEmpty()) {
++            Notify.show(R.string.ai_subtitle_need_sub);
++            return;
++        }
++        Notify.show(R.string.ai_translating);
++        AiSubtitleManager.translate(source, new AiSubtitleManager.Callback() {
++            @Override
++            public void onProgress(int done, int total) {
++                if (total > 0) showAiOverlay(ResUtil.getString(R.string.ai_translating) + " " + done + "/" + total, 5000);
++            }
++
++            @Override
++            public void onSuccess(Sub sub) {
++                if (isFinishing() || isDestroyed()) return;
++                if (!mPlayers.isExo()) {
++                    Notify.show(R.string.ai_need_exo);
++                    return;
++                }
++                mAiOriginSub = source;
++                mAiTranslatedSub = sub;
++                mAiSubtitleOn = true;
++                mPlayers.setSub(sub);
++                App.post(mAiHide);
++                Notify.show(R.string.ai_subtitle_on);
++            }
++
++            @Override
++            public void onError(String message) {
++                Notify.show(ResUtil.getString(R.string.ai_translate_failed, message));
++            }
++        });
++    }
++
++    @Override
++    public void onSubtitleOcrClick() {
++        if (!FeatureGate.check(FeatureGate.Feature.SUBTITLE_OCR)) return;
++        if (!AiConfig.isConfigured()) {
++            Notify.show(R.string.ai_setting_key_required);
++            AiSettingDialog.show(this);
++            return;
++        }
++        if (mAiOcrRunning) {
++            stopAiOcr();
++            Notify.show(R.string.ai_ocr_off);
++            return;
++        }
++        if (TextUtils.isEmpty(mPlayers.getUrl())) {
++            Notify.show(R.string.ai_ocr_no_video);
++            return;
++        }
++        mAiOcrRunning = true;
++        mAiOcrErrorAt = 0;
++        Notify.show(R.string.ai_ocr_on);
++        scheduleOcr(++mAiOcrGen, 100);
++    }
++
++    private void onAiAudio() {
++        if (!FeatureGate.check(FeatureGate.Feature.AUDIO_AI)) return;
++        if (!mPlayers.isExo()) {
++            Notify.show(R.string.ai_need_exo);
++            return;
++        }
++        if (AiAudioTranslator.get().isRunning()) {
++            AiAudioTranslator.get().stop();
++            mBinding.control.action.aiAudio.setActivated(false);
++            if (!mAiOcrRunning) App.post(mAiHide);
++            Notify.show(R.string.ai_audio_off);
++            return;
++        }
++        if (!AiConfig.isConfigured()) {
++            Notify.show(R.string.ai_setting_key_required);
++            AiSettingDialog.show(this);
++            return;
++        }
++        AiAudioTranslator.get().start(new AiAudioTranslator.Callback() {
++            @Override
++            public void onTranscript(String translated) {
++                showAiOverlay(translated, 6000);
++            }
++
++            @Override
++            public void onError(String message) {
++                showAiOverlay(ResUtil.getString(R.string.ai_transcribe_failed, message), 3500);
++            }
++        });
++        mBinding.control.action.aiAudio.setActivated(true);
++        Notify.show(R.string.ai_audio_on);
++    }
++
++    private void stopAiOcr() {
++        mAiOcrRunning = false;
++        mAiOcrBusy = false;
++        mAiOcrGen++;
++        if (!AiAudioTranslator.get().isRunning()) {
++            App.removeCallbacks(mAiHide);
++            if (mBinding != null) mBinding.aiText.setVisibility(View.GONE);
++        }
++    }
++
++    private void scheduleOcr(final int gen, long delay) {
++        App.post(() -> {
++            if (!mAiOcrRunning || gen != mAiOcrGen) return;
++            if (mAiOcrBusy) {
++                scheduleOcr(gen, 500);
++                return;
++            }
++            if (!mPlayers.isPlaying()) {
++                scheduleOcr(gen, 800);
++                return;
++            }
++            mAiOcrBusy = true;
++            final String url = mPlayers.getUrl();
++            final Map<String, String> headers = new HashMap<>(mPlayers.getHeaders());
++            final long position = mPlayers.getPosition();
++            AiOcr.recognize(url, headers, position, new AiOcr.Callback() {
++                @Override
++                public void onResult(String source, String translation) {
++                    mAiOcrBusy = false;
++                    if (!mAiOcrRunning || gen != mAiOcrGen) return;
++                    showAiOverlay(TextUtils.isEmpty(translation) ? source : translation, 5000);
++                    scheduleOcr(gen, 300);
++                }
++
++                @Override
++                public void onEmpty() {
++                    mAiOcrBusy = false;
++                    if (mAiOcrRunning && gen == mAiOcrGen) scheduleOcr(gen, 500);
++                }
++
++                @Override
++                public void onError(String message) {
++                    mAiOcrBusy = false;
++                    if (!mAiOcrRunning || gen != mAiOcrGen) return;
++                    long now = SystemClock.elapsedRealtime();
++                    if (now - mAiOcrErrorAt > 10000) {
++                        mAiOcrErrorAt = now;
++                        showAiOverlay(ResUtil.getString(R.string.ai_ocr_failed, message), 4000);
++                    }
++                    scheduleOcr(gen, 1000);
++                }
++            });
++        }, delay);
++    }
++
++    private void showAiOverlay(String text, long durationMs) {
++        if (mBinding == null || TextUtils.isEmpty(text)) return;
++        App.removeCallbacks(mAiHide);
++        mBinding.aiText.setText(text);
++        mBinding.aiText.setVisibility(View.VISIBLE);
++        App.post(mAiHide, durationMs);
++    }
++
+     @Override
+     public void onTimeChanged() {
+         onTimeChangeDisplaySpeed();
+@@ -2010,6 +2226,10 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     protected void onDestroy() {
+         super.onDestroy();
+         stopSearch();
++        stopAiOcr();
++        AiAudioTranslator.get().stop();
++        App.removeCallbacks(mAiHide);
++        Notify.dismiss();
+         mClock.release();
+         mPlayers.release();
+         Timer.get().reset();
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/AiSettingDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/AiSettingDialog.java
+new file mode 100644
+index 0000000..f1ed4d8
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/AiSettingDialog.java
+@@ -0,0 +1,120 @@
++package com.fongmi.android.tv.ui.dialog;
++
++import android.content.Context;
++import android.content.DialogInterface;
++import android.text.TextUtils;
++import android.view.LayoutInflater;
++import android.view.WindowManager;
++import android.widget.EditText;
++
++import androidx.appcompat.app.AlertDialog;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.api.AiClient;
++import com.fongmi.android.tv.databinding.DialogAiSettingBinding;
++import com.fongmi.android.tv.utils.AiConfig;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++/**
++ * 0018: 手机端 AI 翻译与字幕识别设置弹窗。
++ */
++public class AiSettingDialog {
++
++    private final DialogAiSettingBinding binding;
++    private final Context context;
++    private final Runnable onSaved;
++    private AlertDialog dialog;
++    private int langIndex;
++
++    public static void show(Context context) {
++        show(context, null);
++    }
++
++    public static void show(Context context, Runnable onSaved) {
++        new AiSettingDialog(context, onSaved).show();
++    }
++
++    private AiSettingDialog(Context context, Runnable onSaved) {
++        this.context = context;
++        this.onSaved = onSaved;
++        this.binding = DialogAiSettingBinding.inflate(LayoutInflater.from(context));
++    }
++
++    private void show() {
++        dialog = new MaterialAlertDialogBuilder(context)
++                .setTitle(R.string.ai_setting_title)
++                .setView(binding.getRoot())
++                .setPositiveButton(R.string.ai_setting_save, null)
++                .setNegativeButton(R.string.ai_setting_cancel, null)
++                .setNeutralButton(R.string.ai_setting_test, null)
++                .create();
++        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
++        dialog.show();
++        // 接管按钮点击，避免校验失败时弹窗被自动关闭
++        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> onSave());
++        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> onTest());
++        initView();
++    }
++
++    private void initView() {
++        langIndex = AiConfig.getLangIndex();
++        if (AiConfig.isGemini()) binding.provider.check(R.id.providerGemini);
++        else binding.provider.check(R.id.providerOpenai);
++        binding.key.setText(AiConfig.getApiKey());
++        binding.baseUrl.setText(AiConfig.getRawBaseUrl());
++        binding.model.setText(AiConfig.getRawModel());
++        binding.audioModel.setText(AiConfig.getRawAudioModel());
++        updateLang();
++        binding.lang.setOnClickListener(v -> {
++            langIndex = (langIndex + 1) % AiConfig.LANGS.length;
++            updateLang();
++        });
++    }
++
++    private void updateLang() {
++        binding.lang.setText(ResUtil.getString(R.string.ai_setting_lang) + ": " + ResUtil.getString(AiConfig.getLangLabel(langIndex)));
++    }
++
++    private String text(EditText editText) {
++        return editText.getText() == null ? "" : editText.getText().toString().trim();
++    }
++
++    private boolean apply() {
++        String key = text(binding.key);
++        if (TextUtils.isEmpty(key)) {
++            Notify.show(R.string.ai_setting_key_required);
++            return false;
++        }
++        AiConfig.setProvider(binding.provider.getCheckedRadioButtonId() == R.id.providerGemini ? AiConfig.PROVIDER_GEMINI : AiConfig.PROVIDER_OPENAI);
++        AiConfig.setApiKey(key);
++        AiConfig.setBaseUrl(text(binding.baseUrl));
++        AiConfig.setModel(text(binding.model));
++        AiConfig.setAudioModel(text(binding.audioModel));
++        AiConfig.setLangIndex(langIndex);
++        return true;
++    }
++
++    private void onSave() {
++        if (!apply()) return;
++        dialog.dismiss();
++        Notify.show(R.string.ai_setting_saved);
++        if (onSaved != null) onSaved.run();
++    }
++
++    private void onTest() {
++        if (!apply()) return;
++        Notify.show(R.string.ai_setting_testing);
++        App.execute(() -> {
++            try {
++                String reply = AiClient.test();
++                App.post(() -> Notify.show(ResUtil.getString(R.string.ai_setting_test_ok, reply)));
++            } catch (Exception e) {
++                String message = e.getMessage() == null ? e.toString() : e.getMessage();
++                App.post(() -> Notify.show(ResUtil.getString(R.string.ai_setting_test_fail, message)));
++            }
++        });
++    }
++}
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+index 3cf4938..99035bc 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+@@ -34,6 +34,7 @@ import com.fongmi.android.tv.impl.SiteCallback;
+ import com.fongmi.android.tv.player.Source;
+ import com.fongmi.android.tv.ui.activity.MainActivity;
+ import com.fongmi.android.tv.ui.base.BaseFragment;
++import com.fongmi.android.tv.ui.dialog.AiSettingDialog;
+ import com.fongmi.android.tv.ui.dialog.BackupDialog;
+ import com.fongmi.android.tv.ui.dialog.ConfigDialog;
+ import com.fongmi.android.tv.ui.dialog.EpgDialog;
+@@ -44,6 +45,7 @@ import com.fongmi.android.tv.ui.dialog.ProxyDialog;
+ import com.fongmi.android.tv.ui.dialog.SiteDialog;
+ import com.fongmi.android.tv.ui.dialog.TransmitActionDialog;
+ import com.fongmi.android.tv.ui.dialog.TransmitDialog;
++import com.fongmi.android.tv.utils.AiConfig;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.Notify;
+@@ -104,9 +106,16 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.aboutText.setText(BuildConfig.FLAVOR_mode + "-" + BuildConfig.FLAVOR_api + "-" + BuildConfig.FLAVOR_abi);
+         mBinding.proxyText.setText(UrlUtil.scheme(Setting.getProxy()));
+         updateEpgText();
++        updateAiText();
+         setCacheText();
+     }
+ 
++    // 0018: 手机端 AI 翻译与字幕识别设置摘要
++    private void updateAiText() {
++        String summary = AiConfig.getSummary();
++        mBinding.aiText.setText(summary.isEmpty() ? ResUtil.getString(R.string.ai_summary_unconfigured) : summary);
++    }
++
+     private void setCacheText() {
+         FileUtil.getCacheSize(new Callback() {
+             @Override
+@@ -144,6 +153,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.epgHistory.setOnClickListener(this::onEpgHistory);
+         mBinding.custom.setOnClickListener(this::onCustom);
+         mBinding.about.setOnClickListener(this::onAbout);
++        mBinding.ai.setOnClickListener(v -> AiSettingDialog.show(getActivity(), this::updateAiText));
+     }
+ 
+     @Override
+@@ -435,6 +445,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+         mBinding.liveUrl.setText(LiveConfig.getDesc());
+         mBinding.wallUrl.setText(WallConfig.getDesc());
+         mBinding.dohText.setText(getDohList()[getDohIndex()]);
++        updateAiText();
+         setCacheText();
+     }
+ 
+diff --git a/app/src/mobile/res/layout/activity_video.xml b/app/src/mobile/res/layout/activity_video.xml
+index 35bdf07..a12093c 100644
+--- a/app/src/mobile/res/layout/activity_video.xml
++++ b/app/src/mobile/res/layout/activity_video.xml
+@@ -39,6 +39,24 @@
+             android:layout_width="match_parent"
+             android:layout_height="match_parent" />
+ 
++        <TextView
++            android:id="@+id/aiText"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_gravity="bottom|center_horizontal"
++            android:layout_marginStart="16dp"
++            android:layout_marginEnd="16dp"
++            android:layout_marginBottom="72dp"
++            android:background="#99000000"
++            android:gravity="center"
++            android:lineSpacingExtra="2dp"
++            android:padding="6dp"
++            android:textColor="@color/white"
++            android:textSize="16sp"
++            android:visibility="gone"
++            tools:text="AI 翻译字幕"
++            tools:visibility="visible" />
++
+         <include
+             android:id="@+id/control"
+             layout="@layout/view_control_vod"
+diff --git a/app/src/mobile/res/layout/dialog_ai_setting.xml b/app/src/mobile/res/layout/dialog_ai_setting.xml
+new file mode 100644
+index 0000000..90656aa
+--- /dev/null
++++ b/app/src/mobile/res/layout/dialog_ai_setting.xml
+@@ -0,0 +1,137 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="vertical"
++        android:paddingStart="24dp"
++        android:paddingTop="12dp"
++        android:paddingEnd="24dp"
++        android:paddingBottom="8dp">
++
++        <TextView
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:text="@string/ai_setting_provider"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="13sp" />
++
++        <RadioGroup
++            android:id="@+id/provider"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="4dp"
++            android:orientation="horizontal">
++
++            <RadioButton
++                android:id="@+id/providerOpenai"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:text="@string/ai_provider_openai"
++                android:textSize="14sp" />
++
++            <RadioButton
++                android:id="@+id/providerGemini"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_marginStart="12dp"
++                android:text="@string/ai_provider_gemini"
++                android:textSize="14sp" />
++
++        </RadioGroup>
++
++        <com.google.android.material.textfield.TextInputLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:hint="@string/ai_setting_key">
++
++            <com.google.android.material.textfield.TextInputEditText
++                android:id="@+id/key"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:importantForAutofill="no"
++                android:inputType="textPassword"
++                android:singleLine="true" />
++
++        </com.google.android.material.textfield.TextInputLayout>
++
++        <com.google.android.material.textfield.TextInputLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:hint="@string/ai_setting_base_url">
++
++            <com.google.android.material.textfield.TextInputEditText
++                android:id="@+id/baseUrl"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:importantForAutofill="no"
++                android:inputType="textUri"
++                android:singleLine="true" />
++
++        </com.google.android.material.textfield.TextInputLayout>
++
++        <com.google.android.material.textfield.TextInputLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:hint="@string/ai_setting_model">
++
++            <com.google.android.material.textfield.TextInputEditText
++                android:id="@+id/model"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:importantForAutofill="no"
++                android:inputType="text"
++                android:singleLine="true" />
++
++        </com.google.android.material.textfield.TextInputLayout>
++
++        <com.google.android.material.textfield.TextInputLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:hint="@string/ai_setting_audio_model">
++
++            <com.google.android.material.textfield.TextInputEditText
++                android:id="@+id/audioModel"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:importantForAutofill="no"
++                android:inputType="text"
++                android:singleLine="true" />
++
++        </com.google.android.material.textfield.TextInputLayout>
++
++        <TextView
++            android:id="@+id/lang"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="12dp"
++            android:background="?attr/selectableItemBackground"
++            android:clickable="true"
++            android:focusable="true"
++            android:paddingTop="8dp"
++            android:paddingBottom="8dp"
++            android:textColor="?android:attr/textColorPrimary"
++            android:textSize="15sp"
++            tools:text="翻译目标语言：简体中文" />
++
++        <TextView
++            android:id="@+id/note"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="6dp"
++            android:lineSpacingExtra="2dp"
++            android:text="@string/ai_setting_note"
++            android:textColor="?android:attr/textColorSecondary"
++            android:textSize="12sp" />
++
++    </LinearLayout>
++
++</ScrollView>
+diff --git a/app/src/mobile/res/layout/dialog_track.xml b/app/src/mobile/res/layout/dialog_track.xml
+index e6c5a3d..8f751b7 100644
+--- a/app/src/mobile/res/layout/dialog_track.xml
++++ b/app/src/mobile/res/layout/dialog_track.xml
+@@ -22,6 +22,32 @@
+             android:textSize="16sp"
+             tools:text="選擇字幕" />
+ 
++        <TextView
++            android:id="@+id/translate"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:padding="4dp"
++            android:text="@string/play_track_ai"
++            android:textColor="@color/text"
++            android:textSize="14sp"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
++        <TextView
++            android:id="@+id/ocr"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
++            android:background="?attr/selectableItemBackgroundBorderless"
++            android:padding="4dp"
++            android:text="@string/play_track_ocr"
++            android:textColor="@color/text"
++            android:textSize="14sp"
++            android:visibility="gone"
++            tools:visibility="visible" />
++
+         <ImageView
+             android:id="@+id/search"
+             android:layout_width="wrap_content"
+diff --git a/app/src/mobile/res/layout/fragment_setting.xml b/app/src/mobile/res/layout/fragment_setting.xml
+index d7a2089..619052c 100644
+--- a/app/src/mobile/res/layout/fragment_setting.xml
++++ b/app/src/mobile/res/layout/fragment_setting.xml
+@@ -308,6 +308,34 @@
+ 
+             </LinearLayout>
+ 
++            <LinearLayout
++                android:id="@+id/ai"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:layout_marginTop="16dp"
++                android:background="@drawable/shape_item"
++                android:orientation="horizontal">
++
++                <TextView
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginEnd="16dp"
++                    android:text="@string/ai_setting"
++                    android:textColor="@color/white"
++                    android:textSize="16sp" />
++
++                <TextView
++                    android:id="@+id/aiText"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:gravity="end"
++                    android:singleLine="true"
++                    android:textColor="@color/white"
++                    android:textSize="16sp"
++                    tools:text="OpenAI · gpt-4o-mini" />
++
++            </LinearLayout>
++
+             <LinearLayout
+                 android:id="@+id/custom"
+                 android:layout_width="match_parent"
+diff --git a/app/src/mobile/res/layout/view_control_vod_action.xml b/app/src/mobile/res/layout/view_control_vod_action.xml
+index bb696b4..f2ccc68 100644
+--- a/app/src/mobile/res/layout/view_control_vod_action.xml
++++ b/app/src/mobile/res/layout/view_control_vod_action.xml
+@@ -45,6 +45,12 @@
+             android:text="@string/play_loop"
+             android:textColor="@color/text" />
+ 
++        <TextView
++            android:id="@+id/aiAudio"
++            style="@style/Control.Action"
++            android:text="@string/play_audio_ai"
++            android:textColor="@color/text" />
++
+         <TextView
+             android:id="@+id/repeat"
+             style="@style/Control.Action"

@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 17 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 18 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -23,6 +23,11 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      shouldInterceptRequest(WebView, String) 回调；解析失败写日志+Toast 并自动尝试下一条线路；
 # 0017 手机批量解析推送剧集包：手机端一次解析当前线路全部剧集直链，局域网推送至老电视端，
 #      电视端生成标准 Vod/Flag/Episode 复用原有选集与自动连播（无需 JS/WebView），
+# 0018 手机端 AI 字幕翻译 / AI 音轨翻译 / 字幕 OCR（手机版功能，高版本能力按系统版本运行时门控）：
+#      手机版字幕轨对话框新增「AI译 / OCR」、控制栏新增「AI音轨」；AI 字幕翻译把当前外挂字幕分批交给
+#      OpenAI 兼容 / Gemini 接口翻译并生成译文 SRT 挂载（复用字幕样式/偏移/缩放）；AI 音轨翻译从 EXO
+#      音频管线取 16-bit PCM 分段识别并翻译，浮层显示；字幕 OCR 取当前画面帧交多模态模型识别硬字幕并翻译；
+#      低于 Android 5.0 / 7.0 时拦截并提示，电视版保持 Android 4.4 完整兼容，
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -39,7 +44,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 文件调试日志（0014）
 #           + jar/爬虫加载失败可见化与下载重试（0015）
 #           + 4.4 解析内核/嗅探回调兼容与失败自动回退（0016）
-#           + 手机端批量解析直链并推送老电视端生成标准剧集列表（0017）。
+#           + 手机端批量解析直链并推送老电视端生成标准剧集列表（0017）
+#           + 手机版 AI 字幕/音轨翻译与字幕 OCR（高版本功能运行时门控，电视版不受影响）（0018）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -292,6 +298,13 @@ jobs:
           grep -q 'EPISODES' app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java || { echo "!! 0017 缺少剧集包接收事件"; exit 1; }
           test -f app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java || { echo "!! 0017 手机端缺少电视选择推送对话框"; exit 1; }
           grep -q 'push_episodes_parsing' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0017 手机端缺少批量解析入口"; exit 1; }
+          # 0018: 手机端 AI 字幕/音轨翻译 + 字幕 OCR（运行时版本门控，电视版不受影响）
+          test -f app/src/main/java/com/fongmi/android/tv/utils/FeatureGate.java || { echo "!! 0018 缺少版本门控"; exit 1; }
+          test -f app/src/main/java/com/fongmi/android/tv/api/AiClient.java || { echo "!! 0018 缺少 AI 客户端"; exit 1; }
+          test -f app/src/main/java/com/fongmi/android/tv/player/exo/PcmTapAudioProcessor.java || { echo "!! 0018 缺少音频采样处理器"; exit 1; }
+          test -f app/src/mobile/java/com/fongmi/android/tv/ui/dialog/AiSettingDialog.java || { echo "!! 0018 手机端缺少 AI 设置弹窗"; exit 1; }
+          grep -q 'onSubtitleAiClick' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0018 手机端缺少 AI 字幕入口"; exit 1; }
+          grep -q 'PcmTapAudioProcessor.get()' app/src/main/java/com/fongmi/android/tv/player/exo/NextRenderersFactory.java || { echo "!! 0018 音频管线未挂载采样处理器"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -658,6 +671,7 @@ jobs:
           - 0015：jar/爬虫加载失败不再静默空白——`JarLoader` 记录最近一次失败原因（下载失败/文件不存在/DexClassLoader 失败/爬虫类加载或 init 异常），`SiteViewModel` 在失败时弹 Toast「加载失败：…」并写入日志；jar 下载改为最多 2 次尝试、单次超时放宽到 120 秒、校验下载内容是否为有效 zip（PK 头）并记录 md5 比对结果
           - 0016：Android 4.4 播放解析增强——API<21 默认选用已内置于 leanback APK 的 X5 内核（不再默认用 Chromium 33 系统 WebView）；补齐 API 19 系统 WebView 的 `shouldInterceptRequest(WebView, String)` 嗅探回调；解析任务记录线路/异常/耗时到调试日志，失败弹 Toast「解析失败：…」并自动回退最多 4 条线路（JSON 优先）；修正解析线程池嵌套提交可能互等至超时的问题
           - 0017：手机端批量解析推送剧集包（适配 Android 5/9 以下老电视）——手机选集弹窗新增「推送到电视」，一次解析当前线路全部剧集直链（含请求头与时效），通过局域网 9978 端口 `/action?do=episodes` 推送到电视；电视端生成标准 `Vod/Flag/Episode`，复用现有选集、自动连播与历史记录，全程不依赖 JS 引擎或 WebView
+          - 0018：手机端 AI 增强（高版本系统功能，运行时按系统版本门控；电视版仍完整兼容 Android 4.4）——设置页新增「AI 翻译与字幕识别」（OpenAI 兼容 / Google Gemini 接口、API Key、模型与目标语言，仅保存在本机）；字幕轨对话框新增「AI译」（把当前外挂字幕分批翻译并生成译文 SRT 挂载，复用字幕偏移/缩放/样式）与「OCR」（定时截取当前画面帧识别硬字幕并翻译，浮层显示译文）；控制栏新增「AI音轨」（从 EXO 音频管线取 PCM 分段识别并翻译，浮层显示，约数秒延迟）。AI 翻译需要 Android 5.0+，字幕 OCR 需要 Android 7.0+，低版本点击会提示系统版本要求；需自行填写可用的 AI 服务 API Key
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -669,7 +683,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0017` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0018` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

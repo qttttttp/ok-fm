@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十八个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）+ 手机版 AI 增强（0018：参考影视 5.9.x，新增 AI 字幕翻译、AI 音轨翻译、字幕 OCR 识别并翻译、AI 设置弹窗与手机设置页入口；**保持 minSdk 19**，新功能按系统版本运行时门控——AI 字幕/音轨翻译需 API 21+、OCR 需 API 24+，低版本点击时提示；电视版不提供入口，仅保持编译兼容）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -34,8 +34,9 @@
 | `0015-oktv-kitkat-jar-load-error-diagnostics.patch` | 2（均为修改） | jar/爬虫加载失败不再静默：`JarLoader` 记录最近一次失败原因，`download()` 重试一次 + 120 秒超时 + 校验 zip 头 + 记录 md5 比对，失败抛出带原因的异常；`SiteViewModel` 失败时写日志并弹 Toast「加载失败：…」，`type==3` 拿到 `SpiderNull` 时抛出带 `JarLoader.lastError()` 的异常 |
 | `0016-oktv-kitkat-parse-webview-fallback.patch` | 3（均为修改） | Android 4.4 播放解析增强：API<21 默认选 X5 内核；`CustomWebView` 补 `shouldInterceptRequest(WebView, String)`（API 19）与内核/嗅探日志；`ParseJob` 解析失败写日志 + 弹「解析失败：…」并自动回退其他线路（JSON 优先，最多 4 条），内层任务改用 cached 线程池避免互等超时 |
 | `0017-oktv-kitkat-episode-pack-push.patch` | 12（新增 2） | 手机端批量解析推送剧集包：新增 `EpisodePack` 与手机 `PushEpisodesDialog`；`SiteViewModel` 抽出 `parseEpisode()` 复用取链逻辑并让 `push_agent` 详情/播放支持标准剧集包；`Action` 新增 `/action?do=episodes` 接收，`ServerEvent` 新增 `EPISODES`；手机选集弹窗加「推送到电视」，两端首页收到后进入标准播放页 |
+| `0018-oktv-kitkat-mobile-ai-subtitle-audio-ocr.patch` | 21（新增 9） | 手机版 AI 增强：`FeatureGate`（按系统版本门控）、`AiConfig`、`AiClient`（OpenAI 兼容 / Gemini）、`AiSubtitleManager`（外挂字幕批量翻译为译文 SRT 并挂载）、`PcmTapAudioProcessor` + `AiAudioTranslator`（EXO 音频管线旁路采样→16k 单声道 WAV→识别+翻译）、`AiOcr`（截当前帧交多模态模型识别硬字幕并翻译）、手机 `AiSettingDialog` 与设置页入口、控制栏「AI音轨」、字幕对话框「AI译」「OCR」、双端字符串 |
 
-十七个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十八个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -511,7 +512,58 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十、验证记录（本机实测，2026-12-23 / 24）
+## 二十、0018：手机版 AI 字幕翻译 / 音轨翻译 / 字幕 OCR（21 个文件，其中新增 9 个）
+
+### 20.1 需求与版本策略
+
+参考影视 5.9.x 的手机端能力，把效果明显的 AI 功能加入手机版：外挂字幕翻译、音轨实时识别翻译、硬字幕 OCR 识别翻译。**本版不提高 minSdk（仍为 19）**，手机版与电视版仍可安装到 Android 4.4；这些新功能在运行时按系统版本开关：
+
+| 功能 | 最低系统 | 说明 |
+|---|---|---|
+| AI 字幕翻译 | Android 5.0（API 21） | 需要 OkHttp/JSON 能力与正则等运行环境；低版本提示需要 Android 5.0 |
+| AI 音轨翻译 | Android 5.0（API 21） | 同上 |
+| 字幕 OCR | Android 7.0（API 24） | 依赖 `MediaMetadataRetriever` 改进的取帧能力与 JPEG 编码路径；低版本提示需要 Android 7.0 |
+
+`FeatureGate`（`utils/FeatureGate.java`）定义 `Feature` 枚举（名称、最低 API、对应 Android 版本号），`check()` 在不满足时用 `Notify.show` 提示「该功能需要 Android X 以上（当前 Android Y）」并返回 false，调用处直接 return；电视版没有这些按钮入口，其代码路径不受影响。
+
+> 为什么不是「低版本直接裁剪掉」：保持单一 APK、单一手机版安装包；低版本用户点按钮时得到明确提示，而不是界面缺失或崩溃。电视版（leanback）布局与交互保持原样（`dialog_track.xml` 仅加隐藏占位与 `TrackDialog.Listener` 默认方法，`NextRenderersFactory` 挂载的采样处理器无监听器时零回调透传）。
+
+### 20.2 文件与改动
+
+| 文件 | 改动 |
+|---|---|
+| `main/.../utils/FeatureGate.java`（新增） | 功能门控枚举与 `isSupported/check` |
+| `main/.../utils/AiConfig.java`（新增） | 基于 `Prefers` 保存：协议（OpenAI 兼容 / Gemini）、API 地址、文本模型、语音模型、API Key、目标语言（简体中文/繁體中文/English/日本語/한국어）；各字段默认值与回显；`isConfigured()`、`getSummary()` |
+| `main/.../api/AiClient.java`（新增） | OkHttp 3.12 同步客户端：`test()`、`translateText()`、`translateLines()`（要求模型返回同数量同序的 JSON 字符串数组，否则报错）、`transcribe()`（OpenAI 走 `/audio/transcriptions` multipart 后再翻译；Gemini 一次 `generateContent` 完成识别+翻译）、`ocrTranslate()`（返回 `{source, translation}`）；统一错误提取（`error.message` 截断 240 字） |
+| `main/.../player/AiSubtitleManager.java`（新增） | 读取当前外挂字幕（http/本地/缓存），用 media3 1.4.1 `DefaultSubtitleParserFactory` 解析为文本条目，去标签后按 24 条一批调用 `translateLines`；单批失败时二分递归降级，尽量保住已有结果；补齐缺失时长、生成 UTF-8 SRT 写入 `cache/ai/sub_<md5>.srt` 并 `Sub.from()` 返回；相同字幕+模型+语言命中缓存直接复用 |
+| `main/.../player/exo/PcmTapAudioProcessor.java`（新增） | `BaseAudioProcessor` 子类：仅在 PCM 16bit 输入时透传，同时把数据复制回调给监听器（单例 `get()`，无监听器零开销） |
+| `main/.../player/exo/NextRenderersFactory.java` | 覆写 `buildAudioSink`，在 `DefaultAudioSink.Builder` 上 `setAudioProcessors(new AudioProcessor[]{PcmTapAudioProcessor.get()})` |
+| `main/.../player/AiAudioTranslator.java`（新增） | 实现采样监听：按约 4 秒窗（`sampleRate × channels × 2 × 4s`）切 PCM，单线程串行提交；降混单声道、静音检测（能量均值低于阈值直接丢弃）、线性插值重采样到 16kHz、封装 WAV，交 `AiClient.transcribe()`；结果带 generation 防过期，错误 15 秒限流；`start/stop/reset/isRunning` |
+| `main/.../player/AiOcr.java`（新增） | 后台线程用 `MediaMetadataRetriever` 取当前播放进度帧（`OPTION_CLOSEST`，失败回退 `OPTION_CLOSEST_SYNC`；`http/https/content` 用 `setDataSource(url, headers)`，本地用 `setDataSource(path)`），宽度 >1280 等比缩放、JPEG 质量 82，交 `AiClient.ocrTranslate()`，回调 `onResult(source, translation)` / `onEmpty` / `onError`；`finally` 回收 Bitmap 与 retriever |
+| `main/.../ui/dialog/TrackDialog.java` | 字幕页新增「AI译」「OCR」两个按钮（仅字幕类型且 `Listener.isSubtitleToolsVisible()` 为真时显示）；新增 `Listener` 默认方法 `isSubtitleToolsVisible/isSubtitleAiOn/isSubtitleOcrOn/onSubtitleAiClick/onSubtitleOcrClick`，电视版不实现即隐藏 |
+| `mobile/res/layout/dialog_track.xml`、`leanback/res/layout/dialog_track.xml` | 手机版标题行加 `@+id/translate`、`@+id/ocr` 按钮；电视版加同 id 隐藏占位（保证共享 `TrackDialog` 的 ViewBinding 双端编译） |
+| `mobile/.../ui/dialog/AiSettingDialog.java`（新增）、`mobile/res/layout/dialog_ai_setting.xml`（新增） | AI 设置弹窗：协议单选、API 地址、文本模型、语音模型、API Key（密码框）、目标语言点击轮换；「保存」校验 Key 非空后写入并提示；「测试」后台调 `AiClient.test()` 显示成功/失败原因；保存失败不关闭弹窗 |
+| `mobile/.../ui/fragment/SettingFragment.java`、`mobile/res/layout/fragment_setting.xml` | 手机设置页新增「AI 翻译与字幕识别」行，右侧显示当前协议·模型摘要或「未配置」，点击弹出 AI 设置 |
+| `mobile/.../ui/activity/VideoActivity.java` | 播放页接入：控制栏「AI音轨」按钮；`onSubtitleAiClick`（门控→需 EXO→需配置 Key→开关切换，开启时未选字幕提示、后台翻译并显示进度，成功后 `setSub(译文)` 并保存原字幕用于关闭还原）；`onSubtitleOcrClick`（门控→需配置→开关，循环调度 `AiOcr`：约 1 秒级截帧，识别为空 0.5 秒后重试，忙碌时 500ms 重试，暂停时 800ms 重试，出错每 10 秒最多提示一次）；`showAiOverlay` 在画面下方显示半透明结果条并定时隐藏；`setPlayerView` 切到非 EXO 时自动停止音轨翻译；`onDestroy` 停止 OCR/音轨翻译并清理回调 |
+| `main/.../player/Players.java` | 新增 `getSub()` 以便记录/还原原字幕 |
+| `main/res/values/strings.xml`、`values-zh-rCN/strings.xml` | 0018 界面文案（中/英） |
+
+### 20.3 使用方式
+
+1. 手机版「设置 → AI 翻译与字幕识别」：选择协议（OpenAI 兼容或 Gemini），填 API Key；OpenAI 兼容可改接口地址（如 DeepSeek `https://api.deepseek.com/v1`、硅基流动 `https://api.siliconflow.cn/v1`）与模型名（默认 `gpt-4o-mini` / `whisper-1`）；Gemini 默认 `gemini-2.0-flash`；点「目标语言」切换，点「测试」确认可用后「保存」。
+2. 播放（EXO 播放器）→ 打开字幕/音轨对话框 → 字幕页点「AI译」：把当前外挂字幕翻译成目标语言并立即切换为译文 SRT；再点一次还原原字幕。若还没有外挂字幕，先用在线字幕搜索选一条。
+3. 播放页控制栏点「AI音轨」：约 6 秒延迟后画面下方出现识别并翻译后的字幕条，再次点击关闭。
+4. 字幕/音轨对话框字幕页点「OCR」：约 1 秒级截取当前画面识别硬字幕并翻译，再次点击关闭。适用于没有外挂字幕的硬字幕片源。
+
+### 20.4 未移植的部分（说明）
+
+- **mpv 引擎 / libass 字幕渲染**：影视 5.9.x 使用 `androidx.media3.mpvplayer` 与闭源 `lib-mpvplayer-release.aar`，本版 media3 锁定 1.4.1（Android 4.4 兼容），本地依赖缓存与上游仓库均无该 AAR，无法直接移植；现有 EXO/IJK 渲染 + AI 字幕翻译/OCR 已覆盖主要观感需求。
+- **模块化爬虫运行时（Python/Node/QuickJS 可安装模块）**：需要 Chaquopy（minSdk 21+）与整代替换爬虫架构，且本版 `PyLoader` 反射的 pyramid 类在 2.5.8 已不存在；工程量大且与 Android 4.4 冲突，本次未做。
+- **本地 ONNX 翻译 / 更多云服务商 / 实时流式音轨翻译**：需要额外 native 库或实时 WebSocket，对低端机性能与包体积影响大，后续如有需要可在 `AiClient`/`AiAudioTranslator` 上扩展。
+
+---
+
+## 二十一、验证记录（本机实测，2026-12-23 / 24）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -602,6 +654,9 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 | 0017 补丁对上游干净树（`verify14`：`_ok/clean` + 全部 17 个补丁）`git apply` | 通过，0 reject；17 个补丁按序全部干净应用；0017 共 12 个文件（新增 2）；`.rej`/`.orig` 0 个 |
 | 0017 应用后 `app/src` + `catvod/src` 全量比对（909 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
 | 0017 后双端 Java/资源编译（`verify14`） | 两个任务 BUILD SUCCESSFUL（1m48s，0 error）；按用户要求不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0018 补丁对上游干净树（`verify15`：`_ok/clean` + 全部 18 个补丁）`git apply` | 通过，0 reject；18 个补丁按序全部干净应用；0018 共 21 个文件（新增 9、修改 12）；`.rej`/`.orig` 0 个 |
+| 0018 应用后 `app/src` 全量比对（归一 CRLF） | 与 `_ok/patchgen8`/`_ok/work` 0 差异 |
+| 0018 后双端 Java 编译（`verify15`：`:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` + `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac`） | 两个任务 BUILD SUCCESSFUL（1m48s，0 error）；patchgen8 二次增量编译 10s 成功；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -609,7 +664,7 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十一、Android 4.4 上的已知边界
+## 二十二、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -621,3 +676,5 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 8. **jar 源首次下载**：`csp_` 站点的 jar 首次使用需从配置里的地址下载（例如本配置指向 `www.gitlink.org.cn` 的 4.78 MB jar）。若设备到该地址不通或下载失败，0015 起会写入日志并弹「加载失败：…」（下载失败重试一次、单次超时 120 秒）；如设备网络始终无法访问该地址，可把 jar 拷到设备后把配置的 `spider` 改成 `file:///sdcard/…/spider.jar;md5;…` 本地路径使用。
 9. **解析内核与线路**：4.4 默认启用 leanback APK 内置的 X5（46914/46279 内核，兼容 API 19），请勿升级 TBS SDK 或 `x5.tbs.apk` 到新版（新版官方只支持 Android 6.0+）；解析失败会自动尝试最多 4 条线路，全部失败时弹「解析失败：…」。若解析页依赖现代 JS 仍失败，优先在配置里使用 type=1 JSON 解析接口，不依赖 WebView。
 10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。
+11. **手机版 AI 功能（0018）**：需用户自备 OpenAI 兼容或 Gemini 的 API Key 并联网，调用费用自理；Key 只保存在本机 `Prefers`，不会上传到本项目。AI 字幕/音轨翻译要求 Android 5.0+，OCR 要求 Android 7.0+，低版本点击会提示需要更高系统而不会崩溃；AI 字幕翻译与 AI 音轨翻译仅 EXO 播放器支持，OCR 截取的是片源画面帧，EXO/IJK 均可用；电视版不提供这些入口。AI 字幕翻译为整批 24 条送模型，可能对个别语气词/断句做合并改写，字幕时间轴不变；音轨翻译约 4 秒窗口 + 网络耗时，整体约 6 秒延迟，属于辅助理解而非精确实时字幕；OCR 由多模态模型直接识别并翻译，清晰硬字幕效果较好，花体/竖排/复杂背景/遮挡时可能漏字误识，且显示会滞后画面约 1–3 秒。
+12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、模块化爬虫运行时（Python/Chaquopy 要求 minSdk 21+，与 Android 4.4 冲突）均未移植；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。

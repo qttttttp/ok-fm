@@ -1,0 +1,715 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index f5315f4..5485390 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -349,6 +349,13 @@ public class VodConfig {
+         for (Site item : getSites()) item.setActivated(home);
+     }
+ 
++    // 0020: 首页站点爬虫加载失败时的内存级临时切换，不写回配置，下次启动仍按用户原首页加载
++    public void setHomeTemp(Site home) {
++        this.home = home;
++        this.home.setActivated(true);
++        for (Site item : getSites()) item.setActivated(home);
++    }
++
+     private void setWall(String wall) {
+         this.wall = wall;
+         boolean load = !TextUtils.isEmpty(wall) && WallConfig.get().needSync(wall);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index 5c0ada0..6640da0 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -18,6 +18,7 @@ import java.io.File;
+ import java.io.IOException;
+ import java.lang.reflect.Method;
+ import java.util.HashMap;
++import java.util.Iterator;
+ import java.util.LinkedHashMap;
+ import java.util.Map;
+ import java.util.concurrent.ConcurrentHashMap;
+@@ -155,30 +156,80 @@ public class JarLoader {
+     }
+ 
+     public Spider getSpider(String key, String api, String ext, String jar) {
++        Throwable cause;
+         try {
+-            String jaKey = Util.md5(jar);
+-            String spKey = jaKey + key;
+-            if (spiders.containsKey(spKey)) return spiders.get(spKey);
+-            if (!loaders.containsKey(jaKey)) parseJar(jaKey, jar);
+-            DexClassLoader loader = loaders.get(jaKey);
+-            if (loader == null) {
+-                setLastError("jar 未载入: " + brief(jar));
+-                LogFile.e("JarLoader", "loader null key=" + key + " api=" + api + " jar=" + brief(jar));
+-                return new SpiderNull();
++            return createSpider(key, api, ext, jar);
++        } catch (Throwable e) {
++            cause = e;
++            LogFile.e("JarLoader", "getSpider failed key=" + key + " api=" + api + " jar=" + brief(jar), e);
++            // 0020: 加固壳（如 np.protect）的类静态状态被首次初始化污染后无法复用时，
++            // 换一个全新的 DexClassLoader（静态字段重新初始化）再试一次，仍失败才判定为不可用。
++            if (resetLoader(Util.md5(jar))) {
++                try {
++                    Spider spider = createSpider(key, api, ext, jar);
++                    LogFile.d("JarLoader", "getSpider retry ok key=" + key + " api=" + api);
++                    return spider;
++                } catch (Throwable e2) {
++                    cause = e2;
++                    LogFile.e("JarLoader", "getSpider retry failed key=" + key + " api=" + api + " jar=" + brief(jar), e2);
++                }
+             }
+-            String cls = "com.github.catvod.spider." + api.split("csp_")[1];
+-            Spider spider = (Spider) loader.loadClass(cls).newInstance();
++        }
++        String msg = "爬虫 " + api + " 加载失败: " + cause + hint(cause);
++        setLastError(msg);
++        LogFile.e("JarLoader", msg + " key=" + key + " ext=" + brief(ext));
++        return new SpiderNull();
++    }
++
++    private Spider createSpider(String key, String api, String ext, String jar) throws Throwable {
++        String jaKey = Util.md5(jar);
++        String spKey = jaKey + key;
++        if (spiders.containsKey(spKey)) return spiders.get(spKey);
++        if (!loaders.containsKey(jaKey)) parseJar(jaKey, jar);
++        DexClassLoader loader = loaders.get(jaKey);
++        if (loader == null) throw new IllegalStateException("jar 未载入: " + brief(jar));
++        String cls = "com.github.catvod.spider." + api.split("csp_")[1];
++        Spider spider = (Spider) loader.loadClass(cls).newInstance();
++        try {
+             spider.init(App.get(), ext);
+-            spiders.put(spKey, spider);
+-            setLastError(null);
+-            LogFile.d("JarLoader", "spider ok key=" + key + " api=" + api + " class=" + spider.getClass().getName());
+-            return spider;
+         } catch (Throwable e) {
+-            setLastError("爬虫 " + api + " 加载失败: " + e);
+-            LogFile.e("JarLoader", "getSpider failed key=" + key + " api=" + api + " jar=" + brief(jar), e);
+-            e.printStackTrace();
+-            return new SpiderNull();
++            LogFile.e("JarLoader", "spider init failed api=" + api + " class=" + cls + " ext=" + brief(ext), e);
++            throw e;
++        }
++        spiders.put(spKey, spider);
++        setLastError(null);
++        LogFile.d("JarLoader", "spider ok key=" + key + " api=" + api + " class=" + spider.getClass().getName());
++        return spider;
++    }
++
++    private boolean resetLoader(String jaKey) {
++        boolean removed = loaders.remove(jaKey) != null;
++        methods.remove(jaKey);
++        Iterator<Map.Entry<String, Spider>> iterator = spiders.entrySet().iterator();
++        while (iterator.hasNext()) {
++            Map.Entry<String, Spider> entry = iterator.next();
++            if (entry.getKey().startsWith(jaKey)) {
++                try {
++                    entry.getValue().destroy();
++                } catch (Throwable ignored) {
++                }
++                iterator.remove();
++            }
++        }
++        return removed;
++    }
++
++    private String hint(Throwable e) {
++        Throwable t = e;
++        for (int depth = 0; t != null && depth < 5; depth++, t = t.getCause()) {
++            StackTraceElement[] frames = t.getStackTrace();
++            if (frames == null) continue;
++            for (StackTraceElement item : frames) {
++                String name = item.getClassName();
++                if (name != null && name.contains("np.protect")) return "（该爬虫 jar 经过 np.protect 加固，其内部异常多与 Android 4.4/Dalvik 不兼容有关，建议更换其他首页站点）";
++            }
+         }
++        return "";
+     }
+ 
+     private String brief(String s) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index b3987cd..ec81228 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -80,30 +80,82 @@ public class SiteViewModel extends ViewModel {
+         execute(result, () -> {
+             Site site = VodConfig.get().getHome();
+             LogFile.d("SiteViewModel", "home site=" + site.getKey() + " api=" + site.getApi() + " type=" + site.getType() + " jar=" + brief(site.getJar()));
+-            if (site.getType() == 3) {
+-                Spider spider = getSpider(site, true);
+-                String homeContent = spider.homeContent(true);
+-                SpiderDebug.log(homeContent);
+-                Result result = Result.fromJson(homeContent);
+-                if (result.getList().size() > 0) return result;
+-                String homeVideoContent = spider.homeVideoContent();
+-                SpiderDebug.log(homeVideoContent);
+-                result.setList(Result.fromJson(homeVideoContent).getList());
+-                return result;
+-            } else if (site.getType() == 4) {
+-                ArrayMap<String, String> params = new ArrayMap<>();
+-                params.put("filter", "true");
+-                String homeContent = call(site, params, false);
+-                SpiderDebug.log(homeContent);
+-                return Result.fromJson(homeContent);
+-            } else {
+-                String homeContent = OkHttp.newCall(site.getApi(), site.getHeaders()).execute().body().string();
+-                SpiderDebug.log(homeContent);
+-                return fetchPic(site, Result.fromType(site.getType(), homeContent));
++            try {
++                return loadHome(site);
++            } catch (Throwable e) {
++                LogFile.e("SiteViewModel", "home site failed key=" + site.getKey(), e);
++                Result fallback = tryFallbackHome(site);
++                if (fallback != null) return fallback;
++                throw e;
+             }
+         });
+     }
+ 
++    private Result loadHome(Site site) throws Exception {
++        if (site.getType() == 3) {
++            Spider spider = getSpider(site, true);
++            String homeContent = spider.homeContent(true);
++            SpiderDebug.log(homeContent);
++            Result result = Result.fromJson(homeContent);
++            if (result.getList().size() > 0) return result;
++            String homeVideoContent = spider.homeVideoContent();
++            SpiderDebug.log(homeVideoContent);
++            result.setList(Result.fromJson(homeVideoContent).getList());
++            return result;
++        } else if (site.getType() == 4) {
++            ArrayMap<String, String> params = new ArrayMap<>();
++            params.put("filter", "true");
++            String homeContent = call(site, params, false);
++            SpiderDebug.log(homeContent);
++            return Result.fromJson(homeContent);
++        } else {
++            String homeContent = OkHttp.newCall(site.getApi(), site.getHeaders()).execute().body().string();
++            SpiderDebug.log(homeContent);
++            return fetchPic(site, Result.fromType(site.getType(), homeContent));
++        }
++    }
++
++    // 0020: 当前首页站点爬虫加载/请求失败（如加固 jar 在 Android 4.4 上不兼容）时，
++    // 依次尝试配置中的其他站点（最多 4 个，跳过需要额外下载 jar 的站点以免卡住首页），
++    // 找到可用站点后临时切换首页并提示用户，避免首页直接空白。
++    private Result tryFallbackHome(Site failed) {
++        int tried = 0;
++        for (Site site : VodConfig.get().getSites()) {
++            if (tried >= 4) break;
++            if (Thread.currentThread().isInterrupted()) break;
++            if (site.getKey().equals(failed.getKey())) continue;
++            if (site.getApi().isEmpty()) continue;
++            int type = site.getType();
++            if (type != 0 && type != 1 && type != 3 && type != 4) continue;
++            if (type == 3 && !jarCached(site.getJar())) continue;
++            tried++;
++            try {
++                Result result = loadHome(site);
++                if (result.getList().isEmpty() && result.getTypes().isEmpty()) continue;
++                VodConfig.get().setHomeTemp(site);
++                String failedName = failed.getName().isEmpty() ? failed.getKey() : failed.getName();
++                String siteName = site.getName().isEmpty() ? site.getKey() : site.getName();
++                String msg = "首页站点 " + failedName + " 不可用，已临时切换到 " + siteName;
++                LogFile.d("SiteViewModel", "home fallback ok: " + msg + " failed=" + failed.getKey() + " site=" + site.getKey());
++                App.post(() -> Notify.show(msg));
++                return result;
++            } catch (Throwable e) {
++                LogFile.e("SiteViewModel", "home fallback failed site=" + site.getKey(), e);
++            }
++        }
++        return null;
++    }
++
++    private boolean jarCached(String jar) {
++        try {
++            if (jar == null || jar.isEmpty()) return false;
++            if (jar.startsWith("http")) return com.github.catvod.utils.Path.jar(jar.split(";md5;")[0]).exists();
++            return true;
++        } catch (Throwable e) {
++            return false;
++        }
++    }
++
+     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {
+         execute(result, () -> {
+             Site site = VodConfig.get().getSite(key);
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index 65d0530..cd1bf2c 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -47,6 +47,7 @@ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.fongmi.android.tv.utils.Util;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ import com.google.common.net.HttpHeaders;
+ import com.orhanobut.logger.Logger;
+@@ -64,6 +65,7 @@ import master.flame.danmaku.danmaku.model.BaseDanmaku;
+ import master.flame.danmaku.danmaku.model.DanmakuTimer;
+ import master.flame.danmaku.ui.widget.DanmakuView;
+ import tv.danmaku.ijk.media.player.IMediaPlayer;
++import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+ import tv.danmaku.ijk.media.player.ui.IjkVideoView;
+ 
+ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCallback, DrawHandler.Callback {
+@@ -107,6 +109,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     private int count;
+     private int player;
+     private int retry;
++    private static volatile boolean fallbackNotified;
+ 
+     public static Players create(Activity activity) {
+         Players player = new Players(activity);
+@@ -139,7 +142,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     }
+ 
+     private Players(Activity activity) {
+-        player = Setting.getPlayer();
++        player = checkPlayer(Setting.getPlayer());
+         decode = Setting.getDecode(player);
+         builder = new StringBuilder();
+         runnable = ErrorEvent::timeout;
+@@ -148,6 +151,21 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+         createSession(activity);
+     }
+ 
++    // 0020: IJK 原生库不可用（旧版 libplayer.so 残留 / 加载失败 / 缺少 _stop 等 native 方法）时自动降级到 EXO，
++    // 避免直播页切换接口、点停止等场景在主线程抛 UnsatisfiedLinkError 直接崩溃。
++    private int checkPlayer(int player) {
++        if (player == IJK && !IjkMediaPlayer.isNativeAvailable()) {
++            String err = IjkMediaPlayer.getNativeError();
++            LogFile.e("Players", "IJK 不可用，自动切换为 EXO: " + err);
++            if (!fallbackNotified) {
++                fallbackNotified = true;
++                App.post(() -> Notify.show("IJK 播放器不可用，已自动切换为 EXO 播放器"));
++            }
++            return EXO;
++        }
++        return player;
++    }
++
+     private void createSession(Activity activity) {
+         session = createSession(activity, "TV");
+         session.setCallback(SessionCallback.create(this));
+@@ -244,6 +262,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     }
+ 
+     public void setPlayer(int player) {
++        player = checkPlayer(player);
+         if (this.player != player) reset();
+         if (this.player != player) stop();
+         this.player = player;
+diff --git a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java
+index f54016e..462f452 100644
+--- a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java
++++ b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java
+@@ -11,6 +11,7 @@ public abstract class IjkLibLoader {
+     private final String[] nativeLibraries;
+     private boolean loadAttempted;
+     private boolean isAvailable;
++    private String failure;
+ 
+     public IjkLibLoader(String... libraries) {
+         nativeLibraries = libraries;
+@@ -25,12 +26,17 @@ public abstract class IjkLibLoader {
+             }
+             isAvailable = true;
+         } catch (Throwable exception) {
++            failure = exception.toString();
+             // Log a warning as an attempt to check for the library indicates that the app depends on an
+             // extension and generally would expect its native libraries to be available.
+-            Log.w(TAG, "Failed to load " + Arrays.toString(nativeLibraries));
++            Log.w(TAG, "Failed to load " + Arrays.toString(nativeLibraries), exception);
+         }
+         return isAvailable;
+     }
+ 
++    public synchronized String getFailure() {
++        return failure == null ? "" : failure;
++    }
++
+     protected abstract void loadLibrary(String name);
+ }
+diff --git a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java
+index b6df2b2..4d62332 100644
+--- a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java
++++ b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java
+@@ -174,12 +174,45 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+ 
+     private static volatile boolean mIsNativeInitialized = false;
+ 
+-    private static void initNativeOnce() {
+-        if (mIsNativeInitialized) return;
+-        native_init();
+-        native_setDot(0);
+-        native_setLogLevel(IjkMediaPlayer.IJK_LOG_SILENT);
+-        mIsNativeInitialized = true;
++    // 0020: IJK 原生库兜底。部分 Android 4.4 电视盒子升级安装后会残留旧版 libplayer.so，
++    // JNI 注册表缺少 _stop 等 native 方法，调用时抛 UnsatisfiedLinkError 直接崩溃（直播页切换接口/点停止）。
++    // 这里统一拦截 LinkageError 并标记 IJK 不可用，上层据此自动降级到 EXO/系统播放器。
++    private static volatile boolean sNativeBroken = false;
++    private static volatile String sNativeError = "";
++
++    public static boolean isNativeAvailable() {
++        return !sNativeBroken && LOADER.isAvailable();
++    }
++
++    public static String getNativeError() {
++        String err = sNativeError;
++        if ((err == null || err.length() == 0) && !LOADER.isAvailable()) err = "loadLibrary: " + LOADER.getFailure();
++        return err == null ? "" : err;
++    }
++
++    private static void markNativeBroken(String method, Throwable t) {
++        sNativeError = method + ": " + t;
++        if (sNativeBroken) return;
++        sNativeBroken = true;
++        DebugLog.e(TAG, "native unavailable, fallback required: " + sNativeError, t);
++        try {
++            com.github.catvod.utils.LogFile.e("IjkMediaPlayer", "native methods unavailable, IJK disabled: " + sNativeError, t);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static boolean initNativeOnce() {
++        if (mIsNativeInitialized) return true;
++        try {
++            native_init();
++            native_setDot(0);
++            native_setLogLevel(IjkMediaPlayer.IJK_LOG_SILENT);
++            mIsNativeInitialized = true;
++            return true;
++        } catch (LinkageError e) {
++            markNativeBroken("native_init", e);
++            return false;
++        }
+     }
+ 
+     /**
+@@ -197,9 +230,16 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     }
+ 
+     private void initPlayer() {
+-        if (!LOADER.isAvailable()) return;
+-        initNativeOnce();
+-        native_setup(new WeakReference<>(this));
++        if (!LOADER.isAvailable()) {
++            markNativeBroken("loadLibrary", new UnsatisfiedLinkError(LOADER.getFailure()));
++            return;
++        }
++        if (!initNativeOnce()) return;
++        try {
++            native_setup(new WeakReference<>(this));
++        } catch (LinkageError e) {
++            markNativeBroken("native_setup", e);
++        }
+     }
+ 
+     private void initHandler() {
+@@ -230,7 +270,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     @Override
+     public void setDisplay(SurfaceHolder sh) {
+         mSurfaceHolder = sh;
+-        _setVideoSurface(sh != null ? sh.getSurface() : null);
++        try {
++            _setVideoSurface(sh != null ? sh.getSurface() : null);
++        } catch (LinkageError e) {
++            markNativeBroken("_setVideoSurface", e);
++        }
+         updateSurfaceScreenOn();
+     }
+ 
+@@ -255,7 +299,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     @Override
+     public void setSurface(Surface surface) {
+         mSurfaceHolder = null;
+-        _setVideoSurface(surface);
++        try {
++            _setVideoSurface(surface);
++        } catch (LinkageError e) {
++            markNativeBroken("_setVideoSurface", e);
++        }
+         updateSurfaceScreenOn();
+     }
+ 
+@@ -344,7 +392,12 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+ 
+     @Override
+     public void prepareAsync() throws IllegalStateException {
+-        _prepareAsync();
++        try {
++            _prepareAsync();
++        } catch (LinkageError e) {
++            markNativeBroken("_prepareAsync", e);
++            throw e;
++        }
+     }
+ 
+     public native void _prepareAsync() throws IllegalStateException;
+@@ -352,7 +405,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     @Override
+     public void start() throws IllegalStateException {
+         stayAwake(true);
+-        _start();
++        try {
++            _start();
++        } catch (LinkageError e) {
++            markNativeBroken("_start", e);
++        }
+     }
+ 
+     private native void _start() throws IllegalStateException;
+@@ -360,7 +417,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     @Override
+     public void stop() throws IllegalStateException {
+         stayAwake(false);
+-        _stop();
++        try {
++            _stop();
++        } catch (LinkageError e) {
++            markNativeBroken("_stop", e);
++        }
+     }
+ 
+     private native void _stop() throws IllegalStateException;
+@@ -368,7 +429,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     @Override
+     public void pause() throws IllegalStateException {
+         stayAwake(false);
+-        _pause();
++        try {
++            _pause();
++        } catch (LinkageError e) {
++            markNativeBroken("_pause", e);
++        }
+     }
+ 
+     private native void _pause() throws IllegalStateException;
+@@ -508,7 +573,13 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+         stayAwake(false);
+         resetListeners();
+         updateSurfaceScreenOn();
+-        if (LOADER.isAvailable()) _release();
++        if (LOADER.isAvailable()) {
++            try {
++                _release();
++            } catch (LinkageError e) {
++                markNativeBroken("_release", e);
++            }
++        }
+     }
+ 
+     private native void _release();
+@@ -517,7 +588,13 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     public void reset() {
+         stayAwake(false);
+         mEventHandler.removeCallbacksAndMessages(null);
+-        if (LOADER.isAvailable()) _reset();
++        if (LOADER.isAvailable()) {
++            try {
++                _reset();
++            } catch (LinkageError e) {
++                markNativeBroken("_reset", e);
++            }
++        }
+         mVideoWidth = 0;
+         mVideoHeight = 0;
+     }
+@@ -533,7 +610,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+     public void setLooping(boolean looping) {
+         int loopCount = looping ? 0 : 1;
+         setOption(OPT_CATEGORY_PLAYER, "loop", loopCount);
+-        _setLoopCount(loopCount);
++        try {
++            _setLoopCount(loopCount);
++        } catch (LinkageError e) {
++            markNativeBroken("_setLoopCount", e);
++        }
+     }
+ 
+     private native void _setLoopCount(int loopCount);
+@@ -545,20 +626,34 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+      */
+     @Override
+     public boolean isLooping() {
+-        int loopCount = _getLoopCount();
+-        return loopCount != 1;
++        try {
++            int loopCount = _getLoopCount();
++            return loopCount != 1;
++        } catch (LinkageError e) {
++            markNativeBroken("_getLoopCount", e);
++            return false;
++        }
+     }
+ 
+     private native int _getLoopCount();
+ 
+     @Override
+     public void setSpeed(float speed) {
+-        _setPropertyFloat(FFP_PROP_FLOAT_PLAYBACK_RATE, speed);
++        try {
++            _setPropertyFloat(FFP_PROP_FLOAT_PLAYBACK_RATE, speed);
++        } catch (LinkageError e) {
++            markNativeBroken("_setPropertyFloat", e);
++        }
+     }
+ 
+     @Override
+     public float getSpeed() {
+-        return _getPropertyFloat(FFP_PROP_FLOAT_PLAYBACK_RATE, 1.0f);
++        try {
++            return _getPropertyFloat(FFP_PROP_FLOAT_PLAYBACK_RATE, 1.0f);
++        } catch (LinkageError e) {
++            markNativeBroken("_getPropertyFloat", e);
++            return 1.0f;
++        }
+     }
+ 
+     public int getVideoDecoder() {
+@@ -721,7 +816,11 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
+ 
+     protected void finalize() throws Throwable {
+         super.finalize();
+-        native_finalize();
++        try {
++            native_finalize();
++        } catch (Throwable e) {
++            markNativeBroken("native_finalize", e);
++        }
+     }
+ 
+     public void httphookReconnect() {
+diff --git a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
+index d9e28f4..2b04ee2 100644
+--- a/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
++++ b/ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java
+@@ -135,17 +135,37 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+     public void setPlayer(int type) {
+         if (mCurrentPlayer == type) return;
+         if (mPlayer != null) release();
++        // 0020: IJK 原生库不可用（旧 so 残留 / 加载失败）时改用系统播放器，避免后续 stop/pause 等 native 调用崩溃
++        if (type == PLAYER_IJK && !IjkMediaPlayer.isNativeAvailable()) {
++            logIjkFallback();
++            type = PLAYER_SYS;
++        }
+         mCurrentPlayer = type;
+         switch (type) {
+             case PLAYER_SYS:
+                 mPlayer = new AndroidMediaPlayer().setListener(this);
+                 break;
+             case PLAYER_IJK:
+-                mPlayer = new IjkMediaPlayer().setListener(this);
++                try {
++                    mPlayer = new IjkMediaPlayer().setListener(this);
++                } catch (Throwable e) {
++                    logIjkFallback();
++                    mCurrentPlayer = PLAYER_SYS;
++                    mPlayer = new AndroidMediaPlayer().setListener(this);
++                }
+                 break;
+         }
+     }
+ 
++    private void logIjkFallback() {
++        String err = IjkMediaPlayer.getNativeError();
++        Log.w(TAG, "IJK native unavailable, fallback to system player: " + err);
++        try {
++            com.github.catvod.utils.LogFile.e("IjkVideoView", "IJK 不可用，回退系统播放器: " + err);
++        } catch (Throwable ignored) {
++        }
++    }
++
+     public void addListener(IMediaPlayer.Listener listener) {
+         mListener = listener;
+     }
+@@ -234,14 +254,22 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+ 
+     public void stop() {
+         if (mPlayer == null) return;
+-        mPlayer.stop();
++        try {
++            mPlayer.stop();
++        } catch (Throwable e) {
++            Log.w(TAG, "stop ignored: " + e);
++        }
+         reset();
+     }
+ 
+     public void release() {
+         if (mPlayer == null) return;
+         mCurrentPlayer = PLAYER_NONE;
+-        mPlayer.release();
++        try {
++            mPlayer.release();
++        } catch (Throwable e) {
++            Log.w(TAG, "release ignored: " + e);
++        }
+         mPlayer = null;
+         reset();
+     }
+@@ -259,8 +287,16 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+     @Override
+     public void start() {
+         if (isInPlaybackState()) {
+-            mPlayer.start();
+-            mCurrentState = STATE_PLAYING;
++            try {
++                mPlayer.start();
++                mCurrentState = STATE_PLAYING;
++            } catch (Throwable e) {
++                Log.w(TAG, "start failed: " + e);
++                mCurrentState = STATE_ERROR;
++                mTargetState = STATE_ERROR;
++                onError(mPlayer, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0);
++                return;
++            }
+         }
+         mTargetState = STATE_PLAYING;
+     }
+@@ -268,8 +304,12 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+     @Override
+     public void pause() {
+         if (isInPlaybackState() && mPlayer.isPlaying()) {
+-            mPlayer.pause();
+-            mCurrentState = STATE_PAUSED;
++            try {
++                mPlayer.pause();
++                mCurrentState = STATE_PAUSED;
++            } catch (Throwable e) {
++                Log.w(TAG, "pause ignored: " + e);
++            }
+         }
+         mTargetState = STATE_PAUSED;
+     }
+@@ -292,8 +332,13 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+     }
+ 
+     public void seekTo(long positionMs) {
++        if (mPlayer == null) return;
+         onInfo(mPlayer, IMediaPlayer.MEDIA_INFO_BUFFERING_START, 0);
+-        mPlayer.seekTo(positionMs);
++        try {
++            mPlayer.seekTo(positionMs);
++        } catch (Throwable e) {
++            Log.w(TAG, "seekTo ignored: " + e);
++        }
+     }
+ 
+     public void setSpeed(float speed) {
+@@ -359,7 +404,11 @@ public class IjkVideoView extends FrameLayout implements MediaController.MediaPl
+ 
+     @Override
+     public int getAudioSessionId() {
+-        return mPlayer.getAudioSessionId();
++        try {
++            return mPlayer.getAudioSessionId();
++        } catch (Throwable e) {
++            return 0;
++        }
+     }
+ 
+     public boolean haveTrack(int type) {

@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 二十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）+ 手机版 AI 增强（0018：参考影视 5.9.x，新增 AI 字幕翻译、AI 音轨翻译、字幕 OCR 识别并翻译、AI 设置弹窗与手机设置页入口；**保持 minSdk 19**，新功能按系统版本运行时门控——AI 字幕/音轨翻译需 API 21+、OCR 需 API 24+，低版本点击时提示；电视版不提供入口，仅保持编译兼容）+ 推送剧集局域网发现可靠性（0019：服务端新增 UDP 9979 发现应答；扫描改为 UDP 广播 + 各网卡 /24 段并行 TCP 探测 + 已知地址复探；推送弹窗打开即自动扫描并显示本机 IP/进度/结果，新增手动输入电视端 IP、推送超时放宽到 15 秒；声明并申请 Android 16/17 本地网络权限，解决「推送到电视找不到设备」）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）+ 手机批量解析直链并推送老电视端（0017：一次解析当前线路全部剧集，局域网推送后在老电视生成标准剧集列表，不依赖 JS/WebView）+ 手机版 AI 增强（0018：参考影视 5.9.x，新增 AI 字幕翻译、AI 音轨翻译、字幕 OCR 识别并翻译、AI 设置弹窗与手机设置页入口；**保持 minSdk 19**，新功能按系统版本运行时门控——AI 字幕/音轨翻译需 API 21+、OCR 需 API 24+，低版本点击时提示；电视版不提供入口，仅保持编译兼容）+ 推送剧集局域网发现可靠性（0019：服务端新增 UDP 9979 发现应答；扫描改为 UDP 广播 + 各网卡 /24 段并行 TCP 探测 + 已知地址复探；推送弹窗打开即自动扫描并显示本机 IP/进度/结果，新增手动输入电视端 IP、推送超时放宽到 15 秒；声明并申请 Android 16/17 本地网络权限，解决「推送到电视找不到设备」）+ 播放器崩溃兜底与爬虫加载回退（0020：IJK 原生方法缺失如旧版 `libplayer.so` 残留导致的 `_stop` `UnsatisfiedLinkError` 不再崩溃，直播页切换接口/点停止自动降级 EXO 并提示；加固爬虫 jar 如 `np.protect` 初始化失败换新 `DexClassLoader` 重试一次并提示兼容性；首页站点爬虫加载失败自动尝试其他已缓存站点并临时切换首页，不写回配置）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -36,8 +36,9 @@
 | `0017-oktv-kitkat-episode-pack-push.patch` | 12（新增 2） | 手机端批量解析推送剧集包：新增 `EpisodePack` 与手机 `PushEpisodesDialog`；`SiteViewModel` 抽出 `parseEpisode()` 复用取链逻辑并让 `push_agent` 详情/播放支持标准剧集包；`Action` 新增 `/action?do=episodes` 接收，`ServerEvent` 新增 `EPISODES`；手机选集弹窗加「推送到电视」，两端首页收到后进入标准播放页 |
 | `0019-oktv-kitkat-lan-discovery-reliability.patch` | 9（新增 3） | 局域网发现可靠性：新增 `LanDiscover`（本机 IPv4 排序、/24 前缀、广播地址）；`Server` 新增 UDP 9979 发现应答并修复端口重试空指针；`ScanTask` 重写为 UDP 广播 + 多网卡 /24 段并行探测（24 线程、800ms 超时）+ 已知地址复探，新增 `onScanStart/onScanProgress/onScanDone` 回调；手机 `PushEpisodesDialog` 换独立布局（自动扫描、状态提示、手动输入电视 IP、推送超时 15 秒）；清单声明 `ACCESS_LOCAL_NETWORK` 并在 Android 16+ 申请 |
 | `0018-oktv-kitkat-mobile-ai-subtitle-audio-ocr.patch` | 21（新增 9） | 手机版 AI 增强：`FeatureGate`（按系统版本门控）、`AiConfig`、`AiClient`（OpenAI 兼容 / Gemini）、`AiSubtitleManager`（外挂字幕批量翻译为译文 SRT 并挂载）、`PcmTapAudioProcessor` + `AiAudioTranslator`（EXO 音频管线旁路采样→16k 单声道 WAV→识别+翻译）、`AiOcr`（截当前帧交多模态模型识别硬字幕并翻译）、手机 `AiSettingDialog` 与设置页入口、控制栏「AI音轨」、字幕对话框「AI译」「OCR」、双端字符串 |
+| `0020-oktv-kitkat-ijk-crash-crawler-fallback.patch` | 7（均为修改） | 播放器崩溃兜底与爬虫加载回退：`IjkMediaPlayer`/`IjkVideoView`/`IjkLibLoader` 保护所有关键 native 调用，IJK 不可用时回退系统播放器；`Players` 选择 IJK 但不可用时自动改用 EXO 并提示；`JarLoader` 加载失败清理旧加载器后用新 `DexClassLoader` 重试一次、记录 init 失败与加固壳兼容性提示；`SiteViewModel`/`VodConfig` 首页站点失败时自动尝试其他已缓存站点并临时切换首页（不写回配置） |
 
-十九个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 → 0019 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+二十个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 → 0019 → 0020 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -601,7 +602,39 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十二、验证记录（本机实测，2026-12-23 / 24）
+## 二十二、0020：播放器 IJK 崩溃兜底与爬虫加载失败回退（7 个文件，均为修改）
+
+### 22.1 问题
+
+真机日志（电视端 `oktv-debug.log`，Android 4.4）记录到两类问题：
+
+| 现象 | 原因 |
+|---|---|
+| 直播页切换直播接口或点停止时应用闪退，崩溃栈 `java.lang.UnsatisfiedLinkError: Native method not found: tv.danmaku.ijk.media.player.IjkMediaPlayer._stop:()V` | 设备实际加载的 `libplayer.so` 与当前 APK 的 Java 层不匹配（常见于覆盖安装后残留的旧版 so）：Java 层声明的 `_stop` 等 native 方法在旧 so 中不存在，调用即抛 `UnsatisfiedLinkError`。`IjkMediaPlayer` 的 native 调用原无任何异常保护，直播页 `Players.setPlayer()`/`stop()`/`reset()` 与 `IjkVideoView.stop()` 均在主线程直接调用，异常直接导致进程退出；切换直播接口与点停止都会走到 `_stop`，因此表现为「切换接口后崩溃」 |
+| 首页弹「加载失败」，日志 `spider init failed`，异常栈含 `np.protect` 与 `csp_Yidong4K.init` | 该站点爬虫 jar 经 `np.protect`（NP 管理器加固壳）处理，其 `init` 在 Android 4.4/Dalvik 上抛空指针；异常发生在第三方加固字节码内部，无法从本仓库源码修复。原 `JarLoader` 加载失败后不重试，首页站点失败后也不尝试其他站点，首页直接空白 |
+
+### 22.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `ijkplayer/.../IjkLibLoader.java` | 记录原生库加载失败原因 `failure`，新增 `getFailure()` 供上层日志显示 |
+| `ijkplayer/.../IjkMediaPlayer.java` | 新增静态标记 `sNativeBroken`/`sNativeError` 与 `isNativeAvailable()`/`getNativeError()`/`markNativeBroken(method, t)`；`initNativeOnce()`/`initPlayer()`/`setDisplay()`/`setSurface()`/`prepareAsync()`/`start()`/`stop()`/`pause()`/`release()`/`reset()`/`setLooping()`/`isLooping()`/`setSpeed()`/`getSpeed()`/`finalize()` 的 native 调用全部包 `try/catch (LinkageError)`（`UnsatisfiedLinkError` 为其子类），捕获后标记 IJK 不可用、写入 `LogFile` 并安全返回（`prepareAsync` 继续抛出由上层回调错误；`start` 失败回调 `onError`） |
+| `ijkplayer/.../IjkVideoView.java` | `setPlayer(PLAYER_IJK)` 时若 `IjkMediaPlayer.isNativeAvailable()` 为 false 或构造抛异常，自动改用系统播放器并记录日志；`stop()`/`pause()`/`release()`/`seekTo()`/`start()`/`getAudioSessionId()` 增加 try/catch 保护，不再因播放器内部异常崩溃 |
+| `app/.../player/Players.java` | 新增 `checkPlayer()`：选择 IJK 但 IJK 不可用时自动改为 EXO，首次通过 `Notify` 提示「IJK 播放器不可用，已自动切换为 EXO 播放器」并写 `LogFile`；构造函数与 `setPlayer(int)` 入口均调用，覆盖直播页切换接口/点停止/自动换源等全部路径 |
+| `app/.../api/loader/JarLoader.java` | `getSpider` 拆出 `createSpider`：首次失败（含 `init` 抛异常）时 `resetLoader(Util.md5(jar))` 清理该 jar 的旧加载器/方法/已实例化爬虫，再用新 `DexClassLoader` 重试一次；`spider.init` 失败单独记录 `api/class/ext`；最终失败原因附 `hint()`——异常栈类名含 `np.protect` 时提示「该爬虫 jar 经过 np.protect 加固，其内部异常多与 Android 4.4/Dalvik 不兼容有关，建议更换其他首页站点」；`lastError` 携带上述提示 |
+| `app/.../api/config/VodConfig.java` | 新增 `setHomeTemp(Site)`：仅内存切换当前首页站点，不写回配置与数据库 |
+| `app/.../model/SiteViewModel.java` | `homeContent()` 拆出 `loadHome(site)`；首页站点失败时 `tryFallbackHome(site)` 依次尝试配置中其他站点（最多 4 个，跳过空 api、非 0/1/3/4 类型、jar 未缓存的 type 3），成功且返回列表/分类非空时调用 `setHomeTemp` 临时切换首页并弹「首页站点 X 不可用，已临时切换到 Y」、写日志；全部失败仍抛原异常走原有「加载失败：…」提示 |
+
+### 22.3 说明与限制
+
+1. IJK 不可用多为旧安装残留的旧版 `libplayer.so` 与当前版本不匹配；降级为 EXO 后点播/直播均可继续播放，仅少数仅 IJK 支持的场景不可用；重装应用或清除应用数据可清掉旧原生库残留，一般可恢复 IJK。
+2. `isNativeAvailable()` 只在首次调用时尝试加载原生库（结果由 `IjkLibLoader` 缓存），后续判断为常量开销，不会在 UI 线程反复加载。
+3. `np.protect` 等加固爬虫 jar 的初始化异常位于第三方字节码内部，宿主无法根治；0020 只做重试、日志可见与首页临时回退。
+4. 首页临时切换不写回配置：下次启动仍按用户原首页站点尝试，仍失败会再次自动回退；若想长期使用回退站点，请在设置中手动更换首页站点。
+
+---
+
+## 二十三、验证记录（本机实测，2026-12-23 / 24）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -697,6 +730,8 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 | 0018 后双端 Java 编译（`verify15`：`:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac` + `:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac`） | 两个任务 BUILD SUCCESSFUL（1m48s，0 error）；patchgen8 二次增量编译 10s 成功；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0019 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 19 个补丁）`git apply` | 通过，0 reject；19 个补丁按序全部干净应用；0019 共 9 个文件（新增 3、修改 6）；`.rej`/`.orig` 0 个；与 `_ok/patchgen8`/`_ok/work` 的 `app/src` 0 差异 |
 | 0019 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（1m57s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0020 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 20 个补丁）`git apply` | 通过，0 reject；20 个补丁按序全部干净应用；0020 共 7 个文件（均为修改）；`.rej`/`.orig` 0 个；与 `_ok/patchgen8`/`_ok/work` 0 差异 |
+| 0020 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（17s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -704,7 +739,7 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十三、Android 4.4 上的已知边界
+## 二十四、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -719,3 +754,4 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 11. **手机版 AI 功能（0018）**：需用户自备 OpenAI 兼容或 Gemini 的 API Key 并联网，调用费用自理；Key 只保存在本机 `Prefers`，不会上传到本项目。AI 字幕/音轨翻译要求 Android 5.0+，OCR 要求 Android 7.0+，低版本点击会提示需要更高系统而不会崩溃；AI 字幕翻译与 AI 音轨翻译仅 EXO 播放器支持，OCR 截取的是片源画面帧，EXO/IJK 均可用；电视版不提供这些入口。AI 字幕翻译为整批 24 条送模型，可能对个别语气词/断句做合并改写，字幕时间轴不变；音轨翻译约 4 秒窗口 + 网络耗时，整体约 6 秒延迟，属于辅助理解而非精确实时字幕；OCR 由多模态模型直接识别并翻译，清晰硬字幕效果较好，花体/竖排/复杂背景/遮挡时可能漏字误识，且显示会滞后画面约 1–3 秒。
 12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、模块化爬虫运行时（Python/Chaquopy 要求 minSdk 21+，与 Android 4.4 冲突）均未移植；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。
 13. **推送剧集的局域网前提（0019）**：手机与电视必须在同一路由器/热点下且未开启 AP 隔离；电视端本应用需保持运行（服务在进入首页时启动、退出应用时停止，端口默认 9978，被占用时自动顺延）；UDP 广播发现依赖路由器转发局域网广播，若被拦截会自动回落到各网卡 /24 段 TCP 探测（最多 3 个子网、每地址 800ms 超时，约 2–4 秒）；部分 Android 16/17 系统需要授予本地网络权限（弹窗首次打开时会申请）。跨网段/AP 隔离环境请用「+」手动输入电视端 IP，若仍连不上即为网络本身不通。
+14. **IJK 降级与加固爬虫（0020）**：设备上 IJK 原生库不可用（常见于旧版 `libplayer.so` 残留）或加载失败时，应用自动降级为 EXO/系统播放器，不再崩溃，但部分仅 IJK 支持的场景不可用；重装应用或清除应用数据可清掉旧原生库残留，一般可恢复 IJK。经 `np.protect` 等工具加固的爬虫 jar 若在 Android 4.4 上初始化失败，应用只能换新类加载器重试一次并在提示/日志中说明，无法从宿主侧修复，建议在设置中改用其他兼容首页站点；首页失败时会自动临时切换到配置中其他已缓存站点（不写回配置，下次启动仍按原首页尝试）。

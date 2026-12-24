@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 19 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 20 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -32,6 +32,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      /24 段并行 TCP 探测（24 线程、800ms 超时）+ 已知地址复探；推送弹窗打开即自动扫描并显示本机 IP/
 #      进度/结果提示，新增手动输入电视 IP（AP 隔离/跨网段时可用）、推送超时放宽到 15 秒，
 #      并声明/申请 Android 16+/17+ 本地网络权限 ACCESS_LOCAL_NETWORK，
+# 0020 播放器崩溃与爬虫加载兜底：IJK 原生方法缺失（旧版 libplayer.so 残留导致 UnsatisfiedLinkError:
+#      _stop）不再在主线程崩溃，直播页切换接口/点停止安全降级并自动切换到 EXO 播放器；
+#      加固爬虫 jar（如 np.protect）init 失败时换新 ClassLoader 重试一次并记录兼容性提示；
+#      首页站点爬虫加载失败时自动尝试其他已缓存站点并临时切换首页（不写回配置），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -50,7 +54,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 4.4 解析内核/嗅探回调兼容与失败自动回退（0016）
 #           + 手机端批量解析直链并推送老电视端生成标准剧集列表（0017）
 #           + 手机版 AI 字幕/音轨翻译与字幕 OCR（高版本功能运行时门控，电视版不受影响）（0018）
-#           + 推送剧集局域网发现可靠性（UDP 广播 + 多网卡扫描 + 手动输入 IP + 状态提示）（0019）。
+#           + 推送剧集局域网发现可靠性（UDP 广播 + 多网卡扫描 + 手动输入 IP + 状态提示）（0019）
+#           + 播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退（0020）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -317,6 +322,17 @@ jobs:
           grep -q 'discoverUdp' app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java || { echo "!! 0019 扫描缺少 UDP 广播发现"; exit 1; }
           grep -q 'push_episodes_manual_title' app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java || { echo "!! 0019 推送对话框缺少手动输入电视 IP"; exit 1; }
           grep -q 'ACCESS_LOCAL_NETWORK' app/src/main/AndroidManifest.xml || { echo "!! 0019 缺少本地网络权限声明"; exit 1; }
+          # 0020: IJK 原生方法缺失崩溃兜底 + 爬虫加载失败重试/首页回退
+          grep -q 'isNativeAvailable' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java || { echo "!! 0020 IjkMediaPlayer 缺少原生库可用性判定"; exit 1; }
+          grep -q 'markNativeBroken' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java || { echo "!! 0020 IjkMediaPlayer 缺少 native 异常兜底"; exit 1; }
+          grep -q 'checkPlayer' app/src/main/java/com/fongmi/android/tv/player/Players.java || { echo "!! 0020 Players 缺少 IJK 不可用自动降级"; exit 1; }
+          grep -q 'tryFallbackHome' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0020 SiteViewModel 缺少首页站点回退"; exit 1; }
+          grep -q 'resetLoader' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫失败重试"; exit 1; }
+          grep -q 'getFailure' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java || { echo "!! 0020 IjkLibLoader 缺少加载失败原因记录"; exit 1; }
+          grep -q 'logIjkFallback' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java || { echo "!! 0020 IjkVideoView 缺少系统播放器回退"; exit 1; }
+          grep -q 'createSpider' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫重试实现"; exit 1; }
+          grep -q 'np.protect' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少加固壳兼容性提示"; exit 1; }
+          grep -q 'setHomeTemp' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0020 VodConfig 缺少首页临时切换"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -685,6 +701,7 @@ jobs:
           - 0017：手机端批量解析推送剧集包（适配 Android 5/9 以下老电视）——手机选集弹窗新增「推送到电视」，一次解析当前线路全部剧集直链（含请求头与时效），通过局域网 9978 端口 `/action?do=episodes` 推送到电视；电视端生成标准 `Vod/Flag/Episode`，复用现有选集、自动连播与历史记录，全程不依赖 JS 引擎或 WebView
           - 0018：手机端 AI 增强（高版本系统功能，运行时按系统版本门控；电视版仍完整兼容 Android 4.4）——设置页新增「AI 翻译与字幕识别」（OpenAI 兼容 / Google Gemini 接口、API Key、模型与目标语言，仅保存在本机）；字幕轨对话框新增「AI译」（把当前外挂字幕分批翻译并生成译文 SRT 挂载，复用字幕偏移/缩放/样式）与「OCR」（定时截取当前画面帧识别硬字幕并翻译，浮层显示译文）；控制栏新增「AI音轨」（从 EXO 音频管线取 PCM 分段识别并翻译，浮层显示，约数秒延迟）。AI 翻译需要 Android 5.0+，字幕 OCR 需要 Android 7.0+，低版本点击会提示系统版本要求；需自行填写可用的 AI 服务 API Key
           - 0019：修复「推送到电视」找不到设备——服务端新增 UDP 9979 局域网发现应答；手机端扫描改为 UDP 广播 + 各网卡所在子网并行探测 + 已保存地址复探，打开推送弹窗自动扫描并显示本机 IP、扫描进度与结果提示；新增右上角「+」手动输入电视端 IP（路由器开启 AP 隔离或跨网段时可用）；推送超时由 2 秒放宽到 15 秒；新增 Android 16+/17+ 本地网络权限声明与申请
+          - 0020：修复直播界面切换直播接口/点停止时的崩溃——IJK 原生库旧版 `libplayer.so` 残留导致 `UnsatisfiedLinkError: Native method not found: IjkMediaPlayer._stop`，现对 IJK 生命周期 native 调用统一兜底拦截并标记不可用，`Players` 自动降级为 EXO 播放器（IJK 加载失败时回退系统播放器并记录日志）；爬虫加载失败（如 `np.protect` 加固 jar 在 Android 4.4 上 `init` 抛 NPE）时换新 `DexClassLoader` 重试一次并给出兼容性提示；首页站点爬虫加载失败时自动尝试配置中的其他已缓存站点并临时切换首页（不写回配置，下次启动仍按原首页尝试），首页不再直接空白
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -696,7 +713,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0019` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0020` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

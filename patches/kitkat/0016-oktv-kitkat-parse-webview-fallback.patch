@@ -1,0 +1,395 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index 4c965a6..1cb0da9 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv;
+ 
+ 
+ import android.content.Intent;
++import android.os.Build;
+ import android.provider.Settings;
+ 
+ import com.fongmi.android.tv.player.Players;
+@@ -604,7 +605,8 @@ public class Setting {
+     }
+ 
+     public static int getParseWebView() {
+-        return Prefers.getInt("parse_webview", 0);
++        // Android 4.4 系统 WebView 为 Chromium 33，对现代解析页支持差；leanback APK 已内置 X5 内核
++        return Prefers.getInt("parse_webview", Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP ? 1 : 0);
+     }
+ 
+     public static boolean isSiteSearch() {
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/ParseJob.java b/app/src/main/java/com/fongmi/android/tv/player/ParseJob.java
+index d808076..167df05 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/ParseJob.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/ParseJob.java
+@@ -11,15 +11,19 @@ import com.fongmi.android.tv.bean.Result;
+ import com.fongmi.android.tv.impl.ParseCallback;
+ import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.ui.custom.CustomWebView;
++import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.fongmi.android.tv.utils.Util;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
++import com.github.catvod.utils.LogFile;
+ import com.google.common.net.HttpHeaders;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+ 
+ import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Comparator;
+ import java.util.HashMap;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+@@ -33,26 +37,38 @@ import okhttp3.Headers;
+ 
+ public class ParseJob implements ParseCallback {
+ 
++    private static final int MAX_ATTEMPTS = 4;
++
+     private final List<CustomWebView> webViews;
+     private ExecutorService executor;
+     private ExecutorService infinite;
+     private ParseCallback callback;
++    private List<Parse> candidates;
++    private Result result;
+     private Parse parse;
++    private int attempt;
++    private int failedAttempt;
++    private boolean stopped;
+ 
+     public static ParseJob create(ParseCallback callback) {
+         return new ParseJob(callback);
+     }
+ 
+     public ParseJob(ParseCallback callback) {
+-        this.executor = Executors.newFixedThreadPool(2);
++        this.executor = Executors.newSingleThreadExecutor();
+         this.infinite = Executors.newCachedThreadPool();
+         this.webViews = new ArrayList<>();
+         this.callback = callback;
+     }
+ 
+     public ParseJob start(Result result, boolean useParse) {
++        this.result = result;
+         setParse(result, useParse);
+-        execute(result);
++        this.candidates = getCandidates();
++        this.attempt = 0;
++        this.failedAttempt = -1;
++        LogFile.d("ParseJob", "start web=" + brief(result.getUrl().v()) + " routes=" + candidates.size() + " first=" + describe(parse));
++        execute();
+         return this;
+     }
+ 
+@@ -65,45 +81,72 @@ public class ParseJob implements ParseCallback {
+         parse.setClick(getClick(result));
+     }
+ 
++    private List<Parse> getCandidates() {
++        List<Parse> list = new ArrayList<>();
++        list.add(parse);
++        List<Parse> others = new ArrayList<>();
++        for (Parse item : VodConfig.get().getParses()) {
++            if (item.isEmpty() || same(item, parse)) continue;
++            others.add(item);
++        }
++        Collections.sort(others, new Comparator<Parse>() {
++            @Override
++            public int compare(Parse a, Parse b) {
++                return (a.getType() == 1 ? 0 : 1) - (b.getType() == 1 ? 0 : 1);
++            }
++        });
++        list.addAll(others);
++        return list.size() > MAX_ATTEMPTS ? list.subList(0, MAX_ATTEMPTS) : list;
++    }
++
++    private static boolean same(Parse a, Parse b) {
++        return a == b || (a.getType().equals(b.getType()) && a.getUrl().equals(b.getUrl()) && a.getName().equals(b.getName()));
++    }
++
+     private String getClick(Result result) {
+         String click = VodConfig.get().getSite(result.getKey()).getClick();
+         if (!TextUtils.isEmpty(click)) return click;
+         return result.getClick();
+     }
+ 
+-    private void execute(Result result) {
++    private void execute() {
++        final Parse route = parse;
+         executor.execute(() -> {
++            if (stopped) return;
+             try {
+-                executor.submit(getTask(result)).get(Constant.TIMEOUT_PARSE_DEF, TimeUnit.MILLISECONDS);
++                // 内层任务提交到 cached 线程池，避免与外层单线程互相等待直至超时
++                infinite.submit(getTask(result, route)).get(Constant.TIMEOUT_PARSE_DEF, TimeUnit.MILLISECONDS);
+             } catch (Throwable e) {
++                LogFile.e("ParseJob", "task failed route=" + describe(route), e);
+                 onParseError();
+             }
+         });
+     }
+ 
+-    private Runnable getTask(Result result) {
++    private Runnable getTask(Result result, final Parse route) {
+         return () -> {
+             try {
+-                doInBackground(result.getKey(), result.getUrl().v(), result.getFlag());
++                doInBackground(result.getKey(), result.getUrl().v(), result.getFlag(), route);
+             } catch (Throwable e) {
++                LogFile.e("ParseJob", "route exception " + describe(route), e);
+                 onParseError();
+             }
+         };
+     }
+ 
+-    private void doInBackground(String key, String webUrl, String flag) throws Throwable {
+-        switch (parse.getType()) {
++    private void doInBackground(String key, String webUrl, String flag, Parse route) throws Throwable {
++        switch (route.getType()) {
+             case 0: //嗅探
+-                startWeb(key, parse, webUrl);
++                startWeb(key, route, webUrl);
+                 break;
+             case 1: //Json
+-                jsonParse(parse, webUrl, true);
++                jsonParse(route, webUrl, true);
+                 break;
+             case 2: //Json擴展
+-                jsonExtend(webUrl);
++                jsonExtend(webUrl, route);
+                 break;
+             case 3: //Json聚合
+-                jsonMix(webUrl, flag);
++                jsonMix(webUrl, flag, route);
+                 break;
+             case 4: //超級解析
+                 godParse(webUrl, flag);
+@@ -117,19 +160,19 @@ public class ParseJob implements ParseCallback {
+         String url = Json.safeString(object, "url");
+         JsonObject data = object.getAsJsonObject("data");
+         if (url.isEmpty()) url = Json.safeString(data, "url");
+-        checkResult(getHeader(object), url, item.getName(), error);
++        checkResult(getHeader(object, item), url, item.getName(), error);
+     }
+ 
+-    private void jsonExtend(String webUrl) throws Throwable {
++    private void jsonExtend(String webUrl, Parse route) throws Throwable {
+         LinkedHashMap<String, String> jxs = new LinkedHashMap<>();
+         for (Parse item : VodConfig.get().getParses()) if (item.getType() == 1) jxs.put(item.getName(), item.extUrl());
+-        checkResult(Result.fromObject(BaseLoader.get().jsonExt(parse.getUrl(), jxs, webUrl)));
++        checkResult(Result.fromObject(BaseLoader.get().jsonExt(route.getUrl(), jxs, webUrl)), route);
+     }
+ 
+-    private void jsonMix(String webUrl, String flag) throws Throwable {
++    private void jsonMix(String webUrl, String flag, Parse route) throws Throwable {
+         LinkedHashMap<String, HashMap<String, String>> jxs = new LinkedHashMap<>();
+         for (Parse item : VodConfig.get().getParses()) jxs.put(item.getName(), item.mixMap());
+-        checkResult(Result.fromObject(BaseLoader.get().jsonExtMix(flag, parse.getUrl(), parse.getName(), jxs, webUrl)));
++        checkResult(Result.fromObject(BaseLoader.get().jsonExtMix(flag, route.getUrl(), route.getName(), jxs, webUrl)), route);
+     }
+ 
+     private void godParse(String webUrl, String flag) throws Exception {
+@@ -147,7 +190,7 @@ public class ParseJob implements ParseCallback {
+         try {
+             jsonParse(item, webUrl, false);
+         } catch (Exception e) {
+-            e.printStackTrace();
++            LogFile.e("ParseJob", "god parse failed " + describe(item), e);
+         } finally {
+             latch.countDown();
+         }
+@@ -161,11 +204,11 @@ public class ParseJob implements ParseCallback {
+         }
+     }
+ 
+-    private void checkResult(Result result) {
+-        result.setHeader(parse.getExt().getHeader());
+-        if (result.getUrl().isEmpty()) onParseError();
+-        else if (result.getParse() == 1) startWeb(result.getHeaders(), UrlUtil.convert(result.getUrl().v()));
+-        else onParseSuccess(result.getHeaders(), result.getUrl().v(), result.getJxFrom());
++    private void checkResult(Result parsed, Parse route) {
++        parsed.setHeader(route.getExt().getHeader());
++        if (parsed.getUrl().isEmpty()) onParseError();
++        else if (parsed.getParse() == 1) startWeb(parsed.getHeaders(), UrlUtil.convert(parsed.getUrl().v()));
++        else onParseSuccess(parsed.getHeaders(), parsed.getUrl().v(), parsed.getJxFrom());
+     }
+ 
+     private void startWeb(List<Parse> items, String webUrl) {
+@@ -183,19 +226,26 @@ public class ParseJob implements ParseCallback {
+     }
+ 
+     private void startWeb(String key, String from, Map<String, String> headers, String url, String click) {
+-        App.post(() -> webViews.add(CustomWebView.create(App.get()).start(key, from, headers, url, click, this, !url.contains("player/?url="))));
++        final int current = attempt;
++        App.post(() -> {
++            if (stopped || current != attempt) return;
++            webViews.add(CustomWebView.create(App.get()).start(key, from, headers, url, click, this, !url.contains("player/?url=")));
++        });
+     }
+ 
+-    private Map<String, String> getHeader(JsonObject object) {
++    private Map<String, String> getHeader(JsonObject object, Parse item) {
+         Map<String, String> headers = new HashMap<>();
+         for (Map.Entry<String, JsonElement> entry : object.entrySet()) if (!entry.getValue().isJsonNull() && (entry.getKey().equalsIgnoreCase(HttpHeaders.USER_AGENT) || entry.getKey().equalsIgnoreCase(HttpHeaders.REFERER) || entry.getKey().equalsIgnoreCase("ua"))) headers.put(UrlUtil.fixHeader(entry.getKey()), entry.getValue().getAsString());
+-        if (headers.isEmpty()) return parse.getHeaders();
++        if (headers.isEmpty()) return item.getHeaders();
+         return headers;
+     }
+ 
+     @Override
+     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+         App.post(() -> {
++            if (stopped) return;
++            stopped = true;
++            LogFile.d("ParseJob", "success from=" + from + " attempt=" + (attempt + 1) + "/" + candidates.size() + " url=" + brief(url));
+             if (callback != null) callback.onParseSuccess(headers, url, from);
+             stop();
+         });
+@@ -203,10 +253,26 @@ public class ParseJob implements ParseCallback {
+ 
+     @Override
+     public void onParseError() {
+-        App.post(() -> {
++        App.post(this::handleParseError);
++    }
++
++    private synchronized void handleParseError() {
++        if (stopped || failedAttempt >= attempt) return;
++        failedAttempt = attempt;
++        LogFile.e("ParseJob", "route failed " + describe(parse) + " attempt=" + (attempt + 1) + "/" + candidates.size() + " web=" + brief(result.getUrl().v()));
++        attempt++;
++        if (attempt >= candidates.size()) {
++            String msg = "全部解析线路失败（已尝试 " + candidates.size() + " 条）";
++            LogFile.e("ParseJob", msg);
++            Notify.show("解析失败：" + msg);
++            stopped = true;
+             if (callback != null) callback.onParseError();
+             stop();
+-        });
++        } else {
++            parse = candidates.get(attempt);
++            LogFile.d("ParseJob", "fallback to " + describe(parse));
++            execute();
++        }
+     }
+ 
+     private void stopWeb() {
+@@ -215,6 +281,7 @@ public class ParseJob implements ParseCallback {
+     }
+ 
+     public void stop() {
++        stopped = true;
+         if (executor != null) executor.shutdownNow();
+         if (infinite != null) infinite.shutdownNow();
+         infinite = null;
+@@ -222,4 +289,12 @@ public class ParseJob implements ParseCallback {
+         callback = null;
+         stopWeb();
+     }
+-}
+\ No newline at end of file
++
++    private static String describe(Parse item) {
++        return "name=" + item.getName() + " type=" + item.getType() + " url=" + brief(item.getUrl());
++    }
++
++    private static String brief(String s) {
++        return s == null ? "" : (s.length() > 160 ? s.substring(0, 160) + "..." : s);
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
+index 47bc5fc..fcedaee 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java
+@@ -33,11 +33,13 @@ import com.fongmi.android.tv.impl.ParseCallback;
+ import com.fongmi.android.tv.ui.dialog.WebDialog;
+ import com.fongmi.android.tv.utils.Sniffer;
+ import com.github.catvod.crawler.Spider;
++import com.github.catvod.utils.LogFile;
+ import com.google.common.net.HttpHeaders;
+ import com.orhanobut.logger.Logger;
+ 
+ import java.io.ByteArrayInputStream;
+ import java.util.ArrayList;
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.regex.Pattern;
+@@ -52,6 +54,7 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
+     private WebDialog dialog;
+     private Runnable timer;
+     private boolean detect;
++    private boolean parsed;
+     private String click;
+     private String from;
+     private String key;
+@@ -73,7 +76,11 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
+     }
+ 
+     private void showTbs() {
+-        if (this.getIsX5Core())  Notify.show(R.string.x5webview_parsing);
++        boolean x5 = this.getIsX5Core();
++        LogFile.d("ParseWeb", "core=" + (x5 ? "X5" : "system") + " sdk=" + Build.VERSION.SDK_INT + " setting=" + Setting.getParseWebView());
++        if (x5) Notify.show(R.string.x5webview_parsing);
++        else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP && Setting.getParseWebView() != 0)
++            LogFile.w("ParseWeb", "X5 内核不可用，Android 4.4 已回退系统 WebView");
+     }
+ 
+     @SuppressLint("SetJavaScriptEnabled")
+@@ -124,14 +131,15 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
+         return new WebViewClient() {
+             @Override
+             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+-                String url = request.getUrl().toString();
+-                String host = request.getUrl().getHost();
+-                if (TextUtils.isEmpty(host) || isAd(host)) return empty;
+-                Map<String, String> headers = request.getRequestHeaders();
+-                if (url.contains("challenges.cloudflare.com/turnstile")) App.post(() -> showDialog());
+-                if (detect && url.contains("player/?url=")) onParseAdd(headers, url);
+-                else if (isVideoFormat(url)) onParseSuccess(headers, url);
+-                return super.shouldInterceptRequest(view, request);
++                WebResourceResponse response = intercept(request.getUrl().toString(), request.getRequestHeaders());
++                return response != null ? response : super.shouldInterceptRequest(view, request);
++            }
++
++            // API 19 系统 WebView 只回调 String 重载；TBS 44286 同样提供该签名
++            @Override
++            public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
++                WebResourceResponse response = intercept(url, null);
++                return response != null ? response : super.shouldInterceptRequest(view, url);
+             }
+ 
+             @Override
+@@ -167,6 +175,28 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
+         };
+     }
+ 
++    private WebResourceResponse intercept(String url, Map<String, String> headers) {
++        String host = Uri.parse(url).getHost();
++        if (TextUtils.isEmpty(host) || isAd(host)) return empty;
++        if (headers == null) headers = new HashMap<>();
++        if (url.contains("challenges.cloudflare.com/turnstile")) App.post(() -> showDialog());
++        if (parsed) return null;
++        if (detect && url.contains("player/?url=")) {
++            parsed = true;
++            LogFile.d("ParseWeb", "sniff player url=" + brief(url));
++            onParseAdd(headers, url);
++        } else if (isVideoFormat(url)) {
++            parsed = true;
++            LogFile.d("ParseWeb", "sniff video url=" + brief(url));
++            onParseSuccess(headers, url);
++        }
++        return null;
++    }
++
++    private static String brief(String s) {
++        return s == null ? "" : (s.length() > 160 ? s.substring(0, 160) + "..." : s);
++    }
++
+     private void showDialog() {
+         if (dialog != null || App.activity() == null) return;
+         if (getParent() != null) ((ViewGroup) getParent()).removeView(this);

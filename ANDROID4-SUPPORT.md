@@ -1,11 +1,11 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 十六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
 - 应用名：`OK影视`（`values-zh-rCN`）/ `OKTV`（默认 `values`）
-- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）
+- 改造范围：**Android 4.4 兼容**（0001–0003）+ 使用体验修复（0004：去掉应用自更新，修复电视版选择本地接口文件；0005：电视版鼠标/飞鼠/触摸屏单击按钮即生效；0006：电视版触摸滑动列表不再回弹；0007：合并上游 java/python 两个 api flavor 为单一通用包 universal）+ 直播解析增强（0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；不改变播放器等核心功能）+ 在线字幕搜索与播放器细节（0009：四源字幕搜索/下载/应用；字幕缩放 50–400%、字幕偏移 ±10s、单集重复按钮、剧集两列、跳过片段 opening/middle/ending）+ 直播 EPG 全局设置（0010：直播源未配置 EPG 时使用设置里的 EPG 地址）+ EPG 后台静默下载与历史记录（0011：EPG 改为当日首次加载时后台静默下载、后台超时放宽到 3 分钟；EPG 设置新增历史记录）+ 投屏原始地址与广告倒退跳过（0012：手机版投屏改为发送当前原始播放地址与请求头、接收端直接播放；点播非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒跳过广告）+ Android 4.4 播放页/X5 内核安装崩溃修复（0013：5.0 以下 MediaSession 显式绑定媒体键接收器；TBS 安装/初始化回调切回主线程）+ 文件调试日志（0014：配置加载、jar 加载、首页请求异常与崩溃栈写入 `/sdcard/oktv/oktv-debug.log`）+ jar/爬虫加载失败可见化与下载重试（0015：记录失败原因并在首页弹 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120 秒超时、校验 zip 头并记录 md5 比对）+ Android 4.4 播放解析增强（0016：API<21 默认启用已内置 X5 内核、补 API19 嗅探回调、解析失败写日志并自动回退线路）
 - 原始工程：AGP 8.5.0 / Gradle 8.8 / compileSdk 35 / targetSdk 28 / Java 11 / `minSdk 21`（全部 12 个模块）
 - 改造结果：`minSdk 19`，`targetSdk 28` 不变，`compileSdk 35` 不变（仍用 AGP 8.5.0 + Gradle 8.8 + JDK 17 构建）
 
@@ -32,8 +32,9 @@
 | `0013-oktv-kitkat-api19-media-button-tbs-ui-thread.patch` | 4（新增 1） | 修复 Android 4.4 进入播放页崩溃（5.0 以下 `MediaSessionCompat` 需显式媒体键接收组件：新增 `MediaButtonReceiver` 接收器、清单注册、`Players` 在 `SDK_INT<21` 走四参构造）与 X5 内核安装回调在后台线程刷新界面崩溃（`Tbs` 回调经 `App.post` 切回主线程） |
 | `0014-oktv-kitkat-file-debug-log.patch` | 7（新增 1） | 新增文件调试日志 `LogFile`（`/sdcard/oktv/oktv-debug.log`，1 MB 轮转）；记录设备/版本、配置加载与解析、`JarLoader` 加载 jar/实例化爬虫失败、`SiteViewModel` 任务异常与耗时/结果数量、爬虫返回片段、`OkHttp.string` 异常与未捕获崩溃栈 |
 | `0015-oktv-kitkat-jar-load-error-diagnostics.patch` | 2（均为修改） | jar/爬虫加载失败不再静默：`JarLoader` 记录最近一次失败原因，`download()` 重试一次 + 120 秒超时 + 校验 zip 头 + 记录 md5 比对，失败抛出带原因的异常；`SiteViewModel` 失败时写日志并弹 Toast「加载失败：…」，`type==3` 拿到 `SpiderNull` 时抛出带 `JarLoader.lastError()` 的异常 |
+| `0016-oktv-kitkat-parse-webview-fallback.patch` | 3（均为修改） | Android 4.4 播放解析增强：API<21 默认选 X5 内核；`CustomWebView` 补 `shouldInterceptRequest(WebView, String)`（API 19）与内核/嗅探日志；`ParseJob` 解析失败写日志 + 弹「解析失败：…」并自动回退其他线路（JSON 优先，最多 4 条），内层任务改用 cached 线程池避免互等超时 |
 
-十五个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+十六个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -466,7 +467,27 @@ ZTE KerryBox（Android 4.4.2 / API 19）真机上使用 jar 源时首页列表�
 
 ---
 
-## 十七、验证记录（本机实测，2026-12-23）
+## 十七、0016：Android 4.4 解析内核与失败回退增强（3 个文件，均为修改）
+
+### 17.1 为什么默认选 X5 而不是系统 WebView
+
+Android 4.4 系统 WebView 是 Chromium 33 且无法像 5.0+ 那样通过应用商店独立更新，对现代 HTTPS 解析页的 JS / TLS 支持较弱；而 leanback APK 已内置 47.4 MB 的 `assets/x5.tbs.apk`（TBS 44286 SDK + 46914/46279 内核），由宿主内置 HTTP 服务 `/x5.tbs.apk` 提供，无需外网下载。X5 官方当前最新版已只支持 Android 6.0+，因此**必须保留现有旧版内核，不要升级 TBS SDK 或 x5.tbs.apk**。
+
+其他内核对比：Crosswalk 已停更且需向 APK 增加约 20–30 MB/ABI；UC U4 需额外动态下载内核；GeckoView 最低 API 21。对 4.4 而言，已内置的 X5 就是最现实、最好的 WebView 选择。更稳的策略仍是**优先用 type=1 JSON 解析（纯 OkHttp，完全不碰 WebView）**，把 WebView 嗅探当兜底。
+
+### 17.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/Setting.java` | `getParseWebView()` 默认值改为 `SDK_INT < 21 ? 1 : 0`，即 API 19 默认选 X5（仍尊重用户手动设置） |
+| `app/src/main/java/com/fongmi/android/tv/ui/custom/CustomWebView.java` | 补齐 `shouldInterceptRequest(WebView, String)` 重载（TBS 44286 已提供该签名，API 19 系统 WebView 只回调此重载），与 `WebResourceRequest` 版本共用 `intercept()`；新增 `parsed` 守卫避免双回调重复成功；记录实际内核（X5/system）与嗅探命中的视频 URL 到调试日志 |
+| `app/src/main/java/com/fongmi/android/tv/player/ParseJob.java` | 解析线路候选列表（当前线路优先，其余按 JSON 优先排序，最多 4 条）；失败写入 `LogFile` 并弹 Toast「解析失败：全部解析线路失败（已尝试 N 条）」，随后自动切到下一条线路；外层改用单线程、内层提交到 cached 线程池消除互等超时；成功/失败均记录线路、attempt、URL |
+
+**行为变化**：4.4 上首次启动 `Tbs.init()` 会预初始化 X5；若内核未就绪则回退系统 WebView 并在日志中记录 `X5 内核不可用，Android 4.4 已回退系统 WebView`，可在设置「嗅探内核」切换触发从内置 `/x5.tbs.apk` 安装。解析失败不再一闪而过，日志中可看到每条线路的尝试与失败原因。
+
+---
+
+## 十八、验证记录（本机实测，2026-12-23）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -550,6 +571,9 @@ ZTE KerryBox（Android 4.4.2 / API 19）真机上使用 jar 源时首页列表�
 | 0015 后 universal APK | `leanback-universal-armeabi_v7a.apk` 82,309,161 B，sha256 `8f8c6adc7c0306f4fbfe4c15ba8e2b6c6308905cfc152f5525c2985ba45cd666`；`mobile-universal-armeabi_v7a.apk` 35,486,431 B，sha256 `3c675f90b811fe89b076ee3fbad34721aeae60557d41ad247fa1d5a0ecbe5973` |
 | 0015 静态检查 | 未新增依赖、未改布局/清单/字符串/Room 实体；新增代码均为 Java 7 兼容写法；`OkHttp.client(int)` 为宿主既有公有静态方法；`RuntimeException(String, Throwable)`、`String.isEmpty` 等 API 19 均可用 |
 | 0015 前的配置包分析 | 远程 jar 15,717 条引用比对 API 19 `android.jar` 索引：缺失方法 0、缺失字段 0、缺失类 11 个全部由宿主提供；`java.util.function`/`stream`/`time`/`nio.file`/`Base64`/`invoke` 均 0 引用 |
+| 0016 补丁对上游干净树（`verify13`：`_ok/clean` + 全部 16 个补丁）`git apply` | 通过，0 reject；16 个补丁按序全部干净应用；0016 共 3 个文件（均为修改）；`.rej`/`.orig` 0 个 |
+| 0016 应用后 `app/src` + `catvod/src` 全量比对（907 个文件，归一 CRLF） | 与 `_ok/work` 逐字节一致，0 差异 |
+| 0016 后双端 Java 编译（`:app:compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` / `:app:compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`，`verify13`） | 两个任务 BUILD SUCCESSFUL（2m52s，0 error）；按用户要求本次不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -557,7 +581,7 @@ ZTE KerryBox（Android 4.4.2 / API 19）真机上使用 jar 源时首页列表�
 
 ---
 
-## 十八、Android 4.4 上的已知边界
+## 十九、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -567,3 +591,4 @@ ZTE KerryBox（Android 4.4.2 / API 19）真机上使用 jar 源时首页列表�
 6. **x86**：工作流默认只构建 `armeabi_v7a` 与 `arm64_v8a`；`x86` flavor 可手动加入 `abis` 输入，但上游 `zlive/forcetech/tvbus` 仅带 `armeabi-v7a` 原生库，x86 设备缺少对应原生能力。
 7. **Android 4.4 不存在 64 位系统**：`arm64_v8a` 产物用于现代设备安装 4.4 基线版本；纯 4.4 电视盒子/手机请选择 `armeabi_v7a`。
 8. **jar 源首次下载**：`csp_` 站点的 jar 首次使用需从配置里的地址下载（例如本配置指向 `www.gitlink.org.cn` 的 4.78 MB jar）。若设备到该地址不通或下载失败，0015 起会写入日志并弹「加载失败：…」（下载失败重试一次、单次超时 120 秒）；如设备网络始终无法访问该地址，可把 jar 拷到设备后把配置的 `spider` 改成 `file:///sdcard/…/spider.jar;md5;…` 本地路径使用。
+9. **解析内核与线路**：4.4 默认启用 leanback APK 内置的 X5（46914/46279 内核，兼容 API 19），请勿升级 TBS SDK 或 `x5.tbs.apk` 到新版（新版官方只支持 Android 6.0+）；解析失败会自动尝试最多 4 条线路，全部失败时弹「解析失败：…」。若解析页依赖现代 JS 仍失败，优先在配置里使用 type=1 JSON 解析接口，不依赖 WebView。

@@ -1,0 +1,131 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index ba0ac30..4105dfc 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -101,9 +101,11 @@ android {
+     }
+ 
+     android.applicationVariants.all { variant ->
+-        if (variant.buildType.name == 'release' && variant.productFlavors[0].name == 'mobile') {
++        // 0026: 所有 release 变体排除内嵌 ELF 代理与嵌套 APK，消除安装期「木马/病毒」启发式告警的两大高权重特征。
++        //       go_proxy_video 已无调用方；x5.tbs.apk 为可选 X5 内核，可在设置中按需下载（Tbs.url 仍支持外部目录）。
++        if (variant.buildType.name == 'release') {
+             variant.mergeAssets.doLast {
+-                delete(fileTree(dir: variant.mergeAssets.outputDir, includes: ['x5.tbs.apk']))
++                delete(fileTree(dir: variant.mergeAssets.outputDir, includes: ['x5.tbs.apk', 'go_proxy_video']))
+             }
+         }
+     }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 470180c..4038226 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -26,6 +26,10 @@
+     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+     <!-- 0025: 0004 已移除应用自更新，安装 APK 权限不再使用；移除后可显著降低国产 ROM/安全中心的
+          「木马/病毒」启发式误报（REQUEST_INSTALL_PACKAGES 是动态加载类应用的高风险权限信号） -->
++    <!-- 0026: 移除由 dlna-core 依赖带入的定位权限（本项目局域网发现/投屏不读取位置信息），
++         降低隐私类高危权限触发的安全告警 -->
++    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
++    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+ 
+     <queries>
+         <package android:name="idm.internet.download.manager.plus" />
+@@ -61,6 +65,11 @@
+         android:usesCleartextTraffic="true"
+         tools:replace="android:allowBackup">
+ 
++        <!-- 0026: 移除 profileinstaller 带入的 exported=true + DUMP 权限 receiver（仅用于 benchmark） -->
++        <receiver
++            android:name="androidx.profileinstaller.ProfileInstallReceiver"
++            tools:node="remove" />
++
+         <meta-data
+             android:name="android.max_aspect"
+             android:value="2.5" />
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/Go.java b/app/src/main/java/com/fongmi/android/tv/server/Go.java
+deleted file mode 100644
+index 94389f2..0000000
+--- a/app/src/main/java/com/fongmi/android/tv/server/Go.java
++++ /dev/null
+@@ -1,25 +0,0 @@
+-package com.fongmi.android.tv.server;
+-
+-import com.github.catvod.utils.Asset;
+-import com.github.catvod.utils.Path;
+-import com.github.catvod.utils.Shell;
+-
+-import java.io.File;
+-
+-public class Go {
+-
+-    private static final String GO = "go_proxy_video";
+-
+-    public static void start() {
+-        new Thread(() -> {
+-            File file = Path.cache(GO);
+-            if (!file.exists()) Path.copy(Asset.open(GO), file);
+-            Shell.exec("killall -9 " + GO);
+-            Shell.exec("nohup " + file);
+-        }).start();
+-    }
+-
+-    public static void stop() {
+-        new Thread(() -> Shell.exec("killall -9 " + GO)).start();
+-    }
+-}
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/Nano.java b/app/src/main/java/com/fongmi/android/tv/server/Nano.java
+index c13a531..534e90b 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/Nano.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/Nano.java
+@@ -71,7 +71,7 @@ public class Nano extends NanoHTTPD {
+         Map<String, String> files = new HashMap<>();
+         if (session.getMethod() == Method.POST) parse(session, files);
+         if (url.contains("?")) url = url.substring(0, url.indexOf('?'));
+-        if (url.startsWith("/go")) return go();
++        // 0026: 移除 /go 内嵌 ELF 代理启动入口（go_proxy_video），降低安装期「木马」误报
+         if (url.startsWith("/tvbus")) return success(LiveConfig.getResp());
+         if (url.startsWith("/device")) return success(Device.get().toString());
+         for (Process process : process) if (process.isRequest(session, url)) return process.doResponse(session, url, files);
+@@ -91,11 +91,6 @@ public class Nano extends NanoHTTPD {
+         }
+     }
+ 
+-    private Response go() {
+-        Go.start();
+-        return success();
+-    }
+-
+     private Response getAssets(String path) {
+         try {
+             if (path.isEmpty()) path = "index.html";
+@@ -109,12 +104,12 @@ public class Nano extends NanoHTTPD {
+     @Override
+     public void start() throws IOException {
+         super.start();
+-        Go.start();
++        // 0026: 不再从 assets 释放并执行 go_proxy_video（ELF 后台常驻是安全引擎判定木马的高权重特征）；
++        //       Java 侧 /proxy 由 BaseLoader.proxyLocal 提供，不依赖该二进制
+     }
+ 
+     @Override
+     public void stop() {
+         super.stop();
+-        Go.stop();
+     }
+ }
+diff --git a/catvod/src/main/java/com/github/catvod/utils/Path.java b/catvod/src/main/java/com/github/catvod/utils/Path.java
+index c414ffc..91536c9 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/Path.java
++++ b/catvod/src/main/java/com/github/catvod/utils/Path.java
+@@ -240,7 +240,9 @@ public class Path {
+         try {
+             if (!file.canWrite()) file.setWritable(true);
+             if (!file.exists()) file.createNewFile();
+-            Shell.exec("chmod 777 " + file);
++            // 0026: 不再通过 shell chmod 777 放大文件权限（安全引擎高危特征），使用 Java 原生可读写设置
++            file.setReadable(true, false);
++            file.setWritable(true, false);
+             return file;
+         } catch (Exception e) {
+             e.printStackTrace();

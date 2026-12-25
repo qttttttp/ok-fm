@@ -770,7 +770,38 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 二十八、验证记录（本机实测，2026-12-23 / 24 / 25）
+---
+
+## 二十八、0026：移除内嵌 ELF 代理/嵌套 APK 等安装期木马启发式特征（5 个文件，1 删除 + 4 修改）
+
+### 28.1 问题与依据
+
+0025 仅移除了 `REQUEST_INSTALL_PACKAGES`，用户反馈安装仍提示「木马」。对合并后的 release 产物做静态盘点，发现三项比权限权重更高的报毒特征：
+
+1. **从 assets 释放并执行 ARM ELF 二进制**：`Go.java`（由 `Nano.start()` 在每次 HTTP 服务启动时调用）把 `app/src/armeabi_v7a/assets/go_proxy_video`（8,497,492 字节，Go 编译的 ARM ELF，内含 `SERVER_LISTEN` / `http` / `proxy` 等）复制到缓存目录，再执行 `Shell.exec("killall -9 go_proxy_video")` 与 `Shell.exec("nohup <file>")` 后台常驻。这是安全引擎判定「木马/恶意载荷」的头号行为特征，且本工程的手机→电视推送、局域网发现、Java 侧 `/proxy`（`BaseLoader.proxyLocal`）**完全不依赖**这个 7777 端口代理。
+2. **嵌套 APK**：`app/src/armeabi_v7a/assets/x5.tbs.apk` 达 46 MB；0026 前只在 `mobile` release 的 `mergeAssets` 中删除，`leanback` release 仍将其打入 APK，形成「APK 内嵌 APK」特征。X5 为可选 WebView 内核，`Tbs.url()` 仍支持从外部目录（`TV/` 或 `Download/`）加载，可在设置中按需下载。
+3. **shell 放权与高危清单项**：`catvod/.../Path.create()` 对每个新建文件执行 `Shell.exec("chmod 777 ...")`；`androidx.profileinstaller` 带入 `exported="true"` + `android:permission="android.permission.DUMP"` 的 `ProfileInstallReceiver`（仅 benchmark 用）；`dlna-core` 带入 `ACCESS_FINE_LOCATION`/`ACCESS_COARSE_LOCATION`（本项目局域网发现与投屏不读取位置）。
+
+### 28.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/server/Go.java` | 删除（内嵌 ELF 代理启动器） |
+| `app/src/main/java/com/fongmi/android/tv/server/Nano.java` | 删除 `/go` 路由、`go()` 方法及 `start()`/`stop()` 中的 `Go.start()`/`Go.stop()`；注释说明 Java 侧 `/proxy` 不依赖该二进制 |
+| `app/build.gradle` | `mergeAssets.doLast` 从仅 `mobile` 扩展到**所有 release 变体**，排除 `['x5.tbs.apk', 'go_proxy_video']` |
+| `catvod/src/main/java/com/github/catvod/utils/Path.java` | `Path.create()` 去掉 `Shell.exec("chmod 777 " + file)`，改为 `file.setReadable(true, false); file.setWritable(true, false);` |
+| `app/src/main/AndroidManifest.xml` | 用 `tools:node="remove"` 移除 `androidx.profileinstaller.ProfileInstallReceiver`、`ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION` |
+
+### 28.3 验证与边界
+
+- 合并后 manifest：leanback 14 项权限、mobile 13 项权限，均无 `REQUEST_INSTALL_PACKAGES`、定位、`DUMP`；`ProfileInstallReceiver` 计数 0。
+- 合并后 release assets：两个 flavor 均已无 `x5.tbs.apk` 与 `go_proxy_video`。
+- 功能影响：Java 侧 `/proxy`、UDP/TCP 局域网发现、手机推送剧集包、直播/EPG、播放器与爬虫加载均不受影响；仅移除上游旧的 `127.0.0.1:7777` Go 视频代理（投屏地址转换 `CastVideo` 中兼容旧 URL 的代码仍保留，无副作用）与 leanback 内置的 46 MB X5 内核（改为按需下载）。
+- 仍存在的必要风险特征：动态加载 `spider.jar`（`DexClassLoader`）、`usesCleartextTraffic="true"`、`MANAGE_EXTERNAL_STORAGE`、`RECEIVE_BOOT_COMPLETED`、`libmitv.so`、`com.fongmi.android.tv` 官方包名 + 非官方签名。若安全引擎仍按包名/签名黑名单拦截，只能配置自有正式 keystore、改用独立 applicationId，或向安全引擎申诉误报。
+
+---
+
+## 二十九、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -881,6 +912,8 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0024 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0025 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 24 个补丁）`git apply` | 通过，0 reject；25 个补丁按序全部干净应用；0025 共 1 个文件（修改） |
 | 0025 后双端 Java 编译 + 合并清单核验（`verify16`） | 两个任务 BUILD SUCCESSFUL（53s，0 error）；leanback/mobile 合并后 `AndroidManifest.xml` 权限列表中已无 `REQUEST_INSTALL_PACKAGES`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0026 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；26 个补丁按序全部干净应用；0026 共 5 个文件（1 删除 + 4 修改） |
+| 0026 后双端编译 + 合并清单/资产核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest`、`merge*ReleaseAssets` 全部 BUILD SUCCESSFUL（73s）；合并清单无 `REQUEST_INSTALL_PACKAGES`/定位/`DUMP`、`ProfileInstallReceiver` 计数 0；两个 release flavor 合并 assets 均无 `x5.tbs.apk` 与 `go_proxy_video`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -888,7 +921,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 二十九、Android 4.4 上的已知边界
+## 三十、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -907,3 +940,4 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 15. **加固爬虫 dex 自动补丁（0021）**：Android 4.4 加载爬虫 jar 前会自动把 dex 中对 `SigningInfo`/`Base64$Decoder`/`Base64$Encoder`/`Path`/`ThreadLocalRandom` 的 `check-cast` 改为 `Object` 并生成同目录 `*.p21.jar` 副本（原 jar 不改动，Android 5.0+ 不做处理）；首次加载因需重写整个 jar 会多耗时约 1 秒到数秒，日志 `DexPatch` 会记录补丁处数。该方法只修复「类校验因缺失平台类型失败」这一类问题；若加固 jar 在 4.4 上仍有其它不兼容（例如实际执行到依赖 `java.util.function.*` 的方法），应用仍会按 0020 的逻辑重试并临时切换其他站点，并在日志/提示中给出原因。
 16. **第三方配置/爬虫的远端解析接口失效（0022）**：配置中的 `csp_App99`「半日 • APP」等 APP 类爬虫，其播放地址由远端 `/app/vodParser` 解析接口生成；若这些第三方接口超时/403/下线（实测 2026-12-24 其 9 个解析接口全部失效），对应 `type=1/4` 的播放线路会返回空地址，0022 只做空地址防御与可读提示（不再只显示「错误代码：-1」）并自动切换其他线路，无法代第三方接口解析出播放地址；请改用配置中仍有直连（`type=0`）线路的站点，或在源站恢复后重试。
 17. **安装期「木马/病毒」提示（0025）**：0004 已移除自更新，0025 删除随之无用的 `REQUEST_INSTALL_PACKAGES` 权限并把 CI 兜底自签 DN 从 `CN=CI` 改为可读名称，可降低国产 ROM/安全中心的启发式误报；但动态加载爬虫 jar、明文 HTTP 影视源、全部文件访问、开机自启与非官方签名仍可能被标记为风险，属误报而非恶意代码。若需彻底消除非官方签名告警，请配置自己的固定正式 keystore（见 `GITHUB-BUILD.md` 第四节）并在安装前卸载官方原版。
+18. **安装期「木马/病毒」提示（0026）**：0025 移除冗余安装权限后若仍告警，0026 进一步删除内嵌 ELF 代理 `go_proxy_video`（8.5 MB）及 `Go.java`、所有 release 排除 46 MB 嵌套 `x5.tbs.apk`、去掉 `chmod 777` shell 调用、移除 DUMP receiver 与定位权限，已实质消除主要启发式特征；动态加载爬虫 jar、明文 HTTP、全部文件访问、开机自启、官方包名 + 非官方签名仍可能触发部分安全引擎告警，属误报。彻底消警需自有正式 keystore 固定签名（见 `GITHUB-BUILD.md` 第四节），必要时使用独立 applicationId。

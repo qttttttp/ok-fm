@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 25 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 26 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -51,6 +51,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      全量解析推送加 AtomicBoolean 并发锁，避免连点产生多条解析循环与重复推送，
 # 0025 降低安装期「木马/病毒」误报：0004 已移除自更新，删除不再使用的 REQUEST_INSTALL_PACKAGES 权限；
 #      CI 无 Secrets 时的兜底自签证书改用可读 DN（仍建议配置仓库 Secrets 使用自己的正式 keystore），
+# 0026 进一步消除安装期木马启发式特征：删除内嵌 ELF 代理 go_proxy_video 与其启动器 Go.java
+#      （Nano 不再 /go 释放并执行二进制）、所有 release 变体排除 x5.tbs.apk 内嵌 APK、
+#      Path.create 去掉 shell chmod 777、清单移除 profileinstaller 的 DUMP receiver 与 dlna 定位权限，
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -75,7 +78,7 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 空播放地址防御与可读错误提示（0022）
 #           + 推送剧集包优先于配置内 csp_Push 站点（0023）
 #           + 手机端空配置/日志诊断与扫描推送并发防护（0024）
-#           + 移除冗余安装权限降低木马误报（0025）。
+#           + 移除冗余安装权限降低木马误报（0025）+ 移除内嵌 ELF 代理/嵌套 APK/shell chmod/DUMP 与定位权限（0026）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -375,6 +378,13 @@ jobs:
           grep -q 'pushing.compareAndSet(false, true)' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0024 VideoActivity 缺少推送并发锁"; exit 1; }
           # 0025: 移除未使用的安装 APK 权限
           ! grep -q '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"' app/src/main/AndroidManifest.xml || { echo "!! 0025 清单仍声明未使用的 REQUEST_INSTALL_PACKAGES"; exit 1; }
+          # 0026: 移除内嵌 ELF 代理、嵌套 APK、shell chmod 777、DUMP receiver 与定位权限
+          ! test -f app/src/main/java/com/fongmi/android/tv/server/Go.java || { echo "!! 0026 仍存在内嵌 ELF 代理启动器 Go.java"; exit 1; }
+          ! grep -q 'Go.start()' app/src/main/java/com/fongmi/android/tv/server/Nano.java || { echo "!! 0026 Nano 仍启动 Go 代理"; exit 1; }
+          grep -qF "includes: ['x5.tbs.apk', 'go_proxy_video']" app/build.gradle || { echo "!! 0026 release 资产排除不完整"; exit 1; }
+          ! grep -q 'Shell.exec("chmod' catvod/src/main/java/com/github/catvod/utils/Path.java || { echo "!! 0026 Path.create 仍执行 shell chmod"; exit 1; }
+          grep -q 'androidx.profileinstaller.ProfileInstallReceiver' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除 DUMP receiver"; exit 1; }
+          grep -q 'android.permission.ACCESS_FINE_LOCATION' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除定位权限"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -750,6 +760,7 @@ jobs:
           - 0023：修复手机推送到电视的剧集「只显示一个视频且无法播放」——部分配置内置了隐藏站点 `push_agent(api=csp_Push)`，与剧集包 key 同名，导致电视端 `detailContent`/`fetchPlayer` 优先走 `csp_Push` 爬虫，只生成 1 条以本地 `push-episodes.json` 路径为地址的假剧集并把该 JSON 文件送去嗅探/解析；现无论配置是否定义 `push_agent`，只要对应文件是有效剧集包就优先由 `EpisodePack` 生成完整选集并直接按包内直链/请求头/parse 标记取链，非剧集包时仍回退到原有 `csp_Push` 逻辑
           - 0024：手机端日志诊断与并发防护——未配置接口地址时不再抛 `Decoder.getJson(null)` NPE 堆栈；空播放地址提示日志补上站点 key；局域网扫描支持取消旧任务并在 UDP 已发现设备时跳过 507 地址全量扫描（耗时从约 19 秒降至约 2 秒），修复弹窗权限回调重复触发扫描；「推送到电视」全量解析加并发锁，避免连点生成多条解析循环与重复推送
           - 0025：降低安装期「木马/病毒」误报——0004 已移除应用自更新，删除不再使用的 `REQUEST_INSTALL_PACKAGES` 权限；CI 无 Secrets 时的兜底自签证书不再使用 `CN=CI` 占位 DN。建议配置仓库 Secrets（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEYSTORE_ALIAS`）使用自己的正式 keystore 签名，以进一步消除国产 ROM 的非官方签名告警
+          - 0026：进一步消除安装期木马启发式特征——删除从 assets 释放并后台执行的内嵌 ARM ELF 代理 `go_proxy_video`（8.5 MB）与其启动器 `Go.java`，`Nano` 不再响应 `/go`；所有 release 变体排除 `x5.tbs.apk`（46 MB 嵌套 APK，X5 内核改为按需下载）；`Path.create` 去掉 `Shell.exec("chmod 777 ...")`；清单移除 `profileinstaller` 带 `DUMP` 权限的导出 receiver 与 dlna 带入的定位权限。Java 侧 `/proxy`、局域网发现与手机推送剧集均不依赖被移除的二进制
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -761,7 +772,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0025` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0026` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

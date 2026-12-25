@@ -1,0 +1,94 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index 1cb0da9..4c8d1d8 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -382,9 +382,13 @@ public class Setting {
+         Prefers.put("play_repeat_one", repeat);
+     }
+ 
++    // 0029: EPG 默认地址——仅在用户从未保存过 EPG 时生效；用户主动清空后保持为空
++    public static final String DEFAULT_EPG = "https://epg.zsdc.eu.org/t.xml.gz";
++
+     public static String getEpg() {
+-        String value = Prefers.getString("live_epg");
+-        return value == null ? "" : value.trim();
++        String value = Prefers.getString("live_epg", null);
++        if (value == null) return DEFAULT_EPG;
++        return value.trim();
+     }
+ 
+     public static void putEpg(String epg) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+index 6537422..7b9db6f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+@@ -23,6 +23,7 @@ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
++import com.github.catvod.utils.Path;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+ 
+@@ -116,6 +117,8 @@ public class LiveConfig {
+             parseConfig(Decoder.getJson(config.getUrl()), callback);
+         } catch (Throwable e) {
+             if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
++            // 0029: 默认本地配置（/sdcard/tvbox/api.json）尚未放置时静默失败
++            else if (Config.isDefaultLocal(config.getUrl()) && !Path.local(config.getUrl()).exists()) App.post(() -> callback.error(""));
+             else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
+             e.printStackTrace();
+         }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index dd6c4e1..d8901d6 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -18,6 +18,7 @@ import com.github.catvod.bean.Doh;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.LogFile;
++import com.github.catvod.utils.Path;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+ 
+@@ -130,6 +131,11 @@ public class VodConfig {
+             checkJson(Json.parse(Decoder.getJson(config.getUrl())).getAsJsonObject(), callback);
+         } catch (Throwable e) {
+             LogFile.e("VodConfig", "loadConfig failed url=" + config.getUrl(), e);
++            // 0029: 默认本地配置（/sdcard/tvbox/api.json）尚未放置时静默失败，避免每次启动都弹配置获取失败
++            if (Config.isDefaultLocal(config.getUrl()) && !Path.local(config.getUrl()).exists()) {
++                App.post(() -> callback.error(""));
++                return;
++            }
+             loadCache(callback, e);
+             e.printStackTrace();
+         }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Config.java b/app/src/main/java/com/fongmi/android/tv/bean/Config.java
+index 4a56589..dc3adb4 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Config.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Config.java
+@@ -204,14 +204,22 @@ public class Config {
+         else AppDatabase.get().getConfigDao().delete(url, type);
+     }
+ 
++    // 0029: 设置页默认配置地址——本地点播/直播共用 /sdcard/tvbox/api.json（file://tvbox/ 等价于存储根目录）
++    public static final String DEFAULT_VOD_URL = "file://tvbox/api.json";
++    public static final String DEFAULT_LIVE_URL = "file://tvbox/api.json";
++
++    public static boolean isDefaultLocal(String url) {
++        return DEFAULT_VOD_URL.equals(url) || DEFAULT_LIVE_URL.equals(url);
++    }
++
+     public static Config vod() {
+         Config item = AppDatabase.get().getConfigDao().findOne(0);
+-        return item == null ? create(0) : item;
++        return item == null ? create(0).url(DEFAULT_VOD_URL) : item;
+     }
+ 
+     public static Config live() {
+         Config item = AppDatabase.get().getConfigDao().findOne(1);
+-        return item == null ? create(1) : item;
++        return item == null ? create(1).url(DEFAULT_LIVE_URL) : item;
+     }
+ 
+     public static Config wall() {

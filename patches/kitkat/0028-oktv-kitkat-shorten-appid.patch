@@ -1,0 +1,20 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 004ec1c..2906a9f 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -15,11 +15,12 @@ android {
+     flavorDimensions = ["mode", "api", "abi"]
+ 
+     defaultConfig {
+-        // 0027: 使用独立 applicationId，避开 TVBox/OK影视官方包名 com.fongmi.android.tv
+-        //       被国产 ROM/安全中心按包名+非官方签名列入「木马/病毒」黑名单导致的安装拦截。
++        // 0027/0028: 使用独立 applicationId，避开 TVBox/OK影视官方包名 com.fongmi.android.tv
++        //            被国产 ROM/安全中心按包名+非官方签名列入「木马/病毒」黑名单导致的安装拦截。
++        // 0028: 进一步缩短为 com.ok，尽量减少包名与已知影视应用的字符串相似度。
+         //       namespace 与 Java 包名保持 com.fongmi.android.tv 不变，源码无需改动；
+         //       ActionEvent 的广播 action 基于 BuildConfig.APPLICATION_ID，FileProvider 基于 getPackageName()，均自动跟随。
+-        applicationId "com.oktv.kitkat"
++        applicationId "com.ok"
+         minSdk 19
+         //noinspection ExpiredTargetSdkVersion
+         targetSdk 28

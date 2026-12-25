@@ -825,7 +825,50 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十、验证记录（本机实测，2026-12-23 / 24 / 25）
+## 三十、0028：包名缩短为 `com.ok`（1 个文件，修改）
+
+### 30.1 依据
+
+用户安装 0025–0027 的构建后反馈「现在没有提示了」，同时要求把包名改短为 `com.ok`。`com.ok` 为合法的两段 Android `applicationId`（`namespace` 与 Java 包名仍为 `com.fongmi.android.tv` 不变），广播 action、`FileProvider`、QuickJS Provider 等 authority 继续由 `${applicationId}` / `BuildConfig.APPLICATION_ID` 自动跟随。
+
+### 30.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/build.gradle` | `defaultConfig.applicationId` 由 `com.oktv.kitkat` 改为 `com.ok`（注释合并 0027/0028 说明） |
+
+### 30.3 验证与迁移
+
+- 合并清单：leanback / mobile 均为 `package="com.ok"`，authorities 为 `com.ok.provider`、`com.ok.quickjs.provider`、`com.ok.customactivityoncrashinitprovider`、`com.ok.androidx-startup`（mobile）。
+- 与 `com.fongmi.android.tv`、`com.oktv.kitkat` 均不同，升级需先卸载旧版；外部配置目录 `TVBoxOSC/tvbox`、`/sdcard/oktv/oktv-debug.log` 不受影响。
+- 本地以 0027 源码打包（含 0028/0029 前）复扫 Jotti：由旧交付包的 2/14（Ikarus `PUA.AndroidOS.Jiagu` + Trend Micro `PUA.AndroidOS.NpRepack.A`）降为 1/14（仅 Ikarus `Jiagu`）。
+
+---
+
+## 三十一、0029：默认本地点播/直播配置与默认 EPG（4 个文件，均为修改）
+
+### 31.1 需求
+
+设置页默认地址：本地点播 `file://tvbox/api.json`，直播使用同一地址（同一份 TVBox 配置同时含 `sites` 与 `lives`），EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz`。
+
+### 31.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/bean/Config.java` | 新增常量 `DEFAULT_VOD_URL = "file://tvbox/api.json"`、`DEFAULT_LIVE_URL = "file://tvbox/api.json"` 与 `isDefaultLocal(url)`；`Config.vod()`/`Config.live()` 数据库无记录时返回带默认 URL 的内存配置（未写入数据库，设置页直接显示并预填、启动即按该地址尝试加载） |
+| `app/src/main/java/com/fongmi/android/tv/Setting.java` | 新增 `DEFAULT_EPG = "https://epg.zsdc.eu.org/t.xml.gz"`；`getEpg()` 在 `live_epg` 从未保存时返回默认地址（用户主动清空保存为 `""` 后保持为空，不再回填默认） |
+| `app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java` | `loadConfig` 失败且 URL 为默认本地地址、文件不存在时静默 `callback.error("")`（不弹「配置获取失败」），不写异常栈 |
+| `app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java` | 同上，`LiveConfig.loadConfig` 对默认本地地址缺失时静默失败 |
+
+### 31.3 路径解析与验证
+
+- `file://tvbox/api.json` 经 `Path.local()` 解析为 `<外部存储根>/tvbox/api.json`（即 `/sdcard/tvbox/api.json`，与 `TVBoxOSC/tvbox` 目录一致）；用户把 TVBox 配置放到该路径即可在未手动配置的情况下直接加载点播+直播。
+- 默认配置文件尚未放置时启动不弹错；设置页「点播地址/直播地址/EPG 地址」分别显示默认值，点击弹窗预填默认地址。
+- `verify16` 双端 `compile*JavaWithJavac` BUILD SUCCESSFUL。
+
+---
+
+## 三十二、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -939,6 +982,10 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0026 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；26 个补丁按序全部干净应用；0026 共 5 个文件（1 删除 + 4 修改） |
 | 0026 后双端编译 + 合并清单/资产核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest`、`merge*ReleaseAssets` 全部 BUILD SUCCESSFUL（73s）；合并清单无 `REQUEST_INSTALL_PACKAGES`/定位/`DUMP`、`ProfileInstallReceiver` 计数 0；两个 release flavor 合并 assets 均无 `x5.tbs.apk` 与 `go_proxy_video`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0027 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；27 个补丁按序全部干净应用；0027 共 2 个文件（均为修改） |
+| 0028 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；28 个补丁按序全部干净应用；0028 共 1 个文件（修改） |
+| 0028 后双端编译 + 清单核验（`verify16`） | `process*ReleaseManifest` BUILD SUCCESSFUL（38s）；leanback/mobile 合并清单 `package="com.ok"`，authorities 均为 `com.ok.*`；`assembleMobileUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（4m48s，30,720,559 B，不含 `x5.tbs.apk`/`go_proxy_video`）；Jotti 14 引擎复扫 1/14（仅 Ikarus `PUA.AndroidOS.Jiagu`，Trend Micro `NpRepack.A` 已消失） |
+| 0029 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；29 个补丁按序全部干净应用；0029 共 4 个文件（均为修改） |
+| 0029 后双端 Java 编译（`verify16`） | `compile*JavaWithJavac` BUILD SUCCESSFUL（41s，0 error） |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
@@ -947,7 +994,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十一、Android 4.4 上的已知边界
+## 三十三、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -967,4 +1014,6 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 16. **第三方配置/爬虫的远端解析接口失效（0022）**：配置中的 `csp_App99`「半日 • APP」等 APP 类爬虫，其播放地址由远端 `/app/vodParser` 解析接口生成；若这些第三方接口超时/403/下线（实测 2026-12-24 其 9 个解析接口全部失效），对应 `type=1/4` 的播放线路会返回空地址，0022 只做空地址防御与可读提示（不再只显示「错误代码：-1」）并自动切换其他线路，无法代第三方接口解析出播放地址；请改用配置中仍有直连（`type=0`）线路的站点，或在源站恢复后重试。
 17. **安装期「木马/病毒」提示（0025）**：0004 已移除自更新，0025 删除随之无用的 `REQUEST_INSTALL_PACKAGES` 权限并把 CI 兜底自签 DN 从 `CN=CI` 改为可读名称，可降低国产 ROM/安全中心的启发式误报；但动态加载爬虫 jar、明文 HTTP 影视源、全部文件访问、开机自启与非官方签名仍可能被标记为风险，属误报而非恶意代码。若需彻底消除非官方签名告警，请配置自己的固定正式 keystore（见 `GITHUB-BUILD.md` 第四节）并在安装前卸载官方原版。
 18. **安装期「木马/病毒」提示（0026）**：0025 移除冗余安装权限后若仍告警，0026 进一步删除内嵌 ELF 代理 `go_proxy_video`（8.5 MB）及 `Go.java`、所有 release 排除 46 MB 嵌套 `x5.tbs.apk`、去掉 `chmod 777` shell 调用、移除 DUMP receiver 与定位权限，已实质消除主要启发式特征；动态加载爬虫 jar、明文 HTTP、全部文件访问、开机自启、官方包名 + 非官方签名仍可能触发部分安全引擎告警，属误报。彻底消警需自有正式 keystore 固定签名（见 `GITHUB-BUILD.md` 第四节），必要时使用独立 applicationId。
-19. **包名切换（0027）**：`applicationId` 为 `com.oktv.kitkat` 而非官方 `com.fongmi.android.tv`，可避开国产 ROM 按 TVBox/OK影视包名黑名单的木马拦截；但会导致包名与旧版不同，升级需先卸载旧版，且应用内部收藏/历史等本地数据库不迁移（外部配置与调试日志路径不变）。手机端与电视端需各自安装同名新包，局域网发现/推送协议与包名无关，可混用新旧版本互通。
+19. **包名切换（0027/0028）**：`applicationId` 由官方 `com.fongmi.android.tv` 先改为 `com.oktv.kitkat`（0027），再缩短为 `com.ok`（0028），避开国产 ROM 按 TVBox/OK影视包名黑名单的木马拦截；升级需先卸载任一旧包名版本，且应用内部收藏/历史等本地数据库不迁移（外部配置与调试日志路径不变）。手机端与电视端需各自安装同名新包，局域网发现/推送协议与包名无关，可混用新旧版本互通。
+20. **默认配置与 EPG（0029）**：默认点播与直播地址均为本地 `file://tvbox/api.json`（`/sdcard/tvbox/api.json`），文件不存在时启动静默跳过、不弹错；若需恢复空白配置，在设置页点播/直播弹窗中清空地址保存即可（点播清空后回到未配置状态）。EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz` 仅对从未保存过 EPG 的用户生效，用户清空后保持为空。默认本地配置文件由用户自行维护，应用不内置、不下载。
+21. **X5 内核（0026 之后）**：release 包已不再内置 46 MB 的 `x5.tbs.apk`，应用内「下载 X5 内核」地址为本机服务 `/x5.tbs.apk`（优先 `/sdcard/TV/x5.tbs.apk`，其次 `/sdcard/Download/x5.tbs.apk`，否则读 assets——release 已排除，会 404）。因此未手动放置内核文件时电视版会回退系统 WebView；Android 4.4 系统 WebView 为 Chromium 33，对现代解析页兼容性有限。

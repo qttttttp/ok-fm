@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 27 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 29 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -57,6 +57,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0027 独立 applicationId：改用 com.oktv.kitkat（namespace/Java 包名不变），避开 TVBox/OK影视
 #      官方包名 com.fongmi.android.tv 被国产 ROM/安全中心按包名黑名单报「木马」；
 #      QuickJS Provider authority 同步改为 ${applicationId}.quickjs.provider，
+# 0028 独立包名进一步缩短为 com.ok（仍改 applicationId，namespace/Java 包名与 authority 自动跟随）；
+# 0029 设置页默认地址：本地点播/直播默认 file://tvbox/api.json（即 /sdcard/tvbox/api.json），
+#      EPG 默认 https://epg.zsdc.eu.org/t.xml.gz；默认本地配置不存在时静默失败不弹错；
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -82,7 +85,7 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 推送剧集包优先于配置内 csp_Push 站点（0023）
 #           + 手机端空配置/日志诊断与扫描推送并发防护（0024）
 #           + 移除冗余安装权限降低木马误报（0025）+ 移除内嵌 ELF 代理/嵌套 APK/shell chmod/DUMP 与定位权限（0026）
-#           + 独立 applicationId 避开官方包名黑名单（0027）。
+#           + 独立 applicationId 避开官方包名黑名单（0027），0028 缩短为 com.ok\n#           + 默认本地点播/直播配置与默认 EPG（0029）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -389,9 +392,15 @@ jobs:
           ! grep -q 'Shell.exec("chmod' catvod/src/main/java/com/github/catvod/utils/Path.java || { echo "!! 0026 Path.create 仍执行 shell chmod"; exit 1; }
           grep -q 'androidx.profileinstaller.ProfileInstallReceiver' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除 DUMP receiver"; exit 1; }
           grep -q 'android.permission.ACCESS_FINE_LOCATION' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除定位权限"; exit 1; }
-          # 0027: 独立 applicationId 与随动的 QuickJS Provider authority
-          grep -q 'applicationId "com.oktv.kitkat"' app/build.gradle || { echo "!! 0027 未切换独立 applicationId"; exit 1; }
+          # 0027/0028: 独立 applicationId 缩短为 com.ok 与随动的 QuickJS Provider authority
+          grep -q 'applicationId "com.ok"' app/build.gradle || { echo "!! 0027/0028 applicationId 不是 com.ok"; exit 1; }
           grep -q 'android:authorities="\${applicationId}.quickjs.provider"' app/src/main/AndroidManifest.xml || { echo "!! 0027 QuickJS Provider authority 未随 applicationId 切换"; exit 1; }
+          # 0029: 默认本地点播/直播配置与默认 EPG
+          grep -q 'DEFAULT_VOD_URL = "file://tvbox/api.json"' app/src/main/java/com/fongmi/android/tv/bean/Config.java || { echo "!! 0029 默认点播地址缺失"; exit 1; }
+          grep -q 'DEFAULT_LIVE_URL = "file://tvbox/api.json"' app/src/main/java/com/fongmi/android/tv/bean/Config.java || { echo "!! 0029 默认直播地址缺失"; exit 1; }
+          grep -q 'DEFAULT_EPG = "https://epg.zsdc.eu.org/t.xml.gz"' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0029 默认 EPG 地址缺失"; exit 1; }
+          grep -q 'Config.isDefaultLocal(config.getUrl())' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0029 VodConfig 默认本地缺失静默逻辑缺失"; exit 1; }
+          grep -q 'Config.isDefaultLocal(config.getUrl())' app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java || { echo "!! 0029 LiveConfig 默认本地缺失静默逻辑缺失"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -601,7 +610,7 @@ jobs:
               BADGING="$("$AAPT2" dump badging "$OUT")"
               echo "$BADGING" | head -2
               echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
-              echo "$BADGING" | grep -q "package: name='com.oktv.kitkat'" || { echo "!! $NAME 包名不是 com.oktv.kitkat（0027）"; exit 1; }
+              echo "$BADGING" | grep -q "package: name='com.ok'" || { echo "!! $NAME 包名不是 com.ok（0028）"; exit 1; }
               echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
 
               if [ "$TYPE_DIR" = "release" ]; then
@@ -779,8 +788,10 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 0027：独立 applicationId——改用 `com.oktv.kitkat`（仅改 `applicationId`，`namespace` 与 Java 包名仍为 `com.fongmi.android.tv`；广播 action、FileProvider 与 QuickJS Provider authority 均自动跟随），避开国产 ROM/安全中心按 TVBox/OK影视官方包名 + 非官方签名列入「木马/病毒」黑名单导致的安装拦截。注意：与旧版包名不同，安装前请先卸载旧版；外部 `TVBoxOSC/tvbox` 配置目录与 `/sdcard/oktv/oktv-debug.log` 不受影响，但应用内部收藏/历史等本地数据库不会迁移
-          - 本仓库 `patches/kitkat/0001…0027` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0027：独立 applicationId——改用 `com.oktv.kitkat`（仅改 `applicationId`，`namespace` 与 Java 包名仍为 `com.fongmi.android.tv`；广播 action、FileProvider 与 QuickJS Provider authority 均自动跟随），避开国产 ROM/安全中心按 TVBox/OK影视官方包名 + 非官方签名列入「木马/病毒」黑名单导致的安装拦截。
+          - 0028：包名进一步缩短为 `com.ok`（仍仅改 `applicationId`，authority/广播全部自动跟随），实测新包安装已不再提示木马；注意与旧包名均不同，安装前请先卸载旧版；外部 `TVBoxOSC/tvbox` 配置目录与 `/sdcard/oktv/oktv-debug.log` 不受影响，但应用内部收藏/历史等本地数据库不会迁移
+          - 0029：设置页默认地址——本地点播/直播默认 `file://tvbox/api.json`（即 `/sdcard/tvbox/api.json`，同一份 TVBox 配置同时提供点播与直播），EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz`；默认本地配置不存在时静默跳过，不弹「配置获取失败」
+          - 本仓库 `patches/kitkat/0001…0029` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

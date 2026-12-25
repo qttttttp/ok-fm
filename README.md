@@ -22,7 +22,8 @@
 1. 本版本使用独立签名，和官方原版或其他修改版签名不同，**无法直接覆盖安装**。请先卸载旧版再安装；卸载会清空应用数据（接口、直播源、观看记录等），建议先把配置记下来。
 2. 如果使用仓库自带的构建流程且配置了固定签名（Secrets 中的 `KEYSTORE_BASE64` 等），之后每次发布的新版本可以直接覆盖升级；未配置时每次构建签名不同，需要卸载重装。
 3. 应用已**移除自动更新**，不会在后台偷偷下载新版本，后续升级请手动下载新 APK 安装。
-4. 国产系统/安全软件可能提示「木马/病毒」：安装前请先卸载旧版（0027 起包名改为 `com.oktv.kitkat`）。非官方签名、动态加载爬虫以及存储权限容易触发启发式告警。0004/0025/0026/0027 已移除自更新、未使用的安装 APK 权限（`REQUEST_INSTALL_PACKAGES`）、内嵌 ELF 代理 `go_proxy_video` 与嵌套 `x5.tbs.apk`、shell `chmod 777`、DUMP receiver 及定位权限，并改用独立包名 `com.oktv.kitkat` 避开 TVBox/OK影视官方包名黑名单；本仓库源码、补丁和构建流程全部公开，可自行检查或构建；配置自己的固定正式签名（见 GITHUB-BUILD.md 第四节）可进一步降低告警。
+4. 国产系统/安全软件可能提示「木马/病毒」：安装前请先卸载旧版（0027 起改为独立包名、0028 起为 `com.ok`）。非官方签名、动态加载爬虫以及存储权限容易触发启发式告警。0004/0025/0026/0027/0028 已移除自更新、未使用的安装 APK 权限（`REQUEST_INSTALL_PACKAGES`）、内嵌 ELF 代理 `go_proxy_video` 与嵌套 `x5.tbs.apk`、shell `chmod 777`、DUMP receiver 及定位权限，并改用独立包名 `com.ok` 避开 TVBox/OK影视官方包名黑名单；本仓库源码、补丁和构建流程全部公开，可自行检查或构建；配置自己的固定正式签名（见 GITHUB-BUILD.md 第四节）可进一步降低告警。
+5. 默认地址（0029）：本地点播与直播默认均为 `file://tvbox/api.json`（即 `/sdcard/tvbox/api.json`，同一份 TVBox 配置含点播与直播），EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz`；默认本地配置不存在时启动静默跳过，不弹错。
 
 ---
 
@@ -130,7 +131,7 @@
 本仓库是**补丁仓库**，不直接存放上游完整源码。GitHub Actions 工作流（`.github/workflows/build-both.yml`）每次构建时会：
 
 1. 拉取上游 `okcaptain/TV` 的固定提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`；首次拉取成功时会自动把原始源码打包备份到本仓库 Release 标签 `upstream-2.5.8`（`oktv-upstream-2.5.8.tar.gz` + `SHA256SUMS.txt`，无需手动上传）；如果之后上游删库或删掉该提交，工作流会自动改用这份快照并校验 SHA-256，构建不中断；
-2. 依次应用 `patches/kitkat/` 下的 27 个补丁；
+2. 依次应用 `patches/kitkat/` 下的 29 个补丁；
 3. 校验补丁结构后，使用 JDK 17 + Android SDK 35 编译电视版和手机版；
 4. 校验产物（`minSdkVersion 19`、包名、版本号、签名）并生成 `SHA256SUMS.txt`；
 5. 构建成功后自动发布 APK 到 Releases：推送到 `main` 会更新滚动版本 `v2.5.8-kitkat-latest`，推送 `v*` 标签或手动指定标签会发布正式版本。

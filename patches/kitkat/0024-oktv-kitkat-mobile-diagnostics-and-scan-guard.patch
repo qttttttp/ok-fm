@@ -1,0 +1,290 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index 5485390..dd6c4e1 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -121,12 +121,16 @@ public class VodConfig {
+ 
+     private void loadConfig(Callback callback) {
+         LogFile.d("VodConfig", "loadConfig url=" + config.getUrl());
++        // 0024: 未配置接口地址时直接静默返回，避免 Decoder.getJson(null) 抛 NPE 并打印整段异常栈
++        if (TextUtils.isEmpty(config.getUrl())) {
++            App.post(() -> callback.error(""));
++            return;
++        }
+         try {
+             checkJson(Json.parse(Decoder.getJson(config.getUrl())).getAsJsonObject(), callback);
+         } catch (Throwable e) {
+             LogFile.e("VodConfig", "loadConfig failed url=" + config.getUrl(), e);
+-            if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
+-            else loadCache(callback, e);
++            loadCache(callback, e);
+             e.printStackTrace();
+         }
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index e45da4e..4cdd1e0 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -254,10 +254,10 @@ public class SiteViewModel extends ViewModel {
+             SpiderDebug.log(playerContent);
+             Result result = Result.fromJson(playerContent);
+             if (result.getFlag().isEmpty()) result.setFlag(flag);
++            result.setKey(key);
+             result.setUrl(Source.get().fetch(result));
+             emptyUrlHint(result);
+             result.setHeader(site.getHeader());
+-            result.setKey(key);
+             return result;
+         } else if (site.getType() == 4) {
+             ArrayMap<String, String> params = new ArrayMap<>();
+@@ -267,6 +267,7 @@ public class SiteViewModel extends ViewModel {
+             SpiderDebug.log(playerContent);
+             Result result = Result.fromJson(playerContent);
+             if (result.getFlag().isEmpty()) result.setFlag(flag);
++            result.setKey(key);
+             result.setUrl(Source.get().fetch(result));
+             emptyUrlHint(result);
+             result.setHeader(site.getHeader());
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java b/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
+index b55101e..3d98d88 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java
+@@ -42,6 +42,9 @@ public class ScanTask {
+     private final Set<String> keys;
+     private final AtomicInteger done = new AtomicInteger();
+     private final AtomicInteger total = new AtomicInteger();
++    // 0024: 只允许最新一次扫描运行，取消被新扫描取代的旧任务
++    private static volatile ScanTask current;
++    private volatile boolean cancelled;
+ 
+     public static ScanTask create(Listener listener) {
+         return new ScanTask(listener);
+@@ -57,9 +60,18 @@ public class ScanTask {
+     /** 扫描局域网：UDP 广播发现 + 各本机网卡所在 /24 段 TCP 扫描 + 已知设备地址复探。 */
+     public void start(List<String> ips) {
+         List<String> seeds = ips == null ? new ArrayList<String>() : new ArrayList<>(ips);
++        ScanTask prev = current;
++        if (prev != null && prev != this) prev.cancel();
++        current = this;
++        cancelled = false;
+         App.execute(() -> run(seeds));
+     }
+ 
++    /** 0024: 取消本次扫描（旧扫描被新扫描/界面关闭取代时不再回调、不再占满线程池）。 */
++    public void cancel() {
++        cancelled = true;
++    }
++
+     /** 只探测指定地址（扫码得到的一个地址、手动输入的一个地址）。 */
+     public void start(String url) {
+         final String target = normalizeUrl(url);
+@@ -92,17 +104,23 @@ public class ScanTask {
+                 final List<Device> snapshot = new ArrayList<>(udp);
+                 App.post(() -> listener.onFind(snapshot));
+             }
+-            // 2) 组装 TCP 扫描目标并并行探测
+-            List<String> targets = buildTargets(seeds, selfIp);
++            // 0024: UDP 已发现设备时跳过 507 个地址的 /24 全量扫描，只复探已知种子；
++            // 仅当 UDP 广播被路由器拦截时才降级为完整子网扫描
++            List<String> targets = cancelled ? new ArrayList<String>() : buildTargets(seeds, selfIp, udp.isEmpty());
+             targetCount = targets.size();
+             total.set(targetCount);
+             done.set(0);
+             final int tc = targetCount;
+-            App.post(() -> listener.onScanStart(tc));
+-            sweep(targets);
++            if (!cancelled) App.post(() -> listener.onScanStart(tc));
++            if (!cancelled) sweep(targets);
+         } catch (Exception e) {
+             LogFile.e("ScanTask", "scan failed", e);
+         } finally {
++            if (current == this) current = null;
++            if (cancelled) {
++                LogFile.d("ScanTask", "scan cancelled self=" + selfIp);
++                return;
++            }
+             final List<Device> result = new ArrayList<>(devices);
+             LogFile.d("ScanTask", "scan done self=" + selfIp + " targets=" + targetCount + " found=" + result.size() + " cost=" + (System.currentTimeMillis() - begin) + "ms");
+             App.post(() -> {
+@@ -160,17 +178,19 @@ public class ScanTask {
+         List<Future<?>> futures = new ArrayList<>();
+         try {
+             for (final String url : targets) {
++                if (cancelled) break;
+                 futures.add(pool.submit(() -> {
+                     try {
+-                        probe(url);
++                        if (!cancelled) probe(url);
+                     } finally {
+                         int d = done.incrementAndGet();
+                         int t = total.get();
+-                        if (t > 0 && (d == t || d % 16 == 0)) App.post(() -> listener.onScanProgress(d, t));
++                        if (!cancelled && t > 0 && (d == t || d % 16 == 0)) App.post(() -> listener.onScanProgress(d, t));
+                     }
+                 }));
+             }
+             for (Future<?> future : futures) {
++                if (cancelled) break;
+                 try {
+                     future.get(4, TimeUnit.SECONDS);
+                 } catch (Exception ignored) {
+@@ -181,7 +201,7 @@ public class ScanTask {
+         }
+     }
+ 
+-    private List<String> buildTargets(List<String> seeds, String selfIp) {
++    private List<String> buildTargets(List<String> seeds, String selfIp, boolean sweepSubnets) {
+         LinkedHashSet<String> urls = new LinkedHashSet<>();
+         if (seeds != null) {
+             for (String seed : seeds) {
+@@ -202,7 +222,7 @@ public class ScanTask {
+             String base = LanDiscover.base24(ip);
+             if (!TextUtils.isEmpty(base) && !bases.contains(base)) bases.add(base);
+         }
+-        for (int b = 0; b < bases.size() && b < MAX_SUBNETS && urls.size() < MAX_HOSTS; b++) {
++        if (sweepSubnets) for (int b = 0; b < bases.size() && b < MAX_SUBNETS && urls.size() < MAX_HOSTS; b++) {
+             String base = bases.get(b);
+             for (int i = 1; i < 255 && urls.size() < MAX_HOSTS; i++) {
+                 if ((base + i).equals(selfIp)) continue;
+@@ -235,7 +255,7 @@ public class ScanTask {
+             }
+             long deadline = System.currentTimeMillis() + UDP_WAIT;
+             byte[] buf = new byte[1024];
+-            while (System.currentTimeMillis() < deadline) {
++            while (System.currentTimeMillis() < deadline && !cancelled) {
+                 try {
+                     DatagramPacket in = new DatagramPacket(buf, buf.length);
+                     socket.receive(in);
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 07e0266..acd7a26 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -136,6 +136,7 @@ import java.util.Map;
+ import java.util.Objects;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
++import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.regex.Matcher;
+ 
+ import master.flame.danmaku.danmaku.model.BaseDanmaku;
+@@ -195,6 +196,8 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     private boolean mAiSubtitleOn;
+     private boolean mAiOcrRunning;
+     private boolean mAiOcrBusy;
++    // 0024: 防止连续点击「推送到电视」启动多条全量解析/推送任务
++    private final AtomicBoolean pushing = new AtomicBoolean(false);
+     private int mAiOcrGen;
+     private long mAiOcrErrorAt;
+ 
+@@ -828,8 +831,13 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     /** 一次性解析当前线路全部剧集，并推送已解析直链到局域网电视。 */
+     @Override
+     public void onPushEpisodes() {
++        // 0024: 并发点击会启动多条全量解析循环，生成不同时效的直链并重复弹推送窗
++        if (!pushing.compareAndSet(false, true)) return;
+         final Flag flag = getFlag();
+-        if (flag == null || flag.getEpisodes().isEmpty()) return;
++        if (flag == null || flag.getEpisodes().isEmpty()) {
++            pushing.set(false);
++            return;
++        }
+         final String key = getKey();
+         final String flagName = flag.getFlag();
+         final List<Episode> episodes = flag.getEpisodes();
+@@ -837,28 +845,32 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         final String pic = Objects.toString(getIntent().getStringExtra("pic"), "");
+         Notify.show(getString(R.string.push_episodes_parsing) + episodes.size());
+         App.execute(() -> {
+-            List<String[]> items = new ArrayList<String[]>();
+-            int failed = 0;
+-            for (Episode episode : episodes) {
+-                Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
+-                String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
+-                if (TextUtils.isEmpty(url)) {
+-                    failed++;
+-                    continue;
++            try {
++                List<String[]> items = new ArrayList<String[]>();
++                int failed = 0;
++                for (Episode episode : episodes) {
++                    Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
++                    String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
++                    if (TextUtils.isEmpty(url)) {
++                        failed++;
++                        continue;
++                    }
++                    String header = result.getHeader() == null ? "" : result.getHeader().toString();
++                    items.add(new String[]{episode.getName(), url, header, String.valueOf(result.getParse() == null ? 0 : result.getParse())});
+                 }
+-                String header = result.getHeader() == null ? "" : result.getHeader().toString();
+-                items.add(new String[]{episode.getName(), url, header, String.valueOf(result.getParse() == null ? 0 : result.getParse())});
+-            }
+-            final int failCount = failed;
+-            if (items.isEmpty()) {
+-                App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
+-                return;
++                final int failCount = failed;
++                if (items.isEmpty()) {
++                    App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
++                    return;
++                }
++                final String json = EpisodePack.build(title, pic, flagName, items);
++                App.post(() -> {
++                    if (failCount > 0) Notify.show(getString(R.string.push_episodes_partial) + failCount);
++                    PushEpisodesDialog.create(json).show(this);
++                });
++            } finally {
++                pushing.set(false);
+             }
+-            final String json = EpisodePack.build(title, pic, flagName, items);
+-            App.post(() -> {
+-                if (failCount > 0) Notify.show(getString(R.string.push_episodes_partial) + failCount);
+-                PushEpisodesDialog.create(json).show(this);
+-            });
+         });
+     }
+ 
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+index d4690a9..5a5ff56 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+@@ -54,6 +54,9 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+     private DialogPushEpisodesBinding binding;
+     private DeviceAdapter adapter;
+     private boolean scanning;
++    // 0024: 避免权限回调与初始化重复触发扫描
++    private boolean scanned;
++    private ScanTask scanTask;
+ 
+     public static PushEpisodesDialog create(String json) {
+         return new PushEpisodesDialog(json);
+@@ -101,7 +104,7 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+     @Override
+     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+-        if (requestCode == 1001) startScan();
++        if (requestCode == 1001 && !scanned) startScan();
+     }
+ 
+     private List<Device> cached() {
+@@ -125,9 +128,11 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+ 
+     private void startScan() {
+         scanning = true;
++        scanned = true;
+         String ip = LanDiscover.localIp();
+         setStatus(TextUtils.isEmpty(ip) ? getString(R.string.push_episodes_no_local) : ResUtil.getString(R.string.push_episodes_scanning, ip));
+-        ScanTask.create(this).start(adapter.getIps());
++        scanTask = ScanTask.create(this);
++        scanTask.start(adapter.getIps());
+     }
+ 
+     private void setStatus(String text) {
+@@ -266,6 +271,7 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+     @Override
+     public void onDestroyView() {
+         super.onDestroyView();
++        if (scanTask != null) scanTask.cancel();
+         EventBus.getDefault().unregister(this);
+     }
+ }

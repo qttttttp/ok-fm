@@ -1,0 +1,14 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 103f33a..470180c 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -24,7 +24,8 @@
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+     <!-- Android 11+ "all files access": needed to read a local resource pack (api.json + spider.jar) when legacy storage is unavailable (Android 17+). -->
+     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
++    <!-- 0025: 0004 已移除应用自更新，安装 APK 权限不再使用；移除后可显著降低国产 ROM/安全中心的
++         「木马/病毒」启发式误报（REQUEST_INSTALL_PACKAGES 是动态加载类应用的高风险权限信号） -->
+ 
+     <queries>
+         <package android:name="idm.internet.download.manager.plus" />

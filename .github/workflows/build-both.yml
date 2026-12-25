@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 23 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 25 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -46,6 +46,11 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0023 推送剧集包优先级修复：配置中的隐藏站点 push_agent(api=csp_Push) 会劫持手机推送的剧集包 key，
 #      导致电视端只显示 1 条以本地文件路径为地址的假剧集且无法播放；现剧集包详情与取链均优先走
 #      EpisodePack 解析（保留全部集数、请求头与 parse 标记），仅在不是剧集包时回退到 csp_Push，
+# 0024 手机端日志诊断与并发防护：空配置地址不再抛 Decoder.getJson(null) NPE；空地址提示日志补 site key；
+#      ScanTask 支持取消旧扫描并在 UDP 已发现设备时跳过 507 地址全量扫描；推送剧集弹窗防重复扫描；
+#      全量解析推送加 AtomicBoolean 并发锁，避免连点产生多条解析循环与重复推送，
+# 0025 降低安装期「木马/病毒」误报：0004 已移除自更新，删除不再使用的 REQUEST_INSTALL_PACKAGES 权限；
+#      CI 无 Secrets 时的兜底自签证书改用可读 DN（仍建议配置仓库 Secrets 使用自己的正式 keystore），
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -68,7 +73,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退（0020）
 #           + 加固爬虫 dex 兼容自动补丁（check-cast 高版本平台类改写为 Object，0021）
 #           + 空播放地址防御与可读错误提示（0022）
-#           + 推送剧集包优先于配置内 csp_Push 站点（0023）。
+#           + 推送剧集包优先于配置内 csp_Push 站点（0023）
+#           + 手机端空配置/日志诊断与扫描推送并发防护（0024）
+#           + 移除冗余安装权限降低木马误报（0025）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -361,6 +368,13 @@ jobs:
           grep -q 'EpisodePack.KEY.equals(key)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 未优先识别推送剧集包 key"; exit 1; }
           grep -q 'EpisodePack.load(new File(id))' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 详情未优先加载剧集包"; exit 1; }
           grep -q 'pack.player(id, flag)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 取链未优先查询剧集包"; exit 1; }
+          # 0024: 手机端空配置 NPE / 扫描取消与 UDP 快路径 / 推送并发锁
+          grep -q 'if (TextUtils.isEmpty(config.getUrl()))' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0024 VodConfig 缺少空配置保护"; exit 1; }
+          grep -q 'private volatile boolean cancelled' app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java || { echo "!! 0024 ScanTask 缺少扫描取消"; exit 1; }
+          grep -q 'buildTargets(seeds, selfIp, udp.isEmpty())' app/src/main/java/com/fongmi/android/tv/utils/ScanTask.java || { echo "!! 0024 ScanTask 缺少 UDP 快路径"; exit 1; }
+          grep -q 'pushing.compareAndSet(false, true)' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0024 VideoActivity 缺少推送并发锁"; exit 1; }
+          # 0025: 移除未使用的安装 APK 权限
+          ! grep -q '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"' app/src/main/AndroidManifest.xml || { echo "!! 0025 清单仍声明未使用的 REQUEST_INSTALL_PACKAGES"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -432,8 +446,8 @@ jobs:
             keytool -genkeypair -v \
               -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
               -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 36500 \
-              -dname "CN=CI, OU=CI, O=CI, L=CI, S=CI, C=CN" > /dev/null 2>&1
-            echo "未配置 KEYSTORE_BASE64，使用临时自签 CI 签名（仅保证包可安装，签名每次不同，覆盖安装会失败）"
+              -dname "CN=OKTV KitKat Self-Build, OU=Personal Build, O=OKTV KitKat, L=CN, S=CN, C=CN" > /dev/null 2>&1
+            echo "未配置 KEYSTORE_BASE64，使用临时自签证书（仅保证包可安装，签名每次不同，覆盖安装会失败；国产 ROM 仍可能提示风险，建议配置自己的正式 keystore Secrets）"
           fi
 
           {
@@ -734,6 +748,8 @@ jobs:
 
           - 0022：空播放地址防御与可读错误提示——`Url.replace` 在解析/爬虫返回空 `url` 列表时不再抛 `IndexOutOfBoundsException`；`SiteViewModel.fetchPlayer` 对空播放地址且无错误说明的结果给出可读提示（「该线路未返回播放地址（源站或解析服务不可用），请切换其他线路或站点」），替代晦涩的「错误代码：-1」，并保留原有自动切换下一条线路逻辑
           - 0023：修复手机推送到电视的剧集「只显示一个视频且无法播放」——部分配置内置了隐藏站点 `push_agent(api=csp_Push)`，与剧集包 key 同名，导致电视端 `detailContent`/`fetchPlayer` 优先走 `csp_Push` 爬虫，只生成 1 条以本地 `push-episodes.json` 路径为地址的假剧集并把该 JSON 文件送去嗅探/解析；现无论配置是否定义 `push_agent`，只要对应文件是有效剧集包就优先由 `EpisodePack` 生成完整选集并直接按包内直链/请求头/parse 标记取链，非剧集包时仍回退到原有 `csp_Push` 逻辑
+          - 0024：手机端日志诊断与并发防护——未配置接口地址时不再抛 `Decoder.getJson(null)` NPE 堆栈；空播放地址提示日志补上站点 key；局域网扫描支持取消旧任务并在 UDP 已发现设备时跳过 507 地址全量扫描（耗时从约 19 秒降至约 2 秒），修复弹窗权限回调重复触发扫描；「推送到电视」全量解析加并发锁，避免连点生成多条解析循环与重复推送
+          - 0025：降低安装期「木马/病毒」误报——0004 已移除应用自更新，删除不再使用的 `REQUEST_INSTALL_PACKAGES` 权限；CI 无 Secrets 时的兜底自签证书不再使用 `CN=CI` 占位 DN。建议配置仓库 Secrets（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEYSTORE_ALIAS`）使用自己的正式 keystore 签名，以进一步消除国产 ROM 的非官方签名告警
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -745,7 +761,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0023` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0025` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

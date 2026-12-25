@@ -1,10 +1,10 @@
 # 在 GitHub Actions 构建 OK影视 2.5.8 Android 4.4（KitKat）兼容版
 
-本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹；0007：合并 java/python 两个 api flavor 为单一通用包 `universal`；0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；0009：在线字幕搜索与下载 + 播放器细节；0010：直播 EPG 默认地址设置；0011：EPG 当日首次后台静默下载与历史记录；0012：投屏发送原始播放地址与点播广告倒退跳过；0013：修复 Android 4.4 播放页 MediaSession 崩溃与 X5 安装回调线程崩溃；0014：文件调试日志 `/sdcard/oktv/oktv-debug.log`；0015：jar/爬虫加载失败原因记录与首页弹窗提示、jar 下载重试/校验；0016：Android 4.4 解析内核/嗅探回调兼容与解析失败回退；0017：手机端批量解析直链并推送老电视端生成标准剧集列表；0018：手机版 AI 字幕翻译、AI 音轨翻译、字幕 OCR 与 AI 设置入口，低版本按系统版本运行时门控，电视版不受影响；0019：修复推送剧集找不到设备——UDP 广播发现 + 多网卡子网并行扫描 + 手动输入电视 IP + 弹窗状态提示，声明/申请 Android 16/17 本地网络权限；0020：播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退；0021：Android 4.4 加载加固爬虫 jar 前自动做 dex 兼容补丁——把 dex 中对高版本平台类的 `check-cast` 改写为 `Object` 并重算校验值，原 jar 不改动；0022：空播放地址防御与可读错误提示，避免只显示「错误代码：-1」；0023：修复推送剧集包被配置内隐藏站点 `push_agent(api=csp_Push)` 劫持导致电视端只显示 1 个假视频且无法播放的问题），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验，并在构建成功后自动发布 APK。
+本仓库是一个**补丁仓库**：`patches/kitkat/` 存放对 OK影视（`okcaptain/TV`）的 Android 4.4 兼容改动与使用修复（0004：去掉应用自更新、电视版增加本地接口选文件并适配 Android 17 分区存储；0005：电视版鼠标/飞鼠/触摸屏点按钮一次生效；0006：电视版触摸滑动列表松手不再回弹；0007：合并 java/python 两个 api flavor 为单一通用包 `universal`；0008：移植影视 5.9.x 的多日 EPG/XMLTV 解析与直播源解析增强；0009：在线字幕搜索与下载 + 播放器细节；0010：直播 EPG 默认地址设置；0011：EPG 当日首次后台静默下载与历史记录；0012：投屏发送原始播放地址与点播广告倒退跳过；0013：修复 Android 4.4 播放页 MediaSession 崩溃与 X5 安装回调线程崩溃；0014：文件调试日志 `/sdcard/oktv/oktv-debug.log`；0015：jar/爬虫加载失败原因记录与首页弹窗提示、jar 下载重试/校验；0016：Android 4.4 解析内核/嗅探回调兼容与解析失败回退；0017：手机端批量解析直链并推送老电视端生成标准剧集列表；0018：手机版 AI 字幕翻译、AI 音轨翻译、字幕 OCR 与 AI 设置入口，低版本按系统版本运行时门控，电视版不受影响；0019：修复推送剧集找不到设备——UDP 广播发现 + 多网卡子网并行扫描 + 手动输入电视 IP + 弹窗状态提示，声明/申请 Android 16/17 本地网络权限；0020：播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退；0021：Android 4.4 加载加固爬虫 jar 前自动做 dex 兼容补丁——把 dex 中对高版本平台类的 `check-cast` 改写为 `Object` 并重算校验值，原 jar 不改动；0022：空播放地址防御与可读错误提示，避免只显示「错误代码：-1」；0023：修复推送剧集包被配置内隐藏站点 `push_agent(api=csp_Push)` 劫持导致电视端只显示 1 个假视频且无法播放的问题；0024：手机端空配置 NPE、空地址日志补 site key、扫描取消与 UDP 快路径、推送并发防护；0025：移除不再使用的 `REQUEST_INSTALL_PACKAGES` 权限并优化兜底签名 DN，降低安装期木马误报），`.github/workflows/build-both.yml` 每次构建时自动拉取固定上游提交、应用补丁、编译、校验，并在构建成功后自动发布 APK。
 
 - 上游：`okcaptain/TV`（应用名 **OK影视**，不是 FongMi/TV）
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`（`versionName 2.5.8` / `versionCode 258`）
-- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹 + 0007 单一通用包 `universal`（不再区分 java/python） + 0008 多日 EPG/XMLTV 与直播源解析增强（多天节目、多时间格式/时区、`tvg-id`/`tvg-chno`/`url-tvg`/`catchup-replace`/DRM 头等） + 0009 在线字幕搜索（SubtitleDB/射手/迅雷/ASSRT）与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段） + 0010 直播 EPG 默认地址设置（直播源没有 EPG 时使用设置里的 EPG 地址） + 0011 EPG 当日首次加载后台静默下载（按天缓存、后台超时 3 分钟）与 EPG 设置历史记录 + 0012 手机版投屏发送原始播放地址（DLNA/本应用设备均直接播放手机当前地址，含请求头与本地代理还原）与点播广告倒退跳过（非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒） + 0013 API 19 播放页 MediaSession 崩溃修复（显式媒体键接收器）与 X5 安装回调切回主线程 + 0014 文件调试日志（记录配置/jar/首页请求异常，便于无法取 logcat 的设备排查） + 0015 jar/爬虫加载失败不再静默（记录原因 + 首页 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120s 超时、校验 zip 头并记录 md5 比对） + 0016 Android 4.4 默认 X5、API19 嗅探回调、解析失败回退与诊断 + 0017 手机端批量解析直链并推送老电视端生成标准剧集列表（局域网剧集包） + 0018 手机版 AI 增强（AI 字幕翻译 / AI 音轨翻译 / 字幕 OCR / AI 设置弹窗与手机设置页入口；低版本运行时门控，电视版仅保持编译兼容） + 0019 推送剧集局域网发现可靠性（服务端 UDP 发现应答、扫描 UDP 广播+多网卡并行探测、推送弹窗自动扫描/状态提示/手动输入电视 IP、推送超时 15 秒、本地网络权限） + 0020 播放器崩溃与爬虫加载兜底（IJK 原生方法缺失时不再崩溃并自动降级 EXO；加固爬虫 init 失败换新 ClassLoader 重试一次并提示兼容性；首页站点加载失败自动尝试其他已缓存站点并临时切换首页，不写回配置） + 0021 加固爬虫 dex 兼容自动补丁（Android 4.4 加载爬虫 jar 前扫描 `classes*.dex`，把指向 `SigningInfo`/`Base64$Decoder/$Encoder`/`Path`/`ThreadLocalRandom` 的 `check-cast` 改写为 `Object` 并重算 SHA-1/Adler32，生成 `*.p21.jar` 副本加载；原 jar 不改，Android 5.0+ 跳过；修复 `np.protect`/`SignGate` 加固站点 `init` NPE） + 0022 空播放地址防御与可读错误提示（`Url.replace` 空列表保护 + 空地址可读提示替代 -1） + 0023 推送剧集包优先于配置内 `csp_Push` 站点（完整显示包内全部剧集并直接按包内直链取链）
+- 改造范围：**Android 4.4（API 19）兼容** + 0004 去掉应用自更新 / 电视版本地接口选文件（适配 Android 17 存储） + 0005 电视版按钮单击即生效 + 0006 电视版触摸滑动列表不回弹 + 0007 单一通用包 `universal`（不再区分 java/python） + 0008 多日 EPG/XMLTV 与直播源解析增强（多天节目、多时间格式/时区、`tvg-id`/`tvg-chno`/`url-tvg`/`catchup-replace`/DRM 头等） + 0009 在线字幕搜索（SubtitleDB/射手/迅雷/ASSRT）与播放器细节（字幕缩放 50–400%、字幕偏移 ±10s、单集重复、两列剧集、跳过片段） + 0010 直播 EPG 默认地址设置（直播源没有 EPG 时使用设置里的 EPG 地址） + 0011 EPG 当日首次加载后台静默下载（按天缓存、后台超时 3 分钟）与 EPG 设置历史记录 + 0012 手机版投屏发送原始播放地址（DLNA/本应用设备均直接播放手机当前地址，含请求头与本地代理还原）与点播广告倒退跳过（非手动后退 ≥3 秒自动跳到后退前进度 + 1 秒） + 0013 API 19 播放页 MediaSession 崩溃修复（显式媒体键接收器）与 X5 安装回调切回主线程 + 0014 文件调试日志（记录配置/jar/首页请求异常，便于无法取 logcat 的设备排查） + 0015 jar/爬虫加载失败不再静默（记录原因 + 首页 Toast「加载失败：…」；jar 下载最多 2 次尝试、单次 120s 超时、校验 zip 头并记录 md5 比对） + 0016 Android 4.4 默认 X5、API19 嗅探回调、解析失败回退与诊断 + 0017 手机端批量解析直链并推送老电视端生成标准剧集列表（局域网剧集包） + 0018 手机版 AI 增强（AI 字幕翻译 / AI 音轨翻译 / 字幕 OCR / AI 设置弹窗与手机设置页入口；低版本运行时门控，电视版仅保持编译兼容） + 0019 推送剧集局域网发现可靠性（服务端 UDP 发现应答、扫描 UDP 广播+多网卡并行探测、推送弹窗自动扫描/状态提示/手动输入电视 IP、推送超时 15 秒、本地网络权限） + 0020 播放器崩溃与爬虫加载兜底（IJK 原生方法缺失时不再崩溃并自动降级 EXO；加固爬虫 init 失败换新 ClassLoader 重试一次并提示兼容性；首页站点加载失败自动尝试其他已缓存站点并临时切换首页，不写回配置） + 0021 加固爬虫 dex 兼容自动补丁（Android 4.4 加载爬虫 jar 前扫描 `classes*.dex`，把指向 `SigningInfo`/`Base64$Decoder/$Encoder`/`Path`/`ThreadLocalRandom` 的 `check-cast` 改写为 `Object` 并重算 SHA-1/Adler32，生成 `*.p21.jar` 副本加载；原 jar 不改，Android 5.0+ 跳过；修复 `np.protect`/`SignGate` 加固站点 `init` NPE） + 0022 空播放地址防御与可读错误提示（`Url.replace` 空列表保护 + 空地址可读提示替代 -1） + 0023 推送剧集包优先于配置内 `csp_Push` 站点（完整显示包内全部剧集并直接按包内直链取链） + 0024 手机端诊断与扫描/推送并发防护 + 0025 移除冗余安装权限降低木马误报
 - 构建：AGP 8.5.0 + Gradle 8.8 + JDK 17 + Android SDK 35
 
 ---
@@ -41,7 +41,9 @@ ok-tv-build-both.zip
 │   ├── 0020-oktv-kitkat-ijk-crash-crawler-fallback.patch # 7 文件（均为修改） IJK 原生方法缺失崩溃兜底自动降级 EXO + 加固爬虫加载重试/提示 + 首页站点加载失败临时回退
 │   ├── 0021-oktv-kitkat-dex-compat-patch.patch # 2 文件（新增 1） 加固爬虫 dex 兼容自动补丁：check-cast 高版本平台类改写为 Object + 重算 SHA-1/Adler32，生成 *.p21.jar 加载
 │   ├── 0022-oktv-kitkat-empty-play-url-guard.patch # 2 文件（均为修改） 空播放地址防御与可读错误提示（替代 -1）+ Url.replace 空列表保护
-│   └── 0023-oktv-kitkat-episode-pack-priority.patch # 1 文件（修改） 推送剧集包优先于配置内 csp_Push 站点（修复只显示 1 个视频且无法播放）
+│   ├── 0023-oktv-kitkat-episode-pack-priority.patch # 1 文件（修改） 推送剧集包优先于配置内 csp_Push 站点（修复只显示 1 个视频且无法播放）
+│   ├── 0024-oktv-kitkat-mobile-diagnostics-and-scan-guard.patch # 5 文件（修改） 空配置 NPE、site key 日志、扫描取消/UDP 快路径、推送并发锁
+│   └── 0025-oktv-kitkat-drop-install-permission.patch # 1 文件（修改） 移除未使用的 REQUEST_INSTALL_PACKAGES 降低木马误报
 ├── FONGMI-IMPROVEMENTS.md                           # 与原版/影视 5.9.x 的改进对比与实施状态
 ├── GITHUB-BUILD.md                                  # 本文件
 └── ANDROID4-SUPPORT.md                              # 改造内容、逐项依据、验证记录与已知边界
@@ -51,7 +53,7 @@ ok-tv-build-both.zip
 补丁仓库本身很小（< 800 KB），上游 180 MB 的源码/大资源（`x5.tbs.apk`、`go_proxy_video`）**不进 git**；正常构建由工作流每次从上游固定提交拉取，结果可完全复现。为防上游删库，首次成功构建时 CI 会自动把原始源码打包备份到本仓库 Release 标签 `upstream-2.5.8`，之后即使 `okcaptain/TV` 消失也能自动兜底构建（见 6.1）。
 
 > 如果你希望手动构建：clone `okcaptain/TV` 并检出 `2362d6845f4b91b7846b5cd77f947cd5884e0894`，依次
-> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch 0008-*.patch 0009-*.patch 0010-*.patch 0011-*.patch 0012-*.patch 0013-*.patch 0014-*.patch 0015-*.patch 0016-*.patch 0017-*.patch 0018-*.patch 0019-*.patch 0020-*.patch 0021-*.patch 0022-*.patch 0023-*.patch`，然后按下方“本地构建”一节执行。
+> `git apply patches/kitkat/0001-*.patch 0002-*.patch 0003-*.patch 0004-*.patch 0005-*.patch 0006-*.patch 0007-*.patch 0008-*.patch 0009-*.patch 0010-*.patch 0011-*.patch 0012-*.patch 0013-*.patch 0014-*.patch 0015-*.patch 0016-*.patch 0017-*.patch 0018-*.patch 0019-*.patch 0020-*.patch 0021-*.patch 0022-*.patch 0023-*.patch 0024-*.patch 0025-*.patch`，然后按下方“本地构建”一节执行。
 
 ---
 
@@ -177,14 +179,14 @@ export JAVA_HOME=/path/to/jdk-17
 | 报 `./gradlew: Permission denied`（退出码 126） | 上游 `gradlew` 的 git 权限位是 `100644`（无可执行位），checkout 后没有 `+x`。工作流已在打补丁前执行 `chmod +x gradlew`，`run_gradle` 里也以 `[ -x ./gradlew ] \|\| chmod +x ./gradlew` 兜底；本地手动构建请先 `chmod +x gradlew` |
 | APK 安装提示签名冲突 | 未配置正式 keystore，使用了临时自签证书；配置 `KEYSTORE_BASE64` 等 Secrets 后重新构建 |
 | 4.4 设备安装后部分源/播放不可用 | 见 `ANDROID4-SUPPORT.md` 第二十六节已知边界（TLS1.3、FFmpeg/QuickJS 原生扩展等） |
-| 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 申请安装应用/存储等权限**的启发式告警。源码是本仓库公开补丁构建，无恶意行为；正式发布请用自己的 keystore（`KEYSTORE_BASE64` 等 Secrets）签名，避免每次构建 `CN=CI` 临时自签证书；0004 已移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）。仍被拦截时请按机型将安装来源/应用加入信任，或向安全引擎申诉误报 |
+| 安装 APK 时安全软件提示「木马病毒」 | 常见于国产 ROM/安全中心对**非官方签名 + 修改版 TVBox/OK影视 + 动态加载 `spider.jar`（DexClassLoader）+ 存储/安装权限**的启发式告警，并非实际恶意代码。已做两项实质收敛：**0004** 移除应用自更新（不再从 `my.t4tv.hz.cz` 下载/安装 APK）；**0025** 删除随之无用的 `REQUEST_INSTALL_PACKAGES` 权限（经合并清单核验已无此权限），并把兜底自签证书从 `CN=CI` 占位 DN 改为可读名称。**仍可能提示的根本原因是签名**：请按第四节配置仓库 Secrets（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEYSTORE_ALIAS`）使用自己的正式 keystore 固定签名，且不要覆盖安装官方原版（先卸载）；若仍被拦截，可按机型将安装来源/应用加入信任或向安全引擎申诉误报 |
 | Android 17 电视版选择本地接口 | 配置对话框已新增「选择文件」按钮：优先调起系统文件选择器（SAF，不必先给存储权限），选完后如仍无法读取 `/sdcard` 原始路径会跳转「所有文件访问权限」页；授权返回后自动加载。Android 4.4–16 沿用 `WRITE_EXTERNAL_STORAGE` 授权即可 |
 | 电视版鼠标/飞鼠/触屏点按钮要两次 | 已由 0005 修复：删除 leanback 布局中 162 处 `android:focusableInTouchMode="true"`（触摸模式下首次点击只 `requestFocus` 不触发 click），仅保留搜索输入框 1 处；遥控器方向键 + 确定键不受影响 |
 | 电视版主页面/列表触摸滑动松手就弹回 | 已由 0006 修复：内置修改版 `leanback-grid`（`GridLayoutManager` 在拖动/fling 期间不按旧焦点重排，并把 `mFocusPosition` 跟随到当前可见项），松手后列表停在当前位置，不再弹回屏幕外；遥控器方向键行为不变 |
 | 本地资源包 `spider.jar` 无法加载 | 需保证 `api.json` 与 `spider.jar` 在同一目录且应用可读；Android 11+ 需授予「所有文件访问权限」（Android 17 上旧版存储已失效，必须此权限） |
 | 为什么只有一个 `universal` 包，不再分 `java` / `python` | 上游 `api` flavor 原本对应 Java 爬虫与 Python 爬虫（Chaquopy + `pyramid`），但 OK影视 2.5.8 已移除 Python 引擎：`pyramid` 未 `include`、app 未依赖，两个 flavor 无任何源码/依赖差异，`*-java-*.apk` 与 `*-python-*.apk` 功能完全相同，`.py` 站点两者都返回空。0007 已把两个空壳合并为单一 `universal`（能力与原 `java` 包一致：Java jar + JS 爬虫）。真正恢复 Python 需 Chaquopy，而 Chaquopy 14 要求 `minSdk 21`，与 Android 4.4 兼容目标冲突，故 4.4 兼容版无法支持 `.py` 站点 |
 | 为什么 push 之后自动多了一个 Release | 0007 起工作流构建成功即自动发布：`push main` 会创建/更新滚动 Release `v2.5.8-kitkat-latest`（附件覆盖为最新构建）；如需正式版本请推 `v*` 标签，或 Run workflow 时填 `release_tag`；`debug` 构建与 PR 不发布 |
-| 滚动 Release 覆盖更新后无法覆盖安装 | 未配置 `KEYSTORE_BASE64` 等 Secrets 时，每次构建使用随机自签证书（CN=CI），签名不同会导致覆盖安装失败。自动发布前请在仓库 Secrets 配好固定 keystore（见第四节），使每次构建签名一致 |
+| 滚动 Release 覆盖更新后无法覆盖安装 | 未配置 `KEYSTORE_BASE64` 等 Secrets 时，每次构建使用随机自签证书（0025 起 DN 为 `CN=OKTV KitKat Self-Build`），签名不同会导致覆盖安装失败。自动发布前请在仓库 Secrets 配好固定 keystore（见第四节），使每次构建签名一致 |
 | 想构建更多 ABI | Run workflow 时 `abis` 填 `armeabi_v7a,arm64_v8a,x86` |
 | 上游 `okcaptain/TV` 删库/删提交后还能构建吗 | 可以。首次成功拉取上游的 CI 构建会自动把原始源码打包发布到本仓库 Release `upstream-2.5.8`（见 6.1，无需手动上传大文件）；之后工作流按 `git fetch` → codeload → Release 快照 的顺序回退，快照连同 `SHA256SUMS.txt` 下载并校验通过后再解压、打补丁 |
 | 发布标签报 `must start with v` | `release_tag` 必须 `v` 开头，如 `v1.0.0`；留空会自动使用滚动标签 `v2.5.8-kitkat-latest` |
@@ -217,9 +219,9 @@ export JAVA_HOME=/path/to/jdk-17
 2. 失败 → 下载 `https://codeload.github.com/okcaptain/TV/tar.gz/2362d684…`；
 3. 仍失败（上游删库/删提交）→ 从 `https://github.com/<owner>/<repo>/releases/download/upstream-2.5.8/` 下载 `oktv-upstream-2.5.8.tar.gz` 与 `SHA256SUMS.txt`（私有仓库自动带 `GITHUB_TOKEN`），执行 `sha256sum -c` 校验通过后解压；
 4. 可选覆盖：在 Settings → Secrets and variables → Actions → Variables 建 `UPSTREAM_SNAPSHOT_URL`（快照直链，如网盘/镜像）与 `UPSTREAM_SNAPSHOT_SHA256`（对应 sha256），工作流会优先用该地址并强制校验（未设 sha256 时只提示不校验，不建议）；
-5. 解压到 `build/` 后继续原有流程：关键文件检查 → `chmod +x gradlew` → 应用 0001–0023 补丁 → 结构校验 → 编译 → 发布。
+5. 解压到 `build/` 后继续原有流程：关键文件检查 → `chmod +x gradlew` → 应用 0001–0025 补丁 → 结构校验 → 编译 → 发布。
 
-> 本地已用同参数生成的快照实测：解压到干净目录后补丁 0001–0023 全部干净应用、0 reject（与构建工作树 `app/src` 逐字节一致）。快照本身不随 zip 交付、也不在仓库中（`.gitignore` 已忽略 `upstream/*.tar.gz`）；只要首次 CI 构建跑过一次，备份就会自动出现在 Releases 的 `upstream-2.5.8` 标签下。
+> 本地已用同参数生成的快照实测：解压到干净目录后补丁 0001–0025 全部干净应用、0 reject（与构建工作树 `app/src` 逐字节一致）。快照本身不随 zip 交付、也不在仓库中（`.gitignore` 已忽略 `upstream/*.tar.gz`）；只要首次 CI 构建跑过一次，备份就会自动出现在 Releases 的 `upstream-2.5.8` 标签下。
 
 ---
 

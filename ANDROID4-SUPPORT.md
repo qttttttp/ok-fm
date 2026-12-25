@@ -722,7 +722,55 @@ D/ParseWeb: sniff video url=https://p6-tt.byteimg.com/obj/tos-cn-i-jcdsk5yqko/..
 
 ---
 
-## 二十六、验证记录（本机实测，2026-12-23 / 24 / 25）
+---
+
+## 二十六、0024：手机端日志诊断与扫描/推送并发防护（5 个文件，均为修改）
+
+### 26.1 问题与依据
+
+手机端日志（Android 17 / sdk=37 / `25053RT47C`，版本 2.5.8）暴露出四类宿主侧问题：
+
+1. 首次启动未配置接口时打印 `E/VodConfig: loadConfig failed url=null` 并附带 `String.contains(null)` NPE 堆栈（`Decoder.getJson(null)`）；虽被 `loadConfig` 的 `catch (Throwable)` 兜住，但每次启动都刷整段异常栈。
+2. 0022 的空地址日志 `player empty url flag=线路二 (点击换线) key=` 中 `key` 为空：type 3 分支在 `emptyUrlHint()` 之后才 `setKey(key)`，type 4 分支完全没有 `setKey`，不利于定位是哪个站点返回空地址。
+3. 局域网扫描重复触发：`D/ScanTask: scan done self=192.168.2.26 targets=507 found=1 cost=18909ms` 连续出现 3 次（约 18.7 秒 × 3），而 UDP 早在 1 秒内就已 `udp found http://192.168.2.27:9978`；原因是 `initView` 与权限回调各启动一次 `startScan()`，且 `ScanTask.run()` 在 UDP 已命中后仍全量扫描 507 个地址，旧扫描也没有取消机制。
+4. 批量解析推送期间 `SpiderDebug` 中同一批剧集的 `vodIndex` 序列交错的重复出现，并伴随两次 `PushEpisodes: to=... response=OK`：连续点击「推送到电视」会并发启动多条全量解析循环，各自生成不同签名的直链并重复弹窗推送。
+
+### 26.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/.../api/config/VodConfig.java` | `loadConfig()` 开头判断 `TextUtils.isEmpty(config.getUrl())`，为空时直接 `App.post(() -> callback.error(""))` 返回，不再调用 `Decoder.getJson(null)` 产生 NPE 堆栈 |
+| `app/.../model/SiteViewModel.java` | `fetchPlayer()` 的 type 3 / type 4 分支把 `result.setKey(key)` 提到 `emptyUrlHint(result)` 之前，空地址诊断日志带上站点 key |
+| `app/.../utils/ScanTask.java` | 新增静态 `current` 与实例 `cancelled`：新扫描先 `cancel()` 旧扫描，旧扫描不再提交/执行探测与回调；`buildTargets` 增加 `sweepSubnets` 参数，UDP 已发现设备时只复探已知种子地址（跳过 507 地址 /24 全量扫描），UDP 未命中时仍走完整子网扫描；`sweep()` 与 `discoverUdp()` 循环检查 `cancelled` |
+| `app/src/mobile/.../dialog/PushEpisodesDialog.java` | 增加 `scanned` / `scanTask` 字段：权限回调与初始化不重复触发扫描，弹窗销毁时 `cancel()` 扫描 |
+| `app/src/mobile/.../activity/VideoActivity.java` | `onPushEpisodes()` 增加 `AtomicBoolean pushing` 并发锁，正在解析/推送时忽略重复点击，`finally` 释放锁 |
+
+### 26.3 说明
+
+UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时完整扫描依旧执行）；若需要发现另一子网中的设备，可手动输入电视 IP（0019 已有入口）。
+
+---
+
+## 二十七、0025：移除冗余安装权限，降低安装期「木马/病毒」误报（1 个文件，修改）
+
+### 27.1 问题与依据
+
+国产 ROM/手机安全中心安装本应用时可能提示「发现木马/病毒」。此前归因于自签证书 CN=CI、旧自更新下载 APK、动态加载外部 `spider.jar`（`DexClassLoader`）、以及安装应用/存储等权限组合触发的启发式告警（非实际恶意代码）。核查当前源码发现：**0004 已删除应用自更新（`Updater.java` 与 `my.t4tv.hz.cz`），全项目已无任何 `ACTION_INSTALL_PACKAGE` / `PackageInstaller` 调用，但主清单仍保留 `REQUEST_INSTALL_PACKAGES` 权限**——这是安全引擎判定「具备静默安装/更新能力」的高权重信号，属于典型的冗余高危权限。
+
+### 27.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/AndroidManifest.xml` | 删除未使用的 `android.permission.REQUEST_INSTALL_PACKAGES`，并注明 0004 已移除自更新的原因 |
+| `.github/workflows/build-both.yml`（非补丁，构建侧） | 未配置 `KEYSTORE_BASE64` 时的兜底自签证书 DN 从 `CN=CI, OU=CI, ...` 改为 `CN=OKTV KitKat Self-Build, OU=Personal Build, ...`，避免占位式 DN 加重自动化打包嫌疑；同时在 FAQ / release notes 中明确正式签名配置方式 |
+
+### 27.3 边界
+
+移除冗余权限能实质降低启发式评分，但**无法保证所有安全引擎都完全不告警**：动态加载 `spider.jar`、`usesCleartextTraffic=true`（大量 HTTP 影视源必需）、`MANAGE_EXTERNAL_STORAGE`（Android 17 读取本地资源包必需）、`RECEIVE_BOOT_COMPLETED`（电视端开机加载直播/EPG）以及「非官方签名 + TVBox/OK影视类应用」仍是常见误报因素。最有效的消警手段是按 `GITHUB-BUILD.md` 第四节配置仓库 Secrets 使用自己的固定正式 keystore 签名，且不要直接覆盖安装官方原版（先卸载）。
+
+---
+
+## 二十八、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -829,6 +877,10 @@ D/ParseWeb: sniff video url=https://p6-tt.byteimg.com/obj/tos-cn-i-jcdsk5yqko/..
 | 0023 真机日志复现（BLA-AL00 / Android 9 / sdk=28） | 配置含隐藏站点 `push_agent(api=csp_Push)`；`Action` 已保存 7360 B 剧集包，但 `SiteViewModel` 走 `csp_Push`，`detailContent` 只返回 1 条以 `push-episodes.json` 路径为地址的假剧集，`playerContent` 返回该本地路径并被 `ParseJob` 送去嗅探，误命中 `...?kj_77flv.js` 后全部线路失败 |
 | 0023 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 22 个补丁）`git apply` | 通过，0 reject；23 个补丁按序全部干净应用；0023 共 1 个文件（修改）；与 `_ok/patchgen8`/`_ok/work` 0 差异（仅换行符 LF/CRLF） |
 | 0023 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（43s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0024 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 23 个补丁）`git apply` | 通过，0 reject；24 个补丁按序全部干净应用；0024 共 5 个文件（均为修改）；与 `_ok/patchgen8`/`_ok/work` 0 差异（仅换行符 LF/CRLF） |
+| 0024 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0025 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 24 个补丁）`git apply` | 通过，0 reject；25 个补丁按序全部干净应用；0025 共 1 个文件（修改） |
+| 0025 后双端 Java 编译 + 合并清单核验（`verify16`） | 两个任务 BUILD SUCCESSFUL（53s，0 error）；leanback/mobile 合并后 `AndroidManifest.xml` 权限列表中已无 `REQUEST_INSTALL_PACKAGES`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -836,7 +888,7 @@ D/ParseWeb: sniff video url=https://p6-tt.byteimg.com/obj/tos-cn-i-jcdsk5yqko/..
 
 ---
 
-## 二十七、Android 4.4 上的已知边界
+## 二十九、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -854,3 +906,4 @@ D/ParseWeb: sniff video url=https://p6-tt.byteimg.com/obj/tos-cn-i-jcdsk5yqko/..
 14. **IJK 降级与加固爬虫（0020）**：设备上 IJK 原生库不可用（常见于旧版 `libplayer.so` 残留）或加载失败时，应用自动降级为 EXO/系统播放器，不再崩溃，但部分仅 IJK 支持的场景不可用；重装应用或清除应用数据可清掉旧原生库残留，一般可恢复 IJK。经 `np.protect` 等工具加固的爬虫 jar 若在 Android 4.4 上初始化失败，应用会先换新类加载器重试一次并在提示/日志中说明，同时首页会自动临时切换到配置中其他已缓存站点（不写回配置，下次启动仍按原首页尝试）。
 15. **加固爬虫 dex 自动补丁（0021）**：Android 4.4 加载爬虫 jar 前会自动把 dex 中对 `SigningInfo`/`Base64$Decoder`/`Base64$Encoder`/`Path`/`ThreadLocalRandom` 的 `check-cast` 改为 `Object` 并生成同目录 `*.p21.jar` 副本（原 jar 不改动，Android 5.0+ 不做处理）；首次加载因需重写整个 jar 会多耗时约 1 秒到数秒，日志 `DexPatch` 会记录补丁处数。该方法只修复「类校验因缺失平台类型失败」这一类问题；若加固 jar 在 4.4 上仍有其它不兼容（例如实际执行到依赖 `java.util.function.*` 的方法），应用仍会按 0020 的逻辑重试并临时切换其他站点，并在日志/提示中给出原因。
 16. **第三方配置/爬虫的远端解析接口失效（0022）**：配置中的 `csp_App99`「半日 • APP」等 APP 类爬虫，其播放地址由远端 `/app/vodParser` 解析接口生成；若这些第三方接口超时/403/下线（实测 2026-12-24 其 9 个解析接口全部失效），对应 `type=1/4` 的播放线路会返回空地址，0022 只做空地址防御与可读提示（不再只显示「错误代码：-1」）并自动切换其他线路，无法代第三方接口解析出播放地址；请改用配置中仍有直连（`type=0`）线路的站点，或在源站恢复后重试。
+17. **安装期「木马/病毒」提示（0025）**：0004 已移除自更新，0025 删除随之无用的 `REQUEST_INSTALL_PACKAGES` 权限并把 CI 兜底自签 DN 从 `CN=CI` 改为可读名称，可降低国产 ROM/安全中心的启发式误报；但动态加载爬虫 jar、明文 HTTP 影视源、全部文件访问、开机自启与非官方签名仍可能被标记为风险，属误报而非恶意代码。若需彻底消除非官方签名告警，请配置自己的固定正式 keystore（见 `GITHUB-BUILD.md` 第四节）并在安装前卸载官方原版。

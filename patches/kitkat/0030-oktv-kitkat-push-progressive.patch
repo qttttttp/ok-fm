@@ -1,0 +1,925 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index d7a52b3..26b649a 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -44,6 +44,7 @@ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.bean.Episode;
++import com.fongmi.android.tv.bean.EpisodePack;
+ import com.fongmi.android.tv.bean.Flag;
+ import com.fongmi.android.tv.bean.History;
+ import com.fongmi.android.tv.bean.Keep;
+@@ -62,6 +63,7 @@ import com.fongmi.android.tv.event.ActionEvent;
+ import com.fongmi.android.tv.event.ErrorEvent;
+ import com.fongmi.android.tv.event.PlayerEvent;
+ import com.fongmi.android.tv.event.RefreshEvent;
++import com.fongmi.android.tv.event.ServerEvent;
+ import com.fongmi.android.tv.impl.Callback;
+ import com.fongmi.android.tv.model.SiteViewModel;
+ import com.fongmi.android.tv.player.IjkUtil;
+@@ -98,6 +100,7 @@ import com.fongmi.android.tv.utils.Traffic;
+ import com.github.bassaer.library.MDColor;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Trans;
+ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
+ import com.permissionx.guolindev.PermissionX;
+@@ -149,6 +152,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private List<String> mBroken;
+     private History mHistory;
+     private Players mPlayers;
++    private String mPendingEpisodes;
+     private List<SkipSegment> mSkipSegments = Collections.emptyList();
+     private boolean background;
+     private boolean fullscreen;
+@@ -267,6 +271,8 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     }
+ 
+     private String getHistoryKey() {
++        // 0030: 推送剧集共用同一个缓存文件路径，历史 key 追加剧名区分不同剧集，保证同剧多次推送可续播
++        if (EpisodePack.KEY.equals(getKey())) return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL).concat(getName().trim()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+         return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+     }
+ 
+@@ -664,6 +670,48 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         checkHistory(item);
+         checkFlag(item);
+         checkKeep();
++        // 0030: 详情加载期间到达的增量更新，加载完成后补做一次剧集列表刷新
++        if (EpisodePack.KEY.equals(getKey()) && !TextUtils.isEmpty(mPendingEpisodes)) {
++            String pending = mPendingEpisodes;
++            mPendingEpisodes = null;
++            onEpisodesUpdated(pending);
++        }
++    }
++
++    // 0030: 手机端后台分批解析完后续/前面剧集后增量推送，电视端静默刷新剧集列表，不打断当前播放
++    private void onEpisodesUpdated(String path) {
++        if (TextUtils.isEmpty(path)) return;
++        if (!EpisodePack.KEY.equals(getKey()) || !path.equals(getId())) return;
++        if (mHistory == null || mFlagAdapter.size() == 0 || mEpisodeAdapter.size() == 0) {
++            mPendingEpisodes = path;
++            return;
++        }
++        EpisodePack pack = EpisodePack.load(new File(path));
++        if (pack == null) return;
++        Result result = pack.toResult();
++        if (result.getList().isEmpty()) return;
++        List<Flag> flags = result.getList().get(0).getVodFlags();
++        if (flags.isEmpty() || flags.get(0).getEpisodes().isEmpty()) return;
++        Flag active = getFlag();
++        Flag updated = flags.get(0);
++        for (Flag flag : flags) if (flag.getFlag().equals(active.getFlag())) { updated = flag; break; }
++        String keepName = mHistory.getVodRemarks();
++        if (TextUtils.isEmpty(keepName)) {
++            Episode current = getEpisode();
++            if (current != null) keepName = current.getName();
++        }
++        Episode target = null;
++        for (Episode episode : updated.getEpisodes()) {
++            if (episode.getName().equals(keepName)) { target = episode; break; }
++        }
++        if (target == null) return;
++        updated.toggle(true, target);
++        active.getEpisodes().clear();
++        active.getEpisodes().addAll(updated.getEpisodes());
++        setEpisodeAdapter(active.getEpisodes());
++        setEpisodeSelectedPosition(getEpisodePosition());
++        notifyItemChanged(getEpisodeView(), mEpisodeAdapter);
++        LogFile.d("VideoActivity", "episodes updated size=" + active.getEpisodes().size() + " keep=" + keepName);
+     }
+ 
+     private int getMaxLines() {
+@@ -1332,7 +1380,10 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     }
+ 
+     private void updateHistory(Episode item, boolean replay) {
+-        replay = replay || !item.equals(mHistory.getEpisode());
++        // 0030: 推送剧集重新推送/增量更新后直链会变化，但同名集仍视为同一集，保留上次播放进度
++        Episode old = mHistory.getEpisode();
++        boolean same = item.equals(old) || (EpisodePack.KEY.equals(getKey()) && !TextUtils.isEmpty(old.getName()) && item.getName().equals(old.getName()));
++        replay = replay || !same;
+         long position = replay ? 0 : mHistory.getPosition();
+         mHistory.setPosition(position);
+         mHistory.setEpisodeUrl(item.getUrl());
+@@ -1458,6 +1509,11 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         }
+     }
+ 
++    @Subscribe(threadMode = ThreadMode.MAIN)
++    public void onServerEvent(ServerEvent event) {
++        if (event.getType() == ServerEvent.Type.EPISODE_UPDATE) onEpisodesUpdated(event.getText());
++    }
++
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onRefreshEvent(RefreshEvent event) {
+         if (isBackground()) return;
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java b/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java
+index 502677d..6f0601f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java
+@@ -31,6 +31,8 @@ public class EpisodePack {
+     private String pic;
+     @SerializedName("ts")
+     private long ts;
++    @SerializedName("sid")
++    private String sid;
+     @SerializedName("flags")
+     private List<Group> flags;
+ 
+@@ -93,7 +95,16 @@ public class EpisodePack {
+ 
+     public static File save(String json) throws Exception {
+         if (objectFrom(json) == null) throw new IllegalArgumentException("剧集包格式无效或集数过多");
+-        lastFile = Path.write(Path.cache(FILE), json.getBytes("UTF-8"));
++        // 0030: 先写临时文件再替换，避免电视端播放/刷新时读到写了一半的剧集包
++        File target = Path.cache(FILE);
++        File temp = Path.cache(FILE + ".tmp");
++        Path.write(temp, json.getBytes("UTF-8"));
++        if (target.exists()) target.delete();
++        if (!temp.renameTo(target)) {
++            Path.copy(temp, target);
++            temp.delete();
++        }
++        lastFile = target;
+         return lastFile;
+     }
+ 
+@@ -103,10 +114,16 @@ public class EpisodePack {
+ 
+     /** 手机端将已解析结果组装成剧集包 JSON；items 每项为 {name, url, header, parse}。 */
+     public static String build(String title, String pic, String flag, List<String[]> items) {
++        return build(title, pic, flag, items, null);
++    }
++
++    /** 0030: 同一次推送任务共用一个 sid，电视端据此拒绝旧任务/其他任务的增量覆盖。 */
++    public static String build(String title, String pic, String flag, List<String[]> items, String sid) {
+         EpisodePack pack = new EpisodePack();
+         pack.title = title;
+         pack.pic = pic;
+         pack.ts = System.currentTimeMillis();
++        pack.sid = sid;
+         Group group = new Group();
+         group.flag = flag;
+         group.episodes = new ArrayList<Item>();
+@@ -138,19 +155,25 @@ public class EpisodePack {
+         return ts;
+     }
+ 
++    public String getSid() {
++        return sid == null ? "" : sid;
++    }
++
+     public List<Group> getFlags() {
+         return flags == null ? Collections.<Group>emptyList() : flags;
+     }
+ 
+     private boolean isValid() {
+         int count = 0;
++        int ready = 0;
+         for (Group group : getFlags()) {
+             for (Item item : group.getEpisodes()) {
+-                if (TextUtils.isEmpty(item.getUrl())) return false;
+                 if (++count > MAX_EPISODES) return false;
++                if (!TextUtils.isEmpty(item.getUrl())) ready++;
+             }
+         }
+-        return count > 0;
++        // 0030: 允许尚未解析的集以空 url 占位以保持完整剧集顺序，但至少要有 1 集已解析可播放
++        return count > 0 && ready > 0;
+     }
+ 
+     public Result toResult() {
+@@ -162,6 +185,8 @@ public class EpisodePack {
+         for (Group group : getFlags()) {
+             Flag flag = Flag.create(group.getFlag());
+             for (Item item : group.getEpisodes()) {
++                // 0030: 未解析完的占位集暂不在电视端剧集列表显示，解析完成后再增量补上
++                if (TextUtils.isEmpty(item.getUrl())) continue;
+                 flag.getEpisodes().add(Episode.create(item.getName(), item.getUrl()));
+             }
+             resultFlags.add(flag);
+@@ -171,9 +196,10 @@ public class EpisodePack {
+     }
+ 
+     public Item find(String url) {
++        if (TextUtils.isEmpty(url)) return null;
+         for (Group group : getFlags()) {
+             for (Item item : group.getEpisodes()) {
+-                if (item.getUrl().equals(url)) return item;
++                if (url.equals(item.getUrl())) return item;
+             }
+         }
+         return null;
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/EpisodeState.java b/app/src/main/java/com/fongmi/android/tv/bean/EpisodeState.java
+new file mode 100644
+index 0000000..57f2eed
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/bean/EpisodeState.java
+@@ -0,0 +1,90 @@
++package com.fongmi.android.tv.bean;
++
++import com.fongmi.android.tv.App;
++import com.google.gson.annotations.SerializedName;
++
++/**
++ * 0030: 手机端推送剧集前向电视端查询「同一部剧最后播放到哪一集/进度」的结果。
++ * 电视端 /action?do=episodes_info 返回该结构；未播放过时 played=false。
++ */
++public class EpisodeState {
++
++    @SerializedName("title")
++    private String title;
++    @SerializedName("played")
++    private boolean played;
++    @SerializedName("episode")
++    private String episode;
++    @SerializedName("position")
++    private long position;
++    @SerializedName("duration")
++    private long duration;
++    @SerializedName("flag")
++    private String flag;
++    @SerializedName("key")
++    private String key;
++
++    public static EpisodeState objectFrom(String json) {
++        try {
++            return App.gson().fromJson(json, EpisodeState.class);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    public String getTitle() {
++        return title == null ? "" : title;
++    }
++
++    public void setTitle(String title) {
++        this.title = title;
++    }
++
++    public boolean isPlayed() {
++        return played;
++    }
++
++    public void setPlayed(boolean played) {
++        this.played = played;
++    }
++
++    public String getEpisode() {
++        return episode == null ? "" : episode;
++    }
++
++    public void setEpisode(String episode) {
++        this.episode = episode;
++    }
++
++    public long getPosition() {
++        return position;
++    }
++
++    public void setPosition(long position) {
++        this.position = position;
++    }
++
++    public long getDuration() {
++        return duration;
++    }
++
++    public void setDuration(long duration) {
++        this.duration = duration;
++    }
++
++    public String getFlag() {
++        return flag == null ? "" : flag;
++    }
++
++    public void setFlag(String flag) {
++        this.flag = flag;
++    }
++
++    public String getKey() {
++        return key == null ? "" : key;
++    }
++
++    public void setKey(String key) {
++        this.key = key;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/db/dao/HistoryDao.java b/app/src/main/java/com/fongmi/android/tv/db/dao/HistoryDao.java
+index e4be941..93ef03d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/db/dao/HistoryDao.java
++++ b/app/src/main/java/com/fongmi/android/tv/db/dao/HistoryDao.java
+@@ -19,6 +19,13 @@ public abstract class HistoryDao extends BaseDao<History> {
+     @Query("SELECT * FROM History WHERE cid = :cid AND vodName = :vodName")
+     public abstract List<History> findByName(int cid, String vodName);
+ 
++    // 0030: 推送剧集前按剧名查询电视端最后播放记录（优先手机推送产生的那条）
++    @Query("SELECT * FROM History WHERE vodName = :vodName AND `key` LIKE 'push_agent%' ORDER BY createTime DESC LIMIT 1")
++    public abstract History findLatestPushByName(String vodName);
++
++    @Query("SELECT * FROM History WHERE vodName = :vodName ORDER BY createTime DESC LIMIT 1")
++    public abstract History findLatestByName(String vodName);
++
+     @Query("DELETE FROM History WHERE cid = :cid AND `key` = :key")
+     public abstract void delete(int cid, String key);
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java b/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
+index d58f346..987166f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
++++ b/app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java
+@@ -20,6 +20,11 @@ public class ServerEvent {
+         EventBus.getDefault().post(new ServerEvent(Type.EPISODES, text));
+     }
+ 
++    // 0030: 后台分批增量推送的剧集包更新（不重新打开播放页，仅刷新剧集列表）
++    public static void episodesUpdate(String text) {
++        EventBus.getDefault().post(new ServerEvent(Type.EPISODE_UPDATE, text));
++    }
++
+     public static void setting(String text) {
+         EventBus.getDefault().post(new ServerEvent(Type.SETTING, text));
+     }
+@@ -51,6 +56,6 @@ public class ServerEvent {
+     }
+ 
+     public enum Type {
+-        SEARCH, PUSH, EPISODES, SETTING
++        SEARCH, PUSH, EPISODES, EPISODE_UPDATE, SETTING
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+index 28ad83d..3fd2dd9 100644
+--- a/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
++++ b/app/src/main/java/com/fongmi/android/tv/server/process/Action.java
+@@ -11,6 +11,7 @@ import com.fongmi.android.tv.api.config.WallConfig;
+ import com.fongmi.android.tv.bean.Config;
+ import com.fongmi.android.tv.bean.Device;
+ import com.fongmi.android.tv.bean.EpisodePack;
++import com.fongmi.android.tv.bean.EpisodeState;
+ import com.fongmi.android.tv.bean.History;
+ import com.fongmi.android.tv.bean.Keep;
+ import com.fongmi.android.tv.db.AppDatabase;
+@@ -49,7 +50,8 @@ public class Action implements Process {
+         String param = params.get("do");
+         if ("file".equals(param)) onFile(params);
+         else if ("push".equals(param)) onPush(params);
+-        else if ("episodes".equals(param)) onEpisodes(files);
++        else if ("episodes".equals(param)) return onEpisodes(files, params);
++        else if ("episodes_info".equals(param)) return onEpisodesInfo(params);
+         else if ("cast".equals(param)) onCast(params);
+         else if ("sync".equals(param)) onSync(params);
+         else if ("search".equals(param)) onSearch(params);
+@@ -71,15 +73,57 @@ public class Action implements Process {
+         ServerEvent.push(url);
+     }
+ 
+-    private void onEpisodes(Map<String, String> files) {
++    // 0030: 手机端推送前查询该剧在电视端的最后播放记录（集数/进度），用于决定首包从当前集开始
++    private NanoHTTPD.Response onEpisodesInfo(Map<String, String> params) {
++        String title = params == null ? null : params.get("title");
++        if (title != null) title = title.trim();
++        EpisodeState state = new EpisodeState();
++        state.setTitle(title == null ? "" : title);
++        if (!TextUtils.isEmpty(title)) {
++            try {
++                History history = AppDatabase.get().getHistoryDao().findLatestPushByName(title);
++                if (history == null) history = AppDatabase.get().getHistoryDao().findLatestByName(title);
++                if (history != null) {
++                    state.setPlayed(true);
++                    state.setEpisode(history.getVodRemarks());
++                    state.setPosition(history.getPosition());
++                    state.setDuration(history.getDuration());
++                    state.setFlag(history.getVodFlag());
++                    state.setKey(history.getKey());
++                }
++            } catch (Exception e) {
++                LogFile.e("Action", "episodes_info query failed title=" + title, e);
++            }
++        }
++        LogFile.d("Action", "episodes_info title=" + title + " played=" + state.isPlayed() + " episode=" + state.getEpisode() + " position=" + state.getPosition());
++        return Nano.success(App.gson().toJson(state));
++    }
++
++    private NanoHTTPD.Response onEpisodes(Map<String, String> files, Map<String, String> params) {
+         String json = files == null ? "" : files.get("postData");
+-        if (TextUtils.isEmpty(json)) return;
++        if (TextUtils.isEmpty(json)) return Nano.success("FAIL");
++        boolean update = "update".equals(params == null ? null : params.get("mode"));
+         try {
++            if (update) {
++                EpisodePack incoming = EpisodePack.objectFrom(json);
++                EpisodePack current = EpisodePack.current();
++                if (incoming == null) return Nano.success("FAIL");
++                // 0030: 增量包只允许更新电视端当前同一部剧/同一次推送任务，避免旧的后台任务覆盖新推送的剧集
++                boolean sameSeries = current != null && current.getTitle().equals(incoming.getTitle());
++                boolean sameTask = current != null && (TextUtils.isEmpty(current.getSid()) || TextUtils.isEmpty(incoming.getSid()) || current.getSid().equals(incoming.getSid()));
++                if (!sameSeries || !sameTask) {
++                    LogFile.d("Action", "episodes update ignored incoming=" + incoming.getTitle() + " current=" + (current == null ? "" : current.getTitle()) + " sid=" + incoming.getSid());
++                    return Nano.success("IGNORED");
++                }
++            }
+             File file = EpisodePack.save(json);
+-            LogFile.d("Action", "episodes pack saved " + file.getAbsolutePath() + " size=" + file.length());
+-            ServerEvent.episodes(file.getAbsolutePath());
++            LogFile.d("Action", "episodes pack saved mode=" + (update ? "update" : "start") + " " + file.getAbsolutePath() + " size=" + file.length());
++            if (update) ServerEvent.episodesUpdate(file.getAbsolutePath());
++            else ServerEvent.episodes(file.getAbsolutePath());
++            return Nano.success();
+         } catch (Exception e) {
+             LogFile.e("Action", "episodes pack failed", e);
++            return Nano.success("FAIL");
+         }
+     }
+ 
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 317a6a2..1a7d175 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -371,6 +371,10 @@
+     <string name="push_episodes_manual_fail">连接失败：%1$s（请确认电视端已打开本应用）</string>
+     <string name="push_episodes_sending">正在推送到 %1$s…</string>
+     <string name="push_episodes_push_fail">推送失败：%1$s</string>
++    <string name="push_episodes_background">已推送前 %1$d 集到电视，剩余 %2$d 集将在后台继续更新</string>
++    <string name="push_episodes_done">电视端剧集已更新完成：共 %1$d 集</string>
++    <string name="push_episodes_done_partial">电视端剧集更新完成：成功 %1$d 集，失败 %2$d 集</string>
++    <string name="push_episodes_interrupted">后台更新已中断：已更新 %1$d/%2$d 集</string>
+ 
+     <!-- 0018: 手机端 AI 字幕/音轨翻译与字幕识别（高版本功能，按系统版本门控） -->
+     <string name="feature_need_api">%1$s 需要 Android %2$s 及以上系统（当前 Android %3$s）</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 3c441ea..14b3106 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -382,6 +382,10 @@
+     <string name="push_episodes_manual_fail">Cannot connect to %1$s (is the TV app open?)</string>
+     <string name="push_episodes_sending">Sending to %1$s…</string>
+     <string name="push_episodes_push_fail">Push failed: %1$s</string>
++    <string name="push_episodes_background">Pushed %1$d episode(s) to TV; updating the remaining %2$d in background</string>
++    <string name="push_episodes_done">TV episodes updated: %1$d</string>
++    <string name="push_episodes_done_partial">TV episodes updated: %1$d succeeded, %2$d failed</string>
++    <string name="push_episodes_interrupted">Background update stopped: %1$d/%2$d updated</string>
+ 
+     <!-- 0018: mobile AI subtitle/audio translation and subtitle OCR (high-version features, gated by API level) -->
+     <string name="feature_need_api">%1$s requires Android %2$s or newer (current: Android %3$s)</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index acd7a26..d762e55 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -46,8 +46,11 @@ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.VodConfig;
++import com.fongmi.android.tv.bean.CastVideo;
++import com.fongmi.android.tv.bean.Device;
+ import com.fongmi.android.tv.bean.Episode;
+ import com.fongmi.android.tv.bean.EpisodePack;
++import com.fongmi.android.tv.bean.EpisodeState;
+ import com.fongmi.android.tv.bean.Flag;
+ import com.fongmi.android.tv.bean.History;
+ import com.fongmi.android.tv.bean.Keep;
+@@ -59,7 +62,6 @@ import com.fongmi.android.tv.bean.Sub;
+ import com.fongmi.android.tv.bean.Track;
+ import com.fongmi.android.tv.bean.Url;
+ import com.fongmi.android.tv.bean.Vod;
+-import com.fongmi.android.tv.bean.CastVideo;
+ import com.fongmi.android.tv.databinding.ActivityVideoBinding;
+ import com.fongmi.android.tv.db.AppDatabase;
+ import com.fongmi.android.tv.event.ActionEvent;
+@@ -117,7 +119,9 @@ import com.fongmi.android.tv.utils.Traffic;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.fongmi.android.tv.utils.Util;
+ import com.github.bassaer.library.MDColor;
++import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Trans;
+ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
+ import com.permissionx.guolindev.PermissionX;
+@@ -126,6 +130,7 @@ import org.greenrobot.eventbus.Subscribe;
+ import org.greenrobot.eventbus.ThreadMode;
+ 
+ import java.io.File;
++import java.net.URLEncoder;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
+@@ -142,6 +147,9 @@ import java.util.regex.Matcher;
+ import master.flame.danmaku.danmaku.model.BaseDanmaku;
+ import master.flame.danmaku.danmaku.model.IDisplayer;
+ import master.flame.danmaku.danmaku.model.android.DanmakuContext;
++import okhttp3.MediaType;
++import okhttp3.RequestBody;
++import okhttp3.Response;
+ import tv.danmaku.ijk.media.player.ui.IjkVideoView;
+ 
+ public class VideoActivity extends BaseActivity implements Clock.Callback, CustomKeyDownVod.Listener, TrackDialog.Listener, PlayerDialog.Listener, ControlDialog.Listener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, EpisodeGridDialog.Listener {
+@@ -198,6 +206,13 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     private boolean mAiOcrBusy;
+     // 0024: 防止连续点击「推送到电视」启动多条全量解析/推送任务
+     private final AtomicBoolean pushing = new AtomicBoolean(false);
++    // 0030: 推送剧集——先与电视端交互，首包只解析当前集+后续少量集，其余后段/前段后台分批解析并增量推送
++    private static final int PUSH_FIRST_NEXT = 2;
++    private static final int PUSH_BATCH_SIZE = 5;
++    private static final int PUSH_TIMEOUT = 15000;
++    private static final int PUSH_INFO_TIMEOUT = 5000;
++    private final AtomicBoolean pushStarted = new AtomicBoolean(false);
++    private PushEpisodesDialog mPushDialog;
+     private int mAiOcrGen;
+     private long mAiOcrErrorAt;
+ 
+@@ -286,6 +301,8 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+     }
+ 
+     private String getHistoryKey() {
++        // 0030: 推送剧集共用同一个缓存文件路径，历史 key 追加剧名区分不同剧集
++        if (EpisodePack.KEY.equals(getKey())) return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL).concat(getName().trim()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+         return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+     }
+ 
+@@ -828,10 +845,10 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         EpisodeGridDialog.create().reverse(mHistory.isRevSort()).episodes(mEpisodeAdapter.getItems()).show(this);
+     }
+ 
+-    /** 一次性解析当前线路全部剧集，并推送已解析直链到局域网电视。 */
++    /** 选择电视后分批解析当前及后续剧集，首包推送后其余剧集在后台增量推送。 */
+     @Override
+     public void onPushEpisodes() {
+-        // 0024: 并发点击会启动多条全量解析循环，生成不同时效的直链并重复弹推送窗
++        // 0024: 并发点击会启动多条解析/推送循环，生成不同时效的直链并重复弹推送窗
+         if (!pushing.compareAndSet(false, true)) return;
+         final Flag flag = getFlag();
+         if (flag == null || flag.getEpisodes().isEmpty()) {
+@@ -840,33 +857,108 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         }
+         final String key = getKey();
+         final String flagName = flag.getFlag();
+-        final List<Episode> episodes = flag.getEpisodes();
++        final List<Episode> episodes = new ArrayList<>(flag.getEpisodes());
+         final String title = mBinding.name.getText().toString();
+         final String pic = Objects.toString(getIntent().getStringExtra("pic"), "");
+-        Notify.show(getString(R.string.push_episodes_parsing) + episodes.size());
++        pushStarted.set(false);
++        final PushEpisodesDialog dialog = PushEpisodesDialog.create(new PushEpisodesDialog.Listener() {
++            @Override
++            public void onDeviceSelected(Device item, String url) {
++                if (!pushStarted.compareAndSet(false, true)) return;
++                // 0030: 推送前停止手机端当前播放，释放播放器/连接，避免与电视端争用
++                stopPlaybackForPush();
++                startPushTask(key, flagName, title, pic, episodes, url, mPushDialog);
++            }
++
++            @Override
++            public void onDismiss() {
++                if (!pushStarted.get()) pushing.set(false);
++            }
++        });
++        mPushDialog = dialog;
++        dialog.show(this);
++    }
++
++    private void stopPlaybackForPush() {
++        try {
++            long position = mPlayers.getPosition();
++            long duration = mPlayers.getDuration();
++            if (mHistory != null && position >= 0 && duration > 0) {
++                mHistory.setPosition(position);
++                mHistory.setDuration(duration);
++                if (!Setting.isIncognito()) App.execute(() -> mHistory.update());
++            }
++            mPlayers.stop();
++            checkPlayImg(false);
++            LogFile.d("PushEpisodes", "phone playback stopped for push position=" + position);
++        } catch (Throwable e) {
++            LogFile.e("PushEpisodes", "stop playback failed", e);
++        }
++    }
++
++    private void startPushTask(final String key, final String flagName, final String title, final String pic, final List<Episode> episodes, final String url, final PushEpisodesDialog dialog) {
++        final String sid = String.valueOf(System.currentTimeMillis());
+         App.execute(() -> {
++            final int total = episodes.size();
++            final String[][] slots = new String[total][];
++            for (int i = 0; i < total; i++) slots[i] = new String[]{episodes.get(i).getName(), "", "", "0"};
++            int failed = 0;
++            int pushed = 0;
++            boolean firstSent = false;
+             try {
+-                List<String[]> items = new ArrayList<String[]>();
+-                int failed = 0;
+-                for (Episode episode : episodes) {
+-                    Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
+-                    String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
+-                    if (TextUtils.isEmpty(url)) {
+-                        failed++;
+-                        continue;
++                // 1. 与电视端交互：查询该剧最后播放的集数与进度
++                EpisodeState state = queryTvState(url, title);
++                int current = state != null && state.isPlayed() ? findEpisodeIndex(episodes, state.getEpisode()) : -1;
++                LogFile.d("PushEpisodes", "tv state played=" + (state != null && state.isPlayed()) + " episode=" + (state == null ? "" : state.getEpisode()) + " currentIndex=" + current + " total=" + total);
++                // 2. 计算分批顺序：当前集+后续少量集优先，随后后续剩余部分、最后前面部分
++                List<List<Integer>> batches = buildPushBatches(total, current);
++                for (List<Integer> batch : batches) {
++                    for (int index : batch) {
++                        if (!parseEpisodeInto(key, flagName, episodes.get(index), slots[index])) failed++;
++                    }
++                    if (!firstSent) {
++                        if (countReady(slots) == 0) continue;
++                        String json = EpisodePack.build(title, pic, flagName, toRows(slots), sid);
++                        if (!postPack(url, json, false)) {
++                            App.post(() -> onPushStartFailed(dialog, url));
++                            return;
++                        }
++                        firstSent = true;
++                        pushed = countReady(slots);
++                        final int readyNow = pushed;
++                        final int remain = total - readyNow;
++                        App.post(() -> {
++                            if (remain > 0) Notify.show(ResUtil.getString(R.string.push_episodes_background, readyNow, remain));
++                            if (dialog != null && dialog.isAdded()) dialog.dismissAllowingStateLoss();
++                        });
++                    } else {
++                        int ready = countReady(slots);
++                        if (ready == pushed) continue;
++                        String json = EpisodePack.build(title, pic, flagName, toRows(slots), sid);
++                        if (!postPack(url, json, true)) {
++                            final int done = countReady(slots);
++                            App.post(() -> Notify.show(ResUtil.getString(R.string.push_episodes_interrupted, done, total)));
++                            return;
++                        }
++                        pushed = ready;
+                     }
+-                    String header = result.getHeader() == null ? "" : result.getHeader().toString();
+-                    items.add(new String[]{episode.getName(), url, header, String.valueOf(result.getParse() == null ? 0 : result.getParse())});
+                 }
+-                final int failCount = failed;
+-                if (items.isEmpty()) {
+-                    App.post(() -> Notify.show(getString(R.string.push_episodes_fail)));
++                if (!firstSent) {
++                    App.post(() -> onPushStartFailed(dialog, url));
+                     return;
+                 }
+-                final String json = EpisodePack.build(title, pic, flagName, items);
++                final int okCount = countReady(slots);
++                final int failCount = failed;
++                App.post(() -> {
++                    if (failCount > 0) Notify.show(ResUtil.getString(R.string.push_episodes_done_partial, okCount, failCount));
++                    else Notify.show(ResUtil.getString(R.string.push_episodes_done, okCount));
++                });
++            } catch (Throwable e) {
++                final boolean wasFirstSent = firstSent;
++                LogFile.e("PushEpisodes", "push task failed", e);
+                 App.post(() -> {
+-                    if (failCount > 0) Notify.show(getString(R.string.push_episodes_partial) + failCount);
+-                    PushEpisodesDialog.create(json).show(this);
++                    if (!wasFirstSent) onPushStartFailed(dialog, url);
++                    else Notify.show(getString(R.string.push_episodes_fail));
+                 });
+             } finally {
+                 pushing.set(false);
+@@ -874,6 +966,126 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         });
+     }
+ 
++    private void onPushStartFailed(final PushEpisodesDialog dialog, final String url) {
++        pushStarted.set(false);
++        Notify.show(getString(R.string.push_episodes_fail));
++        if (dialog != null && dialog.isAdded()) dialog.status(ResUtil.getString(R.string.push_episodes_push_fail, url));
++    }
++
++    private EpisodeState queryTvState(String baseUrl, String title) {
++        Response response = null;
++        try {
++            String encoded = URLEncoder.encode(title == null ? "" : title.trim(), "UTF-8");
++            String target = baseUrl.concat("/action?do=episodes_info&title=").concat(encoded);
++            response = OkHttp.newCall(OkHttp.client(PUSH_INFO_TIMEOUT), target).execute();
++            String body = response.body() == null ? "" : response.body().string();
++            LogFile.d("PushEpisodes", "info " + target + " response=" + body);
++            if (TextUtils.isEmpty(body) || !body.trim().startsWith("{")) return null;
++            return EpisodeState.objectFrom(body);
++        } catch (Exception e) {
++            LogFile.e("PushEpisodes", "info failed base=" + baseUrl, e);
++            return null;
++        } finally {
++            if (response != null) try {
++                response.close();
++            } catch (Exception ignored) {
++            }
++        }
++    }
++
++    private boolean postPack(String baseUrl, String json, boolean update) {
++        String target = baseUrl.concat(update ? "/action?do=episodes&mode=update" : "/action?do=episodes");
++        for (int attempt = 0; attempt < 2; attempt++) {
++            Response response = null;
++            try {
++                RequestBody body = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), json);
++                response = OkHttp.newCall(OkHttp.client(PUSH_TIMEOUT), target, body).execute();
++                String text = response.body() == null ? "" : response.body().string();
++                LogFile.d("PushEpisodes", "post " + target + " update=" + update + " attempt=" + attempt + " response=" + text);
++                if (text.contains("OK")) return true;
++                if (text.contains("IGNORED")) return false;
++            } catch (Exception e) {
++                LogFile.e("PushEpisodes", "post failed " + target + " attempt=" + attempt, e);
++            } finally {
++                if (response != null) try {
++                    response.close();
++                } catch (Exception ignored) {
++                }
++            }
++        }
++        return false;
++    }
++
++    private List<List<Integer>> buildPushBatches(int total, int current) {
++        List<List<Integer>> batches = new ArrayList<>();
++        int start = current >= 0 && current < total ? current : 0;
++        List<Integer> first = new ArrayList<>();
++        for (int i = start; i < total && i <= start + PUSH_FIRST_NEXT; i++) first.add(i);
++        if (!first.isEmpty()) batches.add(first);
++        int i = start + PUSH_FIRST_NEXT + 1;
++        while (i < total) {
++            List<Integer> batch = new ArrayList<>();
++            for (int n = 0; n < PUSH_BATCH_SIZE && i < total; n++, i++) batch.add(i);
++            batches.add(batch);
++        }
++        int j = start - 1;
++        while (j >= 0) {
++            List<Integer> batch = new ArrayList<>();
++            for (int n = 0; n < PUSH_BATCH_SIZE && j >= 0; n++, j--) batch.add(j);
++            batches.add(batch);
++        }
++        return batches;
++    }
++
++    private int findEpisodeIndex(List<Episode> episodes, String remarks) {
++        if (TextUtils.isEmpty(remarks)) return -1;
++        String target = remarks.trim();
++        if (target.isEmpty()) return -1;
++        for (int i = 0; i < episodes.size(); i++) {
++            String name = episodes.get(i).getName();
++            if (name != null && name.trim().equalsIgnoreCase(target)) return i;
++        }
++        int number = Util.getDigit(target);
++        if (number > 0) {
++            for (int i = 0; i < episodes.size(); i++) {
++                if (episodes.get(i).getNumber() == number) return i;
++            }
++        }
++        for (int i = 0; i < episodes.size(); i++) {
++            String name = episodes.get(i).getName();
++            if (name != null && !name.isEmpty() && (name.contains(target) || target.contains(name))) return i;
++        }
++        return -1;
++    }
++
++    private boolean parseEpisodeInto(String key, String flagName, Episode episode, String[] slot) {
++        try {
++            Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
++            String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
++            if (TextUtils.isEmpty(url)) return false;
++            String header = result.getHeader() == null ? "" : result.getHeader().toString();
++            slot[1] = url;
++            slot[2] = header;
++            slot[3] = String.valueOf(result.getParse() == null ? 0 : result.getParse());
++            return true;
++        } catch (Throwable e) {
++            LogFile.e("PushEpisodes", "parse episode failed name=" + episode.getName(), e);
++            return false;
++        }
++    }
++
++    private List<String[]> toRows(String[][] slots) {
++        List<String[]> rows = new ArrayList<>(slots.length);
++        for (String[] slot : slots) rows.add(slot);
++        return rows;
++    }
++
++    private int countReady(String[][] slots) {
++        int ready = 0;
++        for (String[] slot : slots) if (!TextUtils.isEmpty(slot[1])) ready++;
++        return ready;
++    }
++
+     private void onDownload() {
+         EpisodeGridDialog.create().reverse(mHistory.isRevSort()).episodes(mEpisodeAdapter.getItems()).download(true).show(this);
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+index 5a5ff56..352810a 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java
+@@ -1,5 +1,6 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
++import android.content.DialogInterface;
+ import android.content.pm.PackageManager;
+ import android.os.Build;
+ import android.text.InputType;
+@@ -37,19 +38,21 @@ import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.List;
+ 
+-import okhttp3.MediaType;
+ import okhttp3.OkHttpClient;
+-import okhttp3.RequestBody;
+ import okhttp3.Response;
+ 
+-/** 选择局域网内已安装本应用的电视，将已解析好的剧集包 POST 过去。 */
++/** 选择局域网内已安装本应用的电视；选中后由调用方编排分批解析与增量推送。 */
+ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener {
+ 
+     private static final String TAG = "PushEpisodesDialog";
+-    private static final int PUSH_TIMEOUT = 15000;
+ 
+-    private final String json;
+-    private final OkHttpClient client;
++    public interface Listener {
++        void onDeviceSelected(Device item, String url);
++
++        void onDismiss();
++    }
++
++    private final Listener listener;
+     private final OkHttpClient probeClient;
+     private DialogPushEpisodesBinding binding;
+     private DeviceAdapter adapter;
+@@ -58,13 +61,12 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+     private boolean scanned;
+     private ScanTask scanTask;
+ 
+-    public static PushEpisodesDialog create(String json) {
+-        return new PushEpisodesDialog(json);
++    public static PushEpisodesDialog create(Listener listener) {
++        return new PushEpisodesDialog(listener);
+     }
+ 
+-    private PushEpisodesDialog(String json) {
+-        this.json = json;
+-        this.client = OkHttp.client(PUSH_TIMEOUT);
++    private PushEpisodesDialog(Listener listener) {
++        this.listener = listener;
+         this.probeClient = OkHttp.client(3000);
+     }
+ 
+@@ -139,6 +141,11 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+         if (binding != null) binding.status.setText(text);
+     }
+ 
++    /** 0030: 供后台推送任务在任意线程更新对话框状态。 */
++    public void status(final String text) {
++        App.post(() -> setStatus(text));
++    }
++
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onScanEvent(ScanEvent event) {
+         ScanTask.create(this).start(event.getAddress());
+@@ -235,32 +242,7 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+             return;
+         }
+         setStatus(ResUtil.getString(R.string.push_episodes_sending, url));
+-        App.execute(() -> {
+-            Response response = null;
+-            try {
+-                RequestBody body = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), json);
+-                response = OkHttp.newCall(client, url.concat("/action?do=episodes"), body).execute();
+-                String text = response.body() == null ? "" : response.body().string();
+-                LogFile.d("PushEpisodes", "to=" + url + " response=" + text);
+-                final boolean ok = text.contains("OK");
+-                App.post(() -> {
+-                    Notify.show(ok ? getString(R.string.push_episodes_ok) : getString(R.string.push_episodes_fail));
+-                    if (ok) dismiss();
+-                    else setStatus(ResUtil.getString(R.string.push_episodes_push_fail, url));
+-                });
+-            } catch (Exception e) {
+-                LogFile.e("PushEpisodes", "push failed to=" + url, e);
+-                App.post(() -> {
+-                    Notify.show(getString(R.string.push_episodes_fail));
+-                    setStatus(ResUtil.getString(R.string.push_episodes_push_fail, url));
+-                });
+-            } finally {
+-                if (response != null) try {
+-                    response.close();
+-                } catch (Exception ignored) {
+-                }
+-            }
+-        });
++        if (listener != null) listener.onDeviceSelected(item, url);
+     }
+ 
+     @Override
+@@ -268,6 +250,12 @@ public class PushEpisodesDialog extends BaseDialog implements DeviceAdapter.OnCl
+         return false;
+     }
+ 
++    @Override
++    public void onDismiss(@NonNull DialogInterface dialog) {
++        super.onDismiss(dialog);
++        if (listener != null) listener.onDismiss();
++    }
++
+     @Override
+     public void onDestroyView() {
+         super.onDestroyView();

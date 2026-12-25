@@ -868,7 +868,46 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十二、验证记录（本机实测，2026-12-23 / 24 / 25）
+## 三十二、0030：推送剧集渐进式更新、停播、续播与电视端静默刷新（10 个文件，1 新增 + 9 修改）
+
+### 32.1 需求
+
+1. 推送剧集时手机端先停止当前播放，避免占用解码/带宽或手机与电视互相干扰，让电视端正常播放；
+2. 同一部电视剧多次推送时，电视端记住最后播放的集数与进度并接着播放；
+3. 推送前先与电视端交互查询播放记录：播放过的剧优先更新「当前集 + 后面一部分（限定数量）」，其余后段和前段在后台继续获取地址并分批推送给电视端更新，直到全部完成，整个过程不影响播放，以加快首屏可播速度。
+
+### 32.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/fongmi/android/tv/bean/EpisodeState.java`（新增） | 推送前电视端状态查询结果 bean：`title/played/episode/position/duration/flag/key`，`objectFrom(json)` 解析失败返回 null |
+| `app/src/main/java/com/fongmi/android/tv/db/dao/HistoryDao.java` | 新增 `findLatestPushByName(vodName)`（优先 `key LIKE 'push_agent%'` 的最后一条推送记录）与 `findLatestByName(vodName)`（任意最后一条），供 `episodes_info` 查询 |
+| `app/src/main/java/com/fongmi/android/tv/server/process/Action.java` | 新增 `do=episodes_info` 查询（返回 `EpisodeState` JSON）；`do=episodes` 支持 `mode=update` 增量包：校验标题与 `sid` 一致（旧包无 sid 时放行）不符返回 `IGNORED`，保存后发 `ServerEvent.episodesUpdate(path)` 而非重新打开推送页 |
+| `app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java` | 新增 `episodesUpdate(text)` 与 `Type.EPISODE_UPDATE` |
+| `app/src/main/java/com/fongmi/android/tv/bean/EpisodePack.java` | 新增 `sid` 字段与 `build(..., sid)` 重载；`isValid()` 允许未解析集以空 `url` 占位（至少 1 集有 url、总数 ≤ 500）；`toResult()`/`find()` 跳过空 url 占位集；`save()` 改为先写 `.tmp` 再替换，避免电视端读到半写包 |
+| `app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java` | `getHistoryKey()` 对推送剧集追加剧名（区分不同剧共用同一剧集包文件的历史）；`updateHistory` 对同名集保留原进度（直链更新不再清零）；新增 `onServerEvent(EPISODE_UPDATE)` → `onEpisodesUpdated(path)`：仅刷新 Flag/选集适配器并保持当前播放集（按集名匹配），详情页未加载完时暂存 `mPendingEpisodes` 待 `setDetail` 后补刷；当前集不在新包中则忽略 |
+| `app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java` | 新增 `stopPlaybackForPush()`（选中电视后保存本机播放进度到历史、`mPlayers.stop()`、刷新播放按钮）；`onPushEpisodes()` 改为委托 `PushEpisodesDialog` 选择设备后启动 `startPushTask`：先 `queryTvState` 查询电视端最后播放集数决定起点，首包解析「当前集 + 后 2 集」立即 `POST /action?do=episodes`，其余后段与前段每 5 集一批后台解析并以 `mode=update` 增量推送整包（带 `sid`），首包成功即关闭对话框并提示后台更新，完成/中断/失败均 Toast 提示；`getHistoryKey()` 同步追加剧名 |
+| `app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java` | 改为纯设备选择器：`Listener.onDeviceSelected(device, url)` / `onDismiss()`，新增 `status(text)` 供外部更新状态文案；设备扫描/手动 IP/二维码逻辑不变 |
+| `app/src/main/res/values/strings.xml`、`values-zh-rCN/strings.xml` | 新增 4 条文案：`push_episodes_background`、`push_episodes_done`、`push_episodes_done_partial`、`push_episodes_interrupted` |
+
+### 32.3 协议与策略
+
+- **查询电视状态**：`GET <tv>/action?do=episodes_info&title=<URLEncoder(UTF-8, trim(title))>`，响应 JSON `{title, played, episode, position, duration, flag, key}`；电视端优先取最近一条手机推送产生的历史（`push_agent%`），没有则取该剧任意最近一条记录。查询失败或未播放过时从第 0 集开始。
+- **首包**：`POST <tv>/action?do=episodes`，body 为完整剧集包 JSON（含 `sid`，取自手机推送任务开始时间戳）；整包始终包含全部剧集顺序，未解析集以空 `url` 占位，电视端 `toResult()` 只展示已解析可播的集。
+- **增量包**：`POST <tv>/action?do=episodes&mode=update`；电视端校验 `title` 与 `sid` 一致，不符返回 `IGNORED`（防止旧任务覆盖新任务）；单包失败最多重试 1 次（共 2 次尝试）。
+- **分批策略（手机端常量）**：`PUSH_FIRST_NEXT = 2`（首包 = 当前集 + 后 2 集）、`PUSH_BATCH_SIZE = 5`（其余每批 5 集）、`PUSH_TIMEOUT = 15000ms`、`PUSH_INFO_TIMEOUT = 5000ms`；顺序为：首包 → 起点之后剩余部分每 5 集一批向后推进 → 起点之前的剧集每 5 集一批向前补齐。
+- **解析前不阻塞 UI**：全部解析与 HTTP 推送均在 `App.execute` 后台线程执行，首包成功即关闭手机推送对话框，手机可继续使用。
+- **电视端刷新不打断播放**：增量包只发 `ServerEvent.EPISODE_UPDATE`，由播放中的 `VideoActivity` 自行订阅处理：按当前集名在新列表中找到对应集，切换 Flag 并 `toggle(true, target)` 后替换适配器与选中位置，当前播放不重开；详情页尚未加载完成时暂存路径，待 `setDetail` 后再刷新。
+
+### 32.4 续播历史与验证
+
+- 推送历史键由 0017 的固定 `push_agent://push-episodes.json` 改为追加剧名（`key + SYMBOL + id + SYMBOL + name.trim() + SYMBOL + cid`），手机端与电视端同步修改：不同剧共用同一个剧集包文件时历史互不覆盖；同一部剧多次推送时键稳定，可接着上次进度播放。
+- 升级前的旧历史键不含剧名，仍可由 `History.find()`（按 `cid + vodName`）及 `findEpisode`（按集名）恢复集名与进度；极端情况下若旧记录的 `vodName` 与当前推送剧名不一致则无法匹配。
+- `verify16` 双端 `compile*JavaWithJavac` BUILD SUCCESSFUL（0 error）。
+
+---
+
+## 三十三、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -986,6 +1025,8 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0028 后双端编译 + 清单核验（`verify16`） | `process*ReleaseManifest` BUILD SUCCESSFUL（38s）；leanback/mobile 合并清单 `package="com.ok"`，authorities 均为 `com.ok.*`；`assembleMobileUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（4m48s，30,720,559 B，不含 `x5.tbs.apk`/`go_proxy_video`）；Jotti 14 引擎复扫 1/14（仅 Ikarus `PUA.AndroidOS.Jiagu`，Trend Micro `NpRepack.A` 已消失） |
 | 0029 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；29 个补丁按序全部干净应用；0029 共 4 个文件（均为修改） |
 | 0029 后双端 Java 编译（`verify16`） | `compile*JavaWithJavac` BUILD SUCCESSFUL（41s，0 error） |
+| 0030 补丁对上游干净树（`verify16`）：`git apply patches/kitkat/0030-*.patch` | 补丁由 `_ok/patchgen8` 提交 `8fd62ec` `git show` 生成，925 行、10 个 `diff --git`（1 新增 `EpisodeState.java` + 9 修改）；全部文件已同步至 `verify16` 并与 `patchgen8` 逐字节一致（LF） |
+| 0030 后双端 Java 编译（`verify16`） | `compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`、`compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` BUILD SUCCESSFUL（0 error；仅既有 Config Room/unchecked/deprecation 注记）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
@@ -994,7 +1035,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十三、Android 4.4 上的已知边界
+## 三十四、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1017,3 +1058,4 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 19. **包名切换（0027/0028）**：`applicationId` 由官方 `com.fongmi.android.tv` 先改为 `com.oktv.kitkat`（0027），再缩短为 `com.ok`（0028），避开国产 ROM 按 TVBox/OK影视包名黑名单的木马拦截；升级需先卸载任一旧包名版本，且应用内部收藏/历史等本地数据库不迁移（外部配置与调试日志路径不变）。手机端与电视端需各自安装同名新包，局域网发现/推送协议与包名无关，可混用新旧版本互通。
 20. **默认配置与 EPG（0029）**：默认点播与直播地址均为本地 `file://tvbox/api.json`（`/sdcard/tvbox/api.json`），文件不存在时启动静默跳过、不弹错；若需恢复空白配置，在设置页点播/直播弹窗中清空地址保存即可（点播清空后回到未配置状态）。EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz` 仅对从未保存过 EPG 的用户生效，用户清空后保持为空。默认本地配置文件由用户自行维护，应用不内置、不下载。
 21. **X5 内核（0026 之后）**：release 包已不再内置 46 MB 的 `x5.tbs.apk`，应用内「下载 X5 内核」地址为本机服务 `/x5.tbs.apk`（优先 `/sdcard/TV/x5.tbs.apk`，其次 `/sdcard/Download/x5.tbs.apk`，否则读 assets——release 已排除，会 404）。因此未手动放置内核文件时电视版会回退系统 WebView；Android 4.4 系统 WebView 为 Chromium 33，对现代解析页兼容性有限。
+22. **推送剧集渐进式更新（0030）**：手机选中电视后先停止本机播放并保存进度，推送完成后**不会自动恢复**手机播放，需要用户手动重新播放；首包只解析当前集及其后 2 集，其余剧集在后台每 5 集一批解析并增量推送，任一增量包失败（电视端断连/切剧/`IGNORED`）会停止后台任务并提示已更新集数，已推送成功的部分仍可在电视端播放；剧集包上限仍为 500 集 / 2 MB（整包始终携带全部集名占位，集数极多时受 2 MB 限制）；手机端未解析集在电视端不可见，待后续增量包到达后才出现；电视端增量刷新仅在推送剧集播放页生效，若用户已退出该剧或切换到其他剧集则不打断当前页面；推送历史键自 0030 起追加剧名，旧历史靠 `vodName` 匹配恢复，若旧记录剧名与本次不一致则不会恢复进度；电视端建议与手机端同时更新到 0030：旧电视端没有 `episodes_info`（手机端按未播放过从第 0 集开始）也不识别 `mode=update`（增量包会被当作新剧集包保存并重新打开播放页，打断当前播放），因此渐进更新的「不打断播放」体验需电视端为 0030 版本。

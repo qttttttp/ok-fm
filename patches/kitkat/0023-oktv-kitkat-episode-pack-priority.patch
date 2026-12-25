@@ -1,0 +1,34 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 86eea85..e45da4e 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -181,6 +181,12 @@ public class SiteViewModel extends ViewModel {
+     public void detailContent(String key, String id) {
+         execute(result, () -> {
+             Site site = VodConfig.get().getSite(key);
++            // 0023: 配置中的隐藏站点 push_agent(api=csp_Push) 会劫持手机推送剧集包的 key；
++            // 剧集包文件必须优先走 EpisodePack，否则 csp_Push 只生成 1 条以本地文件路径为地址的假剧集
++            if (EpisodePack.KEY.equals(key)) {
++                EpisodePack pack = EpisodePack.load(new File(id));
++                if (pack != null) return pack.toResult();
++            }
+             if (site.getType() == 3) {
+                 Spider spider = getSpider(site, true);
+                 String detailContent = spider.detailContent(Arrays.asList(id));
+@@ -232,6 +238,16 @@ public class SiteViewModel extends ViewModel {
+ 
+     private Result fetchPlayer(String key, String flag, String id) throws Exception {
+         Site site = VodConfig.get().getSite(key);
++        // 0023: 先查推送剧集包，避免 csp_Push 把剧集直链当成单个推送地址再送进嗅探/解析流程
++        if (EpisodePack.KEY.equals(key)) {
++            EpisodePack pack = EpisodePack.current();
++            Result cached = pack == null ? null : pack.player(id, flag);
++            if (cached != null) {
++                cached.setUrl(Source.get().fetch(cached));
++                emptyUrlHint(cached);
++                return cached;
++            }
++        }
+         if (site.getType() == 3) {
+             Spider spider = getSpider(site, true);
+             String playerContent = spider.playerContent(flag, id, VodConfig.get().getFlags());

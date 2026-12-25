@@ -685,7 +685,44 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十五、验证记录（本机实测，2026-12-23 / 24）
+## 二十五、0023：推送剧集包优先于配置内 csp_Push 站点（1 个文件，修改）
+
+### 25.1 问题
+
+电视端（BLA-AL00，Android 9 / sdk=28，版本 2.5.8）收到手机推送的剧集后只显示一个视频、点开无法播放。日志关键链路：
+
+```text
+D/Action: episodes pack saved /data/user/0/com.fongmi.android.tv/cache/push-episodes.json size=7360
+D/JarLoader: spider ok key=push_agent api=csp_Push class=com.github.catvod.spider.Push
+D/SiteViewModel: home site=豆瓣 api=csp_Douban ...   # 配置 sites=114 parses=10
+D/SpiderDebug: {"list":[{"vod_id":"/data/.../push-episodes.json","vod_name":"在线视频",
+  "vod_play_from":"直连$$$嗅探$$$解析",
+  "vod_play_url":"/data/.../push-episodes.json$$$/data/.../push-episodes.json$$$/data/.../push-episodes.json"}]}
+D/SpiderDebug: {"url":"/data/.../push-episodes.json","parse":0,"jx":0}
+D/ParseJob: start web=/data/.../push-episodes.json routes=4 first=name= type=0 url=
+E/ParseJob: route failed ... / E/ParseJob: task failed ... java.lang.InterruptedException
+D/ParseWeb: sniff video url=https://p6-tt.byteimg.com/obj/tos-cn-i-jcdsk5yqko/...?kj_77flv.js
+```
+
+根因是 **key 冲突**：部分配置（本例 `TVBoxOSC/tvbox/api.json`）内置了隐藏站点 `{"key": "push_agent", "name": "手机 • 推送", "type": 3, "api": "csp_Push", "hide": 1}`，与 0017 剧集包使用的 `EpisodePack.KEY = "push_agent"` 相同。`SiteViewModel.detailContent()` / `fetchPlayer()` 原来把 `site.getType() == 3` 判断放在 `site.isEmpty() && "push_agent".equals(key)` 之前，因此 `VodConfig.get().getSite("push_agent")` 返回该真实爬虫站点后，剧集包分支完全不会执行：
+
+1. `detailContent` 走 `csp_Push.detailContent`，它按旧版「单条推送链接」语义处理本地 JSON 文件路径，只返回 **1 个视频**，且三条线路的地址都是 `push-episodes.json` 的文件路径本身（`直连$$$嗅探$$$解析`），包内全部已解析剧集/请求头/parse 标记被忽略。
+2. `playerContent` 走 `csp_Push.playerContent`，返回 `{"url":"/data/.../push-episodes.json","parse":0,"jx":0}`，把剧集包文件当成网页交给 `ParseJob` 嗅探；嗅探器从包内容里误取到 `...?kj_77flv.js`（JS 而非视频），其余线路被取消抛 `InterruptedException`，最终所有解析线路失败，播放器无法播放。
+
+### 25.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/.../model/SiteViewModel.java` | `detailContent()` 在 `site.getType() == 3` 之前先判断 `EpisodePack.KEY.equals(key)`，若 `EpisodePack.load(new File(id))` 返回有效剧集包则直接 `pack.toResult()`（完整保留全部集数、线路名、请求头与 parse 标记）；`fetchPlayer()` 同样优先用 `EpisodePack.current().player(id, flag)` 查包内直链，命中后 `Source.get().fetch` + `emptyUrlHint` 返回，不再把剧集地址交给 `csp_Push` 或嗅探流程。仅当文件不是有效剧集包 / 包内查不到该地址时才回退到原有 `csp_Push` 或旧版推送逻辑，保持向后兼容 |
+
+### 25.3 说明与限制
+
+1. 本补丁只改变电视端对 `push_agent` key 的分发优先级，不改手机端推送协议与包格式；已推送过的 `push-episodes.json` 只要仍在缓存中，升级后重新进入该推送剧集即可直接显示完整选集，无需手机重新推送。
+2. 剧集包内的地址仍是手机解析时刻的直链，若资源有时效/防盗链（例如 `cy_xpg` 的签名 m3u8），过期后仍需在手机上重新解析再推送；这是上游资源限制，与 0023 的分发优先级无关。
+
+---
+
+## 二十六、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -789,6 +826,9 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 | 0022 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 21 个补丁）`git apply` | 通过，0 reject；22 个补丁按序全部干净应用；0022 共 2 个文件（均为修改）；`.rej`/`.orig` 0 个；与 `_ok/patchgen8`/`_ok/work` 0 差异（仅换行符 LF/CRLF） |
 | 0022 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（24s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0022 真机日志复现（手机 Android 17，`TVBoxOSC/tvbox/api.json`） | 「半日 • APP」`csp_App99` 的 9 个 `/app/vodParser` 远端解析接口全部返回 `data:"error"`（2/9 咖啡解析 10.09s 超时），复现空 `url` 与 `IndexOutOfBoundsException: Url.replace`；0022 对空地址做防御并给出可读提示 |
+| 0023 真机日志复现（BLA-AL00 / Android 9 / sdk=28） | 配置含隐藏站点 `push_agent(api=csp_Push)`；`Action` 已保存 7360 B 剧集包，但 `SiteViewModel` 走 `csp_Push`，`detailContent` 只返回 1 条以 `push-episodes.json` 路径为地址的假剧集，`playerContent` 返回该本地路径并被 `ParseJob` 送去嗅探，误命中 `...?kj_77flv.js` 后全部线路失败 |
+| 0023 补丁对上游干净树（`verify16`：`_ok/clean` + 全部 22 个补丁）`git apply` | 通过，0 reject；23 个补丁按序全部干净应用；0023 共 1 个文件（修改）；与 `_ok/patchgen8`/`_ok/work` 0 差异（仅换行符 LF/CRLF） |
+| 0023 后双端 Java 编译（`verify16`） | 两个任务 BUILD SUCCESSFUL（43s，0 error）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -796,7 +836,7 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 
 ---
 
-## 二十六、Android 4.4 上的已知边界
+## 二十七、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -807,7 +847,7 @@ Android 5 / 9 以下的老电视跑不了现代 JS 源与新版 WebView，与其
 7. **Android 4.4 不存在 64 位系统**：`arm64_v8a` 产物用于现代设备安装 4.4 基线版本；纯 4.4 电视盒子/手机请选择 `armeabi_v7a`。
 8. **jar 源首次下载**：`csp_` 站点的 jar 首次使用需从配置里的地址下载（例如本配置指向 `www.gitlink.org.cn` 的 4.78 MB jar）。若设备到该地址不通或下载失败，0015 起会写入日志并弹「加载失败：…」（下载失败重试一次、单次超时 120 秒）；如设备网络始终无法访问该地址，可把 jar 拷到设备后把配置的 `spider` 改成 `file:///sdcard/…/spider.jar;md5;…` 本地路径使用。
 9. **解析内核与线路**：4.4 默认启用 leanback APK 内置的 X5（46914/46279 内核，兼容 API 19），请勿升级 TBS SDK 或 `x5.tbs.apk` 到新版（新版官方只支持 Android 6.0+）；解析失败会自动尝试最多 4 条线路，全部失败时弹「解析失败：…」。若解析页依赖现代 JS 仍失败，优先在配置里使用 type=1 JSON 解析接口，不依赖 WebView。
-10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。
+10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。若配置内同时定义了 `push_agent` 隐藏站点（`api=csp_Push`），0023 起剧集包优先于该站点，不会再只显示 1 条假剧集。
 11. **手机版 AI 功能（0018）**：需用户自备 OpenAI 兼容或 Gemini 的 API Key 并联网，调用费用自理；Key 只保存在本机 `Prefers`，不会上传到本项目。AI 字幕/音轨翻译要求 Android 5.0+，OCR 要求 Android 7.0+，低版本点击会提示需要更高系统而不会崩溃；AI 字幕翻译与 AI 音轨翻译仅 EXO 播放器支持，OCR 截取的是片源画面帧，EXO/IJK 均可用；电视版不提供这些入口。AI 字幕翻译为整批 24 条送模型，可能对个别语气词/断句做合并改写，字幕时间轴不变；音轨翻译约 4 秒窗口 + 网络耗时，整体约 6 秒延迟，属于辅助理解而非精确实时字幕；OCR 由多模态模型直接识别并翻译，清晰硬字幕效果较好，花体/竖排/复杂背景/遮挡时可能漏字误识，且显示会滞后画面约 1–3 秒。
 12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、模块化爬虫运行时（Python/Chaquopy 要求 minSdk 21+，与 Android 4.4 冲突）均未移植；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。
 13. **推送剧集的局域网前提（0019）**：手机与电视必须在同一路由器/热点下且未开启 AP 隔离；电视端本应用需保持运行（服务在进入首页时启动、退出应用时停止，端口默认 9978，被占用时自动顺延）；UDP 广播发现依赖路由器转发局域网广播，若被拦截会自动回落到各网卡 /24 段 TCP 探测（最多 3 个子网、每地址 800ms 超时，约 2–4 秒）；部分 Android 16/17 系统需要授予本地网络权限（弹窗首次打开时会申请）。跨网段/AP 隔离环境请用「+」手动输入电视端 IP，若仍连不上即为网络本身不通。

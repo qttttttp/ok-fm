@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 22 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 23 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -43,6 +43,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      反射调用 NPE（csp_Yidong4K 等加固站点 init 失败），
 # 0022 空播放地址防御与可读错误提示：Url.replace 在 values 为空时不再抛 IndexOutOfBoundsException；
 #      SiteViewModel.fetchPlayer 在爬虫/解析接口返回空 url 且无 msg 时给出可读提示，不再只显示「错误代码：-1」，
+# 0023 推送剧集包优先级修复：配置中的隐藏站点 push_agent(api=csp_Push) 会劫持手机推送的剧集包 key，
+#      导致电视端只显示 1 条以本地文件路径为地址的假剧集且无法播放；现剧集包详情与取链均优先走
+#      EpisodePack 解析（保留全部集数、请求头与 parse 标记），仅在不是剧集包时回退到 csp_Push，
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -64,7 +67,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 推送剧集局域网发现可靠性（UDP 广播 + 多网卡扫描 + 手动输入 IP + 状态提示）（0019）
 #           + 播放器 IJK 原生方法缺失崩溃兜底与爬虫加载失败重试/首页回退（0020）
 #           + 加固爬虫 dex 兼容自动补丁（check-cast 高版本平台类改写为 Object，0021）
-#           + 空播放地址防御与可读错误提示（0022）。
+#           + 空播放地址防御与可读错误提示（0022）
+#           + 推送剧集包优先于配置内 csp_Push 站点（0023）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -353,6 +357,10 @@ jobs:
           # 0022: 空播放地址防御与可读错误提示
           grep -q 'if (getValues().isEmpty()) return add(url)' app/src/main/java/com/fongmi/android/tv/bean/Url.java || { echo "!! 0022 Url.replace 缺少空列表保护"; exit 1; }
           grep -q 'emptyUrlHint' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0022 SiteViewModel 缺少空播放地址提示"; exit 1; }
+          # 0023: 推送剧集包优先于配置中的 csp_Push 站点
+          grep -q 'EpisodePack.KEY.equals(key)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 未优先识别推送剧集包 key"; exit 1; }
+          grep -q 'EpisodePack.load(new File(id))' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 详情未优先加载剧集包"; exit 1; }
+          grep -q 'pack.player(id, flag)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0023 SiteViewModel 取链未优先查询剧集包"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -725,6 +733,7 @@ jobs:
           - 0021：Android 4.4（Dalvik）加载第三方加固爬虫 jar 时自动做 dex 兼容补丁——在交给 `DexClassLoader` 之前扫描 jar 内 `classes*.dex`，把对 API 19 不存在的平台类（`android.content.pm.SigningInfo`、`java.util.Base64$Decoder/$Encoder`、`java.nio.file.Path`、`java.util.concurrent.ThreadLocalRandom`）的 `check-cast` 类型索引改写为 `java.lang.Object` 并重算 dex 的 SHA-1/Adler32，生成 `*.p21.jar` 副本加载（原 jar 不修改；Android 5.0+ 不处理）。修复 `np.protect`/`SignGate` 加固的 `csp_Yidong4K` 等站点在 Android 4.4 上因类校验失败返回 null、随后反射调用抛 NPE 导致初始化失败的问题；日志记录 `DexPatch` 补丁处数与 `JarLoader` 实际加载的文件
 
           - 0022：空播放地址防御与可读错误提示——`Url.replace` 在解析/爬虫返回空 `url` 列表时不再抛 `IndexOutOfBoundsException`；`SiteViewModel.fetchPlayer` 对空播放地址且无错误说明的结果给出可读提示（「该线路未返回播放地址（源站或解析服务不可用），请切换其他线路或站点」），替代晦涩的「错误代码：-1」，并保留原有自动切换下一条线路逻辑
+          - 0023：修复手机推送到电视的剧集「只显示一个视频且无法播放」——部分配置内置了隐藏站点 `push_agent(api=csp_Push)`，与剧集包 key 同名，导致电视端 `detailContent`/`fetchPlayer` 优先走 `csp_Push` 爬虫，只生成 1 条以本地 `push-episodes.json` 路径为地址的假剧集并把该 JSON 文件送去嗅探/解析；现无论配置是否定义 `push_agent`，只要对应文件是有效剧集包就优先由 `EpisodePack` 生成完整选集并直接按包内直链/请求头/parse 标记取链，非剧集包时仍回退到原有 `csp_Push` 逻辑
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
@@ -736,7 +745,7 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0022` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 本仓库 `patches/kitkat/0001…0023` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

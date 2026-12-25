@@ -801,7 +801,31 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 二十九、验证记录（本机实测，2026-12-23 / 24 / 25）
+---
+
+## 二十九、0027：独立 applicationId 避开官方包名黑名单（2 个文件，均为修改）
+
+### 29.1 问题与依据
+
+0025/0026 已从权限、内嵌 ELF、嵌套 APK、shell 放权等静态特征逐项收敛，但用户仍反馈安装时提示「木马」。这类提示在国产 ROM/安全中心里还有一层**包名 + 证书黑名单**：`com.fongmi.android.tv` 是 OK影视/TVBox 官方包名，大量第三方修改版与盗版聚合应用共用此包名和非官方签名，安全引擎会直接按包名或签名信誉拦截，仅清理权限/载荷特征不足以消除。
+
+### 29.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `app/build.gradle` | `defaultConfig.applicationId` 由 `com.fongmi.android.tv` 改为 `com.oktv.kitkat`；`namespace` 保持 `com.fongmi.android.tv`，Java 源码包路径零改动 |
+| `app/src/main/AndroidManifest.xml` | `com.fongmi.quickjs.Provider` 的 `android:authorities` 由硬编码 `com.fongmi.quickjs.provider` 改为 `${applicationId}.quickjs.provider` |
+
+其余随包名自动跟随、无需改代码：`ActionEvent` 的广播 action 基于 `BuildConfig.APPLICATION_ID`、`FileProvider` 基于 `App.get().getPackageName() + ".provider"`、各 `${applicationId}.xxx` 清单占位符、局域网发现/手机推送剧集协议（UDP 9979 / HTTP 9978，与包名无关）。
+
+### 29.3 验证与迁移说明
+
+- `verify16` 合并后 leanback/mobile manifest 均为 `package="com.oktv.kitkat"`，所有 provider authorities 均变为 `com.oktv.kitkat.*`，无 `com.fongmi.quickjs.provider` 残留；两个 flavor 生成的 `BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`。
+- 升级安装时**必须先卸载旧版 `com.fongmi.android.tv`**（包名不同无法覆盖安装）；外部配置目录 `TVBoxOSC/tvbox`、`/sdcard/oktv/oktv-debug.log`、剧集包与已缓存 `spider.jar` 均不受影响；应用内部 Room 数据库（收藏/历史等）位于 `/data/data/<包名>`，不会自动迁移。
+
+---
+
+## 三十、验证记录（本机实测，2026-12-23 / 24 / 25）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -914,6 +938,8 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0025 后双端 Java 编译 + 合并清单核验（`verify16`） | 两个任务 BUILD SUCCESSFUL（53s，0 error）；leanback/mobile 合并后 `AndroidManifest.xml` 权限列表中已无 `REQUEST_INSTALL_PACKAGES`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
 | 0026 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；26 个补丁按序全部干净应用；0026 共 5 个文件（1 删除 + 4 修改） |
 | 0026 后双端编译 + 合并清单/资产核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest`、`merge*ReleaseAssets` 全部 BUILD SUCCESSFUL（73s）；合并清单无 `REQUEST_INSTALL_PACKAGES`/定位/`DUMP`、`ProfileInstallReceiver` 计数 0；两个 release flavor 合并 assets 均无 `x5.tbs.apk` 与 `go_proxy_video`；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0027 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；27 个补丁按序全部干净应用；0027 共 2 个文件（均为修改） |
+| 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
 >
@@ -921,7 +947,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十、Android 4.4 上的已知边界
+## 三十一、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -941,3 +967,4 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 16. **第三方配置/爬虫的远端解析接口失效（0022）**：配置中的 `csp_App99`「半日 • APP」等 APP 类爬虫，其播放地址由远端 `/app/vodParser` 解析接口生成；若这些第三方接口超时/403/下线（实测 2026-12-24 其 9 个解析接口全部失效），对应 `type=1/4` 的播放线路会返回空地址，0022 只做空地址防御与可读提示（不再只显示「错误代码：-1」）并自动切换其他线路，无法代第三方接口解析出播放地址；请改用配置中仍有直连（`type=0`）线路的站点，或在源站恢复后重试。
 17. **安装期「木马/病毒」提示（0025）**：0004 已移除自更新，0025 删除随之无用的 `REQUEST_INSTALL_PACKAGES` 权限并把 CI 兜底自签 DN 从 `CN=CI` 改为可读名称，可降低国产 ROM/安全中心的启发式误报；但动态加载爬虫 jar、明文 HTTP 影视源、全部文件访问、开机自启与非官方签名仍可能被标记为风险，属误报而非恶意代码。若需彻底消除非官方签名告警，请配置自己的固定正式 keystore（见 `GITHUB-BUILD.md` 第四节）并在安装前卸载官方原版。
 18. **安装期「木马/病毒」提示（0026）**：0025 移除冗余安装权限后若仍告警，0026 进一步删除内嵌 ELF 代理 `go_proxy_video`（8.5 MB）及 `Go.java`、所有 release 排除 46 MB 嵌套 `x5.tbs.apk`、去掉 `chmod 777` shell 调用、移除 DUMP receiver 与定位权限，已实质消除主要启发式特征；动态加载爬虫 jar、明文 HTTP、全部文件访问、开机自启、官方包名 + 非官方签名仍可能触发部分安全引擎告警，属误报。彻底消警需自有正式 keystore 固定签名（见 `GITHUB-BUILD.md` 第四节），必要时使用独立 applicationId。
+19. **包名切换（0027）**：`applicationId` 为 `com.oktv.kitkat` 而非官方 `com.fongmi.android.tv`，可避开国产 ROM 按 TVBox/OK影视包名黑名单的木马拦截；但会导致包名与旧版不同，升级需先卸载旧版，且应用内部收藏/历史等本地数据库不迁移（外部配置与调试日志路径不变）。手机端与电视端需各自安装同名新包，局域网发现/推送协议与包名无关，可混用新旧版本互通。

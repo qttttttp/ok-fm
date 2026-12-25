@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 26 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 27 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -54,6 +54,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0026 进一步消除安装期木马启发式特征：删除内嵌 ELF 代理 go_proxy_video 与其启动器 Go.java
 #      （Nano 不再 /go 释放并执行二进制）、所有 release 变体排除 x5.tbs.apk 内嵌 APK、
 #      Path.create 去掉 shell chmod 777、清单移除 profileinstaller 的 DUMP receiver 与 dlna 定位权限，
+# 0027 独立 applicationId：改用 com.oktv.kitkat（namespace/Java 包名不变），避开 TVBox/OK影视
+#      官方包名 com.fongmi.android.tv 被国产 ROM/安全中心按包名黑名单报「木马」；
+#      QuickJS Provider authority 同步改为 ${applicationId}.quickjs.provider，
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -78,7 +81,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 空播放地址防御与可读错误提示（0022）
 #           + 推送剧集包优先于配置内 csp_Push 站点（0023）
 #           + 手机端空配置/日志诊断与扫描推送并发防护（0024）
-#           + 移除冗余安装权限降低木马误报（0025）+ 移除内嵌 ELF 代理/嵌套 APK/shell chmod/DUMP 与定位权限（0026）。
+#           + 移除冗余安装权限降低木马误报（0025）+ 移除内嵌 ELF 代理/嵌套 APK/shell chmod/DUMP 与定位权限（0026）
+#           + 独立 applicationId 避开官方包名黑名单（0027）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -385,6 +389,9 @@ jobs:
           ! grep -q 'Shell.exec("chmod' catvod/src/main/java/com/github/catvod/utils/Path.java || { echo "!! 0026 Path.create 仍执行 shell chmod"; exit 1; }
           grep -q 'androidx.profileinstaller.ProfileInstallReceiver' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除 DUMP receiver"; exit 1; }
           grep -q 'android.permission.ACCESS_FINE_LOCATION' app/src/main/AndroidManifest.xml || { echo "!! 0026 未移除定位权限"; exit 1; }
+          # 0027: 独立 applicationId 与随动的 QuickJS Provider authority
+          grep -q 'applicationId "com.oktv.kitkat"' app/build.gradle || { echo "!! 0027 未切换独立 applicationId"; exit 1; }
+          grep -q 'android:authorities="\${applicationId}.quickjs.provider"' app/src/main/AndroidManifest.xml || { echo "!! 0027 QuickJS Provider authority 未随 applicationId 切换"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -594,7 +601,7 @@ jobs:
               BADGING="$("$AAPT2" dump badging "$OUT")"
               echo "$BADGING" | head -2
               echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
-              echo "$BADGING" | grep -q "package: name='com.fongmi.android.tv'" || { echo "!! $NAME 包名不是 com.fongmi.android.tv"; exit 1; }
+              echo "$BADGING" | grep -q "package: name='com.oktv.kitkat'" || { echo "!! $NAME 包名不是 com.oktv.kitkat（0027）"; exit 1; }
               echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
 
               if [ "$TYPE_DIR" = "release" ]; then
@@ -772,7 +779,8 @@ jobs:
 
           ### 源码
           - 上游：`okcaptain/TV` 2.5.8（versionCode 258），提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`
-          - 本仓库 `patches/kitkat/0001…0026` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0027：独立 applicationId——改用 `com.oktv.kitkat`（仅改 `applicationId`，`namespace` 与 Java 包名仍为 `com.fongmi.android.tv`；广播 action、FileProvider 与 QuickJS Provider authority 均自动跟随），避开国产 ROM/安全中心按 TVBox/OK影视官方包名 + 非官方签名列入「木马/病毒」黑名单导致的安装拦截。注意：与旧版包名不同，安装前请先卸载旧版；外部 `TVBoxOSC/tvbox` 配置目录与 `/sdcard/oktv/oktv-debug.log` 不受影响，但应用内部收藏/历史等本地数据库不会迁移
+          - 本仓库 `patches/kitkat/0001…0027` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

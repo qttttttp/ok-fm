@@ -345,7 +345,8 @@ jobs:
           grep -q '"episodes".equals(param)' app/src/main/java/com/fongmi/android/tv/server/process/Action.java || { echo "!! 0017 缺少剧集包接收接口"; exit 1; }
           grep -q 'EPISODES' app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java || { echo "!! 0017 缺少剧集包接收事件"; exit 1; }
           test -f app/src/mobile/java/com/fongmi/android/tv/ui/dialog/PushEpisodesDialog.java || { echo "!! 0017 手机端缺少电视选择推送对话框"; exit 1; }
-          grep -q 'push_episodes_parsing' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0017 手机端缺少批量解析入口"; exit 1; }
+          grep -q 'startPushTask' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0017/0030 手机端缺少批量解析推送入口"; exit 1; }
+          grep -q 'push_episodes_parsing' app/src/main/res/values/strings.xml || { echo "!! 0017 缺少批量解析提示文案"; exit 1; }
           # 0018: 手机端 AI 字幕/音轨翻译 + 字幕 OCR（运行时版本门控，电视版不受影响）
           test -f app/src/main/java/com/fongmi/android/tv/utils/FeatureGate.java || { echo "!! 0018 缺少版本门控"; exit 1; }
           test -f app/src/main/java/com/fongmi/android/tv/api/AiClient.java || { echo "!! 0018 缺少 AI 客户端"; exit 1; }

@@ -946,7 +946,26 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十六、验证记录（本机实测，2026-12-23 / 24 / 25 / 26）
+## 三十六、0034：CI 构建环境修复（仅 `.github/workflows/build-both.yml`）
+
+**现象（build_log_49）**：`build` job 在「设置构建机 Python 3.8」步骤直接失败：
+
+```
+##[error]The version '3.8' with architecture 'x64' was not found for Ubuntu 26.04.
+```
+
+日志头部显示托管 runner 已是 `Image: ubuntu-26.04`（`ubuntu-latest` 已切到 26.04），而 `actions/setup-python` 的 `versions-manifest.json` 中 Python 3.8 系列（最高 3.8.18）只提供 Linux 20.04 / 22.04 / 24.04 三个平台版本，没有 26.04；后续 `backup` job 因 `build` 未产出 `oktv-upstream-snapshot` artifact 而提示找不到快照（正常降级跳过），并非独立故障。0031 起 Chaquopy 14 要求构建机 Python 必须是与 Android 端一致的 3.8，所以不能改回 3.12/3.13，只能把 runner 钉到还带 3.8 包的镜像。
+
+**修复**：
+- `build` job：`runs-on: ubuntu-latest` → `runs-on: ubuntu-24.04`（`backup`/`release` 不需要 Python 3.8，仍用 `ubuntu-latest`）。
+- 构建步骤：启动 Gradle 前解析 `PY38="$(command -v python3.8 || command -v python || true)"`，断言存在且 `sys.version_info[:2]==(3,8)`，并把 `-PchaquopyBuildPython="$PY38"` 显式传入 `run_gradle`（不再依赖 Chaquopy 自己从 PATH 猜解释器；缺 3.8 时给出可读报错）。
+- 顺带补齐 `push` 触发的默认构建形态：`MODE_INPUT` 兜底从 `leanback,mobile` 改为 `leanback,leanbackPy,mobile`（与 `workflow_dispatch` 的 `modes` 默认值一致，否则 push 自动发布漏掉 0033 的电视完整解析版）。
+
+**未改动**：所有补丁（0001–0033）、各端源码与 `pyramid/build.gradle` 的 `chaquopyBuildPython` 读取逻辑（0031 已支持 `-PchaquopyBuildPython`）均不变；本次只改工作流。
+
+---
+
+## 三十七、验证记录（本机实测，2026-12-23 / 24 / 25 / 26）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -1074,6 +1093,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0032 后双端完整打包（`verify16`） | `:app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（7m4s，0 error）；`mobile` 42,495,890 B、`leanback` 30,584,399 B |
 | 0033 补丁对 0032 快照 `git apply --check` | `_ok/patchgen8` 生成，65 行、1 个 `diff --git`（`app/build.gradle`）；反向 `git apply --check` 通过（0 reject） |
 | 0033 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackPyUniversalArmeabi_v7aRelease` 首次因缺少 leanback 专属依赖失败（找不到 `androidx.leanback.widget.Presenter`），补齐 3 项 `leanbackPyImplementation` 后 BUILD SUCCESSFUL（3m5s，0 error）；aapt2 badging：4.4 电视版 `com.ok` `minSdk 19` 30,584,399 B（0 项 chaquopy）、手机版 `com.ok` `minSdk 21` 42,495,890 B、`leanbackPy` `com.okp` `minSdk 21` 42,449,432 B（含 `libpython3.8.so`、`libquickjs-android-wrapper.so` 与 `assets/chaquopy/`）；0032/0033 结构校验项全通过 |
+| 0034 工作流 CI 修复 | `actions/python-versions` 清单核对：3.8 系列（最高 3.8.18）Linux 仅 20.04/22.04/24.04，无 26.04（与 build_log_49 报错一致）；改后工作流 YAML 解析通过（jobs: build/backup/release，`build.runs-on = ubuntu-24.04`），提取构建步骤脚本 `bash -n` 通过；`MODE_INPUT` 兜底为 `leanback,leanbackPy,mobile` |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。

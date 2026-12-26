@@ -139,7 +139,7 @@
 
 1. 拉取上游 `okcaptain/TV` 的固定提交 `2362d6845f4b91b7846b5cd77f947cd5884e0894`；首次拉取成功时会自动把原始源码打包备份到本仓库 Release 标签 `upstream-2.5.8`（`oktv-upstream-2.5.8.tar.gz` + `SHA256SUMS.txt`，无需手动上传）；如果之后上游删库或删掉该提交，工作流会自动改用这份快照并校验 SHA-256，构建不中断；
 2. 依次应用 `patches/kitkat/` 下的 33 个补丁；
-3. 校验补丁结构后，使用 JDK 17 + Python 3.8 + Android SDK 35 编译 4.4 电视版、电视完整解析版和手机版；
+3. 校验补丁结构后，使用 JDK 17 + Python 3.8 + Android SDK 35 编译 4.4 电视版、电视完整解析版和手机版（CI 的 `build` job 固定 `ubuntu-24.04`，因 `ubuntu-latest` 已切到 Ubuntu 26.04 且 `actions/setup-python` 无 3.8 包）；
 4. 校验产物（4.4 电视版 `minSdkVersion 19` / 电视完整解析版与手机版 `minSdkVersion 21`、包名 `com.ok` 或 `com.okp`、版本号、签名）并生成 `SHA256SUMS.txt`；
 5. 构建成功后自动发布 APK 到 Releases：推送到 `main` 会更新滚动版本 `v2.5.8-kitkat-latest`，推送 `v*` 标签或手动指定标签会发布正式版本。
 

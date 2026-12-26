@@ -75,6 +75,9 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      所有候选源都拿不到直链时直接提示失败，绝不把本机代理地址发给电视；
 # 0033 电视端完整解析版：新增 leanbackPy flavor（复用 leanback UI，minSdk 21，独立包名 com.okp，
 #      内置 :pyramid 与 QuickJS），与手机端一样支持 Java/JS/Python 三种爬虫，4.4 兼容版 leanback 不变；
+# 0034 CI 修复（仅工作流）：build job 固定 ubuntu-24.04 以保留构建机 Python 3.8（ubuntu-latest 已切到
+#      Ubuntu 26.04，setup-python 无 3.8 包会直接失败）；构建时显式传 -PchaquopyBuildPython 并校验版本；
+#      push 触发的默认构建形态补齐为 leanback,leanbackPy,mobile 三端；
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -161,7 +164,11 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # 0034: build job 固定 ubuntu-24.04。ubuntu-latest 已切到 Ubuntu 26.04，
+    # 而 actions/setup-python 的 3.8 预编译包只提供到 20.04/22.04/24.04，
+    # 在 26.04 上会报「version 3.8 was not found for Ubuntu 26.04」直接失败；
+    # 24.04 镜像仍带 Python 3.8.18，且 Chaquopy 14 必须用与 Android 端一致的 3.8 构建机。
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
 
     steps:
@@ -171,7 +178,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      # 0031: Chaquopy 14 内置 pip 与 Python 3.13 不兼容，构建机固定 3.8（匹配 Android 端 Python 3.8）
+      # 0031/0034: Chaquopy 14 内置 pip 与 Python 3.13 不兼容，构建机固定 3.8（匹配 Android 端 Python 3.8）；
+      # setup-python 的 3.8 清单仅覆盖 Ubuntu 20.04/22.04/24.04，故上方 build job 固定 ubuntu-24.04
       - name: 设置构建机 Python 3.8
         uses: actions/setup-python@v5
         with:
@@ -590,13 +598,19 @@ jobs:
       # ---------- 6. 构建 ----------
       - name: 构建 Android 4.4 兼容 APK
         env:
-          MODE_INPUT: ${{ github.event.inputs.modes || 'leanback,mobile' }}
+          MODE_INPUT: ${{ github.event.inputs.modes || 'leanback,leanbackPy,mobile' }}
           ABI_INPUT: ${{ github.event.inputs.abis || 'armeabi_v7a,arm64_v8a' }}
           TYPE_INPUT: ${{ github.event.inputs.build_type || 'release' }}
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/ci-gradle.sh"
           cd "$GITHUB_WORKSPACE/build"
+
+          # 0034: 显式把构建机 Python 3.8 传给 Chaquopy（不再依赖 PATH 推导），缺了直接给出可读错误
+          PY38="$(command -v python3.8 || command -v python || true)"
+          [ -n "$PY38" ] || { echo "!! 构建机缺少 Python 3.8（Chaquopy 14 需要；build job 应固定 ubuntu-24.04）"; exit 1; }
+          "$PY38" -c "import sys; assert sys.version_info[:2]==(3,8), sys.version" || { echo "!! 构建机 Python 不是 3.8：$PY38"; exit 1; }
+          echo "构建机 Python: $PY38 ($("$PY38" -V 2>&1))"
 
           TYPE_RAW="$(echo "$TYPE_INPUT" | tr '[:upper:]' '[:lower:]')"
           case "$TYPE_RAW" in
@@ -635,7 +649,7 @@ jobs:
               VARIANT="${MODE_CAP}${API_CAP}${ABI_CAP}${TYPE_CAP}"
               TASK=":app:assemble${VARIANT}"
               echo "========== $TASK =========="
-              run_gradle "$TASK"
+              run_gradle "$TASK" -PchaquopyBuildPython="$PY38"
               BUILT=$((BUILT + 1))
             done
           done

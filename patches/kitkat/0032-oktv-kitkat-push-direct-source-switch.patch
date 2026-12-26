@@ -1,0 +1,275 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 4cdd1e0..e25c1b7 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -22,9 +22,11 @@ import com.fongmi.android.tv.bean.Url;
+ import com.fongmi.android.tv.bean.Vod;
+ import com.fongmi.android.tv.exception.ExtractException;
+ import com.fongmi.android.tv.player.Source;
++import com.fongmi.android.tv.utils.LanDiscover;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.Sniffer;
++import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.crawler.Spider;
+ import com.github.catvod.crawler.SpiderDebug;
+ import com.github.catvod.crawler.SpiderNull;
+@@ -38,6 +40,8 @@ import java.io.IOException;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.HashMap;
++import java.util.List;
++import java.util.Locale;
+ import java.util.concurrent.Callable;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
+@@ -48,6 +52,28 @@ import okhttp3.Response;
+ 
+ public class SiteViewModel extends ViewModel {
+ 
++    // 0032: 推送前自动换用可直连源时的试探上限
++    private static final int PUSH_SOURCE_MAX_SITES = 8;
++    private static final long PUSH_SOURCE_SITE_TIMEOUT = 12000L;
++
++    public static class PushSource {
++        public final String key;
++        public final String flag;
++        public final String title;
++        public final String pic;
++        public final List<Episode> episodes;
++        public final String switchedFrom;
++
++        private PushSource(String key, String flag, String title, String pic, List<Episode> episodes, String switchedFrom) {
++            this.key = key;
++            this.flag = flag;
++            this.title = title;
++            this.pic = pic;
++            this.episodes = episodes;
++            this.switchedFrom = switchedFrom;
++        }
++    }
++
+     public MutableLiveData<Episode> ep;
+     public MutableLiveData<Episode> episode;
+     public MutableLiveData<Result> result;
+@@ -301,6 +327,139 @@ public class SiteViewModel extends ViewModel {
+         }
+     }
+ 
++    /** 0032: 推送前探测当前源是否依赖本地代理；若依赖则按配置顺序自动换用能给出直链的源，找不到返回 null。 */
++    public PushSource resolvePushSource(String key, String flagName, String title, String pic, List<Episode> episodes) {
++        Episode originalProbe = pickProbeEpisode(episodes);
++        Result originalResult = originalProbe == null ? null : parseEpisode(key, flagName, originalProbe.getUrl());
++        boolean direct = isDirectResult(originalResult);
++        LogFile.d("SiteViewModel", "push source probe key=" + key + " direct=" + direct + " url=" + brief(resultUrl(originalResult)));
++        if (direct) return new PushSource(key, flagName, title, pic, episodes, "");
++        int tried = 0;
++        long deadline = System.currentTimeMillis() + PUSH_SOURCE_MAX_SITES * PUSH_SOURCE_SITE_TIMEOUT;
++        for (Site site : VodConfig.get().getSites()) {
++            if (tried >= PUSH_SOURCE_MAX_SITES || System.currentTimeMillis() > deadline) break;
++            if (site == null) continue;
++            String siteKey = site.getKey();
++            if (TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(site.getApi())) continue;
++            if (siteKey.equals(key) || EpisodePack.KEY.equals(siteKey) || "push_agent".equals(siteKey)) continue;
++            if (site.getSearchable() != null && site.getSearchable() == 2) continue;
++            tried++;
++            try {
++                PushSource candidate = tryDirectPushSource(site, title, pic);
++                if (candidate != null) {
++                    restoreRecent(key);
++                    LogFile.d("SiteViewModel", "push switched from " + key + " to " + siteKey + " name=" + site.getName());
++                    return candidate;
++                }
++            } catch (Throwable e) {
++                LogFile.e("SiteViewModel", "push source try failed key=" + siteKey, e);
++            }
++        }
++        restoreRecent(key);
++        return null;
++    }
++
++    private void restoreRecent(String key) {
++        try {
++            Site site = VodConfig.get().getSite(key);
++            if (site != null && !site.isEmpty()) site.recent();
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private PushSource tryDirectPushSource(Site site, String title, String fallbackPic) throws Throwable {
++        long deadline = System.currentTimeMillis() + PUSH_SOURCE_SITE_TIMEOUT;
++        Result search = searchForPush(site, title);
++        if (search == null || System.currentTimeMillis() > deadline) return null;
++        Vod matched = matchPushTitle(search.getList(), title);
++        if (matched == null || TextUtils.isEmpty(matched.getVodId())) return null;
++        Result detail = detailForPush(site, matched.getVodId());
++        if (detail == null || detail.getList().isEmpty() || System.currentTimeMillis() > deadline) return null;
++        Vod vod = detail.getList().get(0);
++        vod.setVodFlags();
++        Flag flag = pickPushFlag(vod.getVodFlags());
++        if (flag == null || flag.getEpisodes().isEmpty()) return null;
++        Episode probe = pickProbeEpisode(flag.getEpisodes());
++        Result player = fetchPlayer(site.getKey(), flag.getFlag(), probe.getUrl());
++        if (!isDirectResult(player)) return null;
++        String pic = TextUtils.isEmpty(vod.getVodPic()) ? fallbackPic : vod.getVodPic();
++        String name = TextUtils.isEmpty(site.getName()) ? site.getKey() : site.getName();
++        return new PushSource(site.getKey(), flag.getFlag(), title, pic, new ArrayList<>(flag.getEpisodes()), name);
++    }
++
++    private Result searchForPush(Site site, String title) throws Throwable {
++        String keyword = Trans.t2s(title);
++        if (site.getType() == 3) return Result.fromJson(site.recent().spider().searchContent(keyword, false));
++        ArrayMap<String, String> params = new ArrayMap<>();
++        params.put("wd", keyword);
++        params.put("quick", "false");
++        return Result.fromType(site.getType(), call(site, params, true));
++    }
++
++    private Result detailForPush(Site site, String id) throws Throwable {
++        if (site.getType() == 3) return Result.fromJson(site.recent().spider().detailContent(Arrays.asList(id)));
++        ArrayMap<String, String> params = new ArrayMap<>();
++        params.put("ac", site.getType() == 0 ? "videolist" : "detail");
++        params.put("ids", id);
++        return Result.fromType(site.getType(), call(site, params, true));
++    }
++
++    private static Vod matchPushTitle(List<Vod> list, String title) {
++        if (list == null || list.isEmpty()) return null;
++        String target = normalizePushTitle(title);
++        if (target.isEmpty()) return null;
++        Vod loose = null;
++        for (Vod vod : list) {
++            if (vod == null) continue;
++            String name = normalizePushTitle(vod.getVodName());
++            if (name.isEmpty()) continue;
++            if (name.equals(target)) return vod;
++            if (loose == null && (name.contains(target) || target.contains(name)) && Math.abs(name.length() - target.length()) <= 4) loose = vod;
++        }
++        return loose;
++    }
++
++    private static String normalizePushTitle(String s) {
++        if (s == null) return "";
++        return Trans.t2s(s).replaceAll("[\\s\\p{Punct}\\u3000-\\u303F\\uFF00-\\uFFEF]", "").toLowerCase(Locale.ROOT);
++    }
++
++    private static Flag pickPushFlag(List<Flag> flags) {
++        Flag best = null;
++        for (Flag flag : flags) {
++            if (flag == null || flag.getEpisodes().isEmpty()) continue;
++            if (best == null || flag.getEpisodes().size() > best.getEpisodes().size()) best = flag;
++        }
++        return best;
++    }
++
++    private static Episode pickProbeEpisode(List<Episode> episodes) {
++        if (episodes == null || episodes.isEmpty()) return null;
++        for (Episode episode : episodes) if (episode.isActivated() || episode.isSelected()) return episode;
++        return episodes.get(0);
++    }
++
++    /** 0032: 只把可直连的 http(s) 地址视为有效推送地址，本机 /proxy 代理地址不可推给电视。 */
++    public static boolean isDirectPushUrl(String url) {
++        if (TextUtils.isEmpty(url)) return false;
++        String scheme = UrlUtil.scheme(url);
++        if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
++        String host = UrlUtil.host(url);
++        String path = UrlUtil.path(UrlUtil.uri(url));
++        if (!TextUtils.isEmpty(path) && path.startsWith("/proxy")) {
++            if ("127.0.0.1".equals(host) || "localhost".equals(host) || host.equals(Util.getIp()) || host.equals(LanDiscover.localIp())) return false;
++        }
++        return true;
++    }
++
++    public static boolean isDirectResult(Result result) {
++        return result != null && result.getUrl() != null && isDirectPushUrl(result.getUrl().v());
++    }
++
++    private static String resultUrl(Result result) {
++        return result == null || result.getUrl() == null ? "" : result.getUrl().v();
++    }
++
+     // 0022: 爬虫/解析接口返回空播放地址时给出可读原因，避免只显示「错误代码：-1」
+     private void emptyUrlHint(Result result) {
+         boolean useParse = VodConfig.hasParse() && (VodConfig.get().getFlags().contains(result.getFlag()) || result.getJx() == 1);
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 1a7d175..e980cee 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -375,6 +375,9 @@
+     <string name="push_episodes_done">电视端剧集已更新完成：共 %1$d 集</string>
+     <string name="push_episodes_done_partial">电视端剧集更新完成：成功 %1$d 集，失败 %2$d 集</string>
+     <string name="push_episodes_interrupted">后台更新已中断：已更新 %1$d/%2$d 集</string>
++    <string name="push_episodes_switching">正在检测可直连源…</string>
++    <string name="push_episodes_switched">已换用可直连源：%1$s</string>
++    <string name="push_episodes_proxy_fail">当前剧集需要本地代理且没有可用直链源，已取消推送</string>
+ 
+     <!-- 0018: 手机端 AI 字幕/音轨翻译与字幕识别（高版本功能，按系统版本门控） -->
+     <string name="feature_need_api">%1$s 需要 Android %2$s 及以上系统（当前 Android %3$s）</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 14b3106..3d9ecf6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -386,6 +386,9 @@
+     <string name="push_episodes_done">TV episodes updated: %1$d</string>
+     <string name="push_episodes_done_partial">TV episodes updated: %1$d succeeded, %2$d failed</string>
+     <string name="push_episodes_interrupted">Background update stopped: %1$d/%2$d updated</string>
++    <string name="push_episodes_switching">Checking for a direct source…</string>
++    <string name="push_episodes_switched">Switched to direct source: %1$s</string>
++    <string name="push_episodes_proxy_fail">This title requires a local proxy and no direct source is available; push cancelled</string>
+ 
+     <!-- 0018: mobile AI subtitle/audio translation and subtitle OCR (high-version features, gated by API level) -->
+     <string name="feature_need_api">%1$s requires Android %2$s or newer (current: Android %3$s)</string>
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index d762e55..1ae31d6 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -896,7 +896,38 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         }
+     }
+ 
++    // 0032: 推送前先探测当前源是否需要本地代理；需要则自动换用能出直链的源，找不到则直接提示失败
+     private void startPushTask(final String key, final String flagName, final String title, final String pic, final List<Episode> episodes, final String url, final PushEpisodesDialog dialog) {
++        App.execute(() -> {
++            try {
++                App.post(() -> {
++                    if (dialog != null && dialog.isAdded()) dialog.status(getString(R.string.push_episodes_switching));
++                });
++                final SiteViewModel.PushSource resolved = mViewModel.resolvePushSource(key, flagName, title, pic, episodes);
++                if (resolved == null) {
++                    LogFile.e("PushEpisodes", "no direct source available for " + title);
++                    App.post(() -> {
++                        pushStarted.set(false);
++                        Notify.show(getString(R.string.push_episodes_proxy_fail));
++                        if (dialog != null && dialog.isAdded()) dialog.status(getString(R.string.push_episodes_proxy_fail));
++                    });
++                    return;
++                }
++                final String switchedFrom = resolved.switchedFrom;
++                if (!TextUtils.isEmpty(switchedFrom)) App.post(() -> Notify.show(getString(R.string.push_episodes_switched, switchedFrom)));
++                App.post(() -> startPushTaskResolved(resolved.key, resolved.flag, resolved.title, resolved.pic, resolved.episodes, url, dialog));
++            } catch (Throwable e) {
++                LogFile.e("PushEpisodes", "resolve push source failed", e);
++                App.post(() -> {
++                    pushStarted.set(false);
++                    Notify.show(getString(R.string.push_episodes_proxy_fail));
++                    if (dialog != null && dialog.isAdded()) dialog.status(getString(R.string.push_episodes_proxy_fail));
++                });
++            }
++        });
++    }
++
++    private void startPushTaskResolved(final String key, final String flagName, final String title, final String pic, final List<Episode> episodes, final String url, final PushEpisodesDialog dialog) {
+         final String sid = String.valueOf(System.currentTimeMillis());
+         App.execute(() -> {
+             final int total = episodes.size();
+@@ -1062,7 +1093,8 @@ public class VideoActivity extends BaseActivity implements Clock.Callback, Custo
+         try {
+             Result result = mViewModel.parseEpisode(key, flagName, episode.getUrl());
+             String url = result == null || result.getUrl() == null ? "" : result.getUrl().v();
+-            if (TextUtils.isEmpty(url)) return false;
++            // 0032: 只推送可直连地址，本机 /proxy 代理地址不作为剧集地址发往电视
++            if (!SiteViewModel.isDirectPushUrl(url)) return false;
+             String header = result.getHeader() == null ? "" : result.getHeader().toString();
+             slot[1] = url;
+             slot[2] = header;

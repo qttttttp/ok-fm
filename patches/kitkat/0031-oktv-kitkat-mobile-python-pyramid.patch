@@ -1,0 +1,78 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 2906a9f..7b1d10a 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -40,6 +40,8 @@ android {
+         }
+         mobile {
+             dimension "mode"
++            // 0031: Chaquopy 14 要求 minSdk 21，仅手机端内置 py 引擎；电视端维持 19
++            minSdk 21
+         }
+         // 0007: 合并上游 java/python 两个 api flavor 为单一通用包 universal。
+         // 2.5.8 已移除 Chaquopy/pyramid Python 引擎（pyramid 未 include、app 未依赖），
+@@ -138,6 +140,8 @@ dependencies {
+     implementation project(':jianpian')
+     implementation project(':forcetech')
+     implementation project(':ijkplayer')
++    // 0031: 仅手机端接回 :pyramid（Chaquopy Python 3.8 运行时），电视端不引入
++    mobileImplementation project(':pyramid')
+     implementation 'androidx.media3:media3-datasource-okhttp:' + media3Version
+     implementation 'androidx.media3:media3-datasource-rtmp:' + media3Version
+     implementation 'androidx.media3:media3-exoplayer:' + media3Version
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index ce4ac54..9b8038d 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -99,4 +99,9 @@
+ -dontwarn dalvik.**
+ -dontwarn com.tencent.smtt.**
+ -keep class com.tencent.smtt.** { *; }
+--keep class com.tencent.tbs.** { *; }
+\ No newline at end of file
++-keep class com.tencent.tbs.** { *; }
++
++# 0031: PyLoader 通过反射调用 pyramid.Loader，保留类名与方法名
++-dontwarn com.chaquo.python.**
++-keep class com.undcover.freedom.pyramid.** { *; }
++-keep class com.chaquo.python.** { *; }
+\ No newline at end of file
+diff --git a/pyramid/build.gradle b/pyramid/build.gradle
+index 235ddce..dc8bedd 100644
+--- a/pyramid/build.gradle
++++ b/pyramid/build.gradle
+@@ -10,14 +10,20 @@ android {
+     flavorDimensions = ["abi"]
+ 
+     defaultConfig {
+-        minSdk 19
++        minSdk 21
+         targetSdk 28
+         python {
+             version "3.8"
++            // 0031: 允许指定构建机 Python（Chaquopy 14 内置 pip 与 Python 3.13 不兼容）
++            if (project.hasProperty('chaquopyBuildPython')) {
++                buildPython project.property('chaquopyBuildPython').toString()
++            }
+             pip {
++                // 0031: 纯 Python 包使用国内镜像加速，Android 原生 wheel 仍由 chaquo.com/pypi-7.0 提供
++                options "--extra-index-url", "https://mirrors.aliyun.com/pypi/simple/", "--timeout", "60", "--retries", "5"
+                 install "lxml"
+                 install "ujson"
+-                install "pyquery"
++                install "pyquery==1.4.3"
+                 install "requests"
+                 install "jsonpath"
+                 install 'pycryptodome'
+diff --git a/settings.gradle b/settings.gradle
+index 08da27e..607c9ec 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -29,6 +29,7 @@ include ':hook'
+ include ':tvbus'
+ include ':zlive'
+ include ':catvod'
++include ':pyramid'
+ include ':quickjs'
+ include ':thunder'
+ include ':youtube'

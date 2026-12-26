@@ -907,7 +907,46 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十三、验证记录（本机实测，2026-12-23 / 24 / 25）
+## 三十三、0031：手机版接回 pyramid Python 引擎（4 个文件，修改）
+
+**背景**：上游 OK影视 2.5.8 的 `pyramid` 模块源码完整保留在仓库中，但 `settings.gradle` 不再 `include ':pyramid'`、`app/build.gradle` 也不再依赖，导致 `PyLoader` 反射的 `com.undcover.freedom.pyramid.Loader` 找不到，`.py` 站点走 `SpiderNull`。上游并未发布正式说明解释移除原因；从 GitHub 提交历史看，2023-09「Fix build」首次移除、2024-01 重新加回并加 `pythonImplementation`、2024-07 升级 AGP 8.5、2024-09「Fix build」又加回、2.5.8 最终移除，属于 Chaquopy 与 Gradle/AGP 版本升级的构建维护反复，而非功能公告；同期新版影视已把 Python 改为独立可安装的 runtime 模块。
+
+**改动（仅手机端）**：
+- `settings.gradle`：重新 `include ':pyramid'`。
+- `app/build.gradle`：`mobile` flavor 设 `minSdk 21`（Chaquopy 14 硬性要求），并加 `mobileImplementation project(':pyramid')`；`leanback` 仍为 `minSdk 19` 且不依赖 `:pyramid`，电视包不含任何 Python 运行时。
+- `pyramid/build.gradle`：`minSdk 21`；支持 `-PchaquopyBuildPython=<path>` 指定构建机 Python（Chaquopy 14 内置 pip 与 Python 3.13 不兼容，本机/CI 用 3.8）；pip 增加阿里云 extra-index 与超时/重试（仅用于纯 Python 包，Android 原生 wheel 仍来自 `chaquo.com/pypi-7.0`）；`pyquery` 固定 `1.4.3`，避免新版 pyquery 要求 `cssselect>=1.5.0` 而 Chaquopy PyPI 最高只有 `1.2.0` 导致依赖解析失败。
+- `app/proguard-rules.pro`：保留 `com.undcover.freedom.pyramid.**` 与 `com.chaquo.python.**`，避免 R8 混淆 `PyLoader` 反射调用的类名与 `spider()` 方法名。
+
+**与推送链路的关系**：手机端 `parseEpisode()` → `fetchPlayer()` → `BaseLoader.getSpider()`（`.py` 走 `PyLoader`）解析出的直链、`header` 与 `parse` 标记，直接由 0030 的分批剧集包机制发到电视端；电视端只播成品直链，不需要 Python 引擎。若源站返回 `proxy://` 本地代理地址或 `parse=1` 二次嗅探链接，仍受既有代理/二次解析边界约束（0032 对推送链路进一步做了直链探测与自动换源）。
+
+---
+
+## 三十四、0032：推送剧集前直链探测与自动换源（4 个文件，修改）
+
+**背景**：0031 后手机端已能运行 `.py` 源，但不少源在 `playerContent` 返回 `proxy://` 或 `http://127.0.0.1:<port>/proxy?...` 本地代理地址（`Source.get().fetch()` 会把 `proxy://` 转成手机 LAN IP 的 `/proxy?`）。这类地址推给电视端后需要手机常驻代播；若用户不希望依赖手机代理，应改用能直接出直链的源。设置里的「代理」是出站网络代理（`ProxyDialog` → `OkHttp.setProxy`，http/socks5），与本地 `proxy://` 无关，无需为此配置。
+
+**改动**：
+- `app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java`：新增 `PushSource` 与 `resolvePushSource()`、`isDirectPushUrl()`/`isDirectResult()`。推送前先解析代表集（优先当前激活/选中集，否则首集），若结果不是可直连的 http(s) 地址（拦截 `proxy://`、`127.0.0.1`/`localhost`/本机 IP 的 `/proxy`，以及空地址与非 http 协议），则按 `VodConfig.getSites()` 配置顺序最多试探 8 个其他源（每源 12 秒预算，跳过当前源/`push_agent`/禁用搜索的源）：`searchContent` 搜同名剧 → 规范化标题匹配 → `detailContent` → 选集数最多的线路 → 抽 1 集 `fetchPlayer` 验证可直连；命中后返回新源的 `key/flag/episodes/pic`，并在结束时恢复原源 `recent`。全部失败返回 `null`。
+- `app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java`：`startPushTask()` 改为后台先 `resolvePushSource()`，原 0030 推送逻辑保留为 `startPushTaskResolved()`；探测期间弹窗显示「正在检测可直连源…」，换源成功提示「已换用可直连源：<源名>」，返回 `null` 时直接提示「当前剧集需要本地代理且没有可用直链源，已取消推送」并复位推送锁；`parseEpisodeInto()` 同时拒绝任何非直链地址，保证不会把本机代理地址推送到电视端。
+- `app/src/main/res/values/strings.xml` 与 `values-zh-rCN/strings.xml`：新增 `push_episodes_switching`、`push_episodes_switched`、`push_episodes_proxy_fail` 三个文案。
+
+**边界**：换源依赖候选源搜索结果，集数/顺序/画质可能与原源不同；探测只抽 1 集，若命中源个别集仍需代理会在 `parseEpisodeInto` 被跳过并计入失败数；4.4 版电视端仍不含 Python，手机端不代播代理流。
+
+---
+
+## 三十五、0033：电视端完整解析版 `leanbackPy`（1 个文件，修改）
+
+**背景**：4.4 兼容电视版 `leanback` 为保持 `minSdk 19` 无法内置 Chaquopy（要求 `minSdk 21`）；对 Android 5.0+ 电视用户，希望电视端本身具备与手机端一致的 Java jar / JS / Python 解析能力，本机执行 `.py` 源的 `localProxy`，不再依赖手机常驻代播。
+
+**改动（`app/build.gradle`）**：
+- 新增 `mode` flavor `leanbackPy`：`minSdk 21`、`applicationId "com.okp"`（独立短包名，沿用 0027/0028 避开官方包名黑名单的策略，可与 `com.ok` 的 4.4 电视版并存安装）。
+- `sourceSets.leanbackPy` 复用 `src/leanback/AndroidManifest.xml`、`src/leanback/java`、`src/leanback/res`，电视端 UI 只维护一份。
+- `leanbackPyImplementation project(':pyramid')` 与三项 leanback 专属依赖（`androidx.leanback:leanback:1.2.0-alpha04` 排除 `leanback-grid`、`android-file-chooser`、`AndroidAutoSize`）；`leanback` 仍 `minSdk 19` 且不含任何 Python 运行时，4.4 兼容不受影响。
+- CI `build-both.yml` 的 `modes` 默认改为 `leanback,leanbackPy,mobile`，按 flavor 校验 badging（leanbackPy `minSdk 21`、`com.okp`），结构校验与 release notes 同步。
+
+---
+
+## 三十六、验证记录（本机实测，2026-12-23 / 24 / 25 / 26）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -1026,7 +1065,15 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0029 补丁对上游干净树（`verify16`）`git apply` | 通过，0 reject；29 个补丁按序全部干净应用；0029 共 4 个文件（均为修改） |
 | 0029 后双端 Java 编译（`verify16`） | `compile*JavaWithJavac` BUILD SUCCESSFUL（41s，0 error） |
 | 0030 补丁对上游干净树（`verify16`）：`git apply patches/kitkat/0030-*.patch` | 补丁由 `_ok/patchgen8` 提交 `8fd62ec` `git show` 生成，925 行、10 个 `diff --git`（1 新增 `EpisodeState.java` + 9 修改）；全部文件已同步至 `verify16` 并与 `patchgen8` 逐字节一致（LF） |
-| 0030 后双端 Java 编译（`verify16`） | `compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`、`compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` BUILD SUCCESSFUL（0 error；仅既有 Config Room/unchecked/deprecation 注记）；不本地打包 APK，由 GitHub Actions 完成最终构建 |
+| 0030 后双端 Java 编译（`verify16`） | `compileMobileUniversalArmeabi_v7aReleaseJavaWithJavac`、`compileLeanbackUniversalArmeabi_v7aReleaseJavaWithJavac` BUILD SUCCESSFUL（0 error；仅既有 Config Room/unchecked/deprecation 注记） |
+| 0030 后双端完整打包（`verify16`） | `:app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackUniversalArmeabi_v7aRelease -x lint` BUILD SUCCESSFUL；`mobile` 30,725,779 B、`leanback` 30,582,823 B |
+| 0031 补丁对 0030 快照 `git apply --check` | `_ok/patchgen8` 提交 `2f72ecf` `git show` 生成，78 行、4 个 `diff --git`；在 `HEAD~1` 快照上 `git apply --check` 通过（0 reject） |
+| 0031 完整打包与产物核验（`verify16`） | 双端 `assemble*Release -x lint` BUILD SUCCESSFUL；`mobile-universal-armeabi_v7a.apk` 42,492,802 B（+11.77 MB），含 `libpython3.8.so`/`libchaquopy_java.so`/`libssl_chaquopy.so`/`libcrypto_chaquopy.so`/`libsqlite3_chaquopy.so`、15 个 Python 扩展 `.so`、`assets/chaquopy/` 18 项（10.03 MB）及 `pyramid.Loader`；`leanback-universal-armeabi_v7a.apk` 30,582,823 B（与 0030 相同，无 chaquopy 资产/so）；androguard 读包：`com.ok`，mobile `minSdk=21` / leanback `minSdk=19`，`targetSdk=28`，15 项权限（未新增） |
+| 0031 工作流结构校验与 YAML | 在 0031 源码上逐条跑完整结构校验 `TOTAL_FAIL=0`；YAML 解析通过（jobs: build/backup/release） |
+| 0032 补丁对 0031 快照 `git apply --check` | `_ok/patchgen8` 提交 `e4fe66c` `git show` 生成，275 行、4 个 `diff --git`（198 行新增、1 行删除）；在 0031 基线 4 文件上正向 `git apply --check` 通过（0 reject） |
+| 0032 后双端完整打包（`verify16`） | `:app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（7m4s，0 error）；`mobile` 42,495,890 B、`leanback` 30,584,399 B |
+| 0033 补丁对 0032 快照 `git apply --check` | `_ok/patchgen8` 生成，65 行、1 个 `diff --git`（`app/build.gradle`）；反向 `git apply --check` 通过（0 reject） |
+| 0033 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackPyUniversalArmeabi_v7aRelease` 首次因缺少 leanback 专属依赖失败（找不到 `androidx.leanback.widget.Presenter`），补齐 3 项 `leanbackPyImplementation` 后 BUILD SUCCESSFUL（3m5s，0 error）；aapt2 badging：4.4 电视版 `com.ok` `minSdk 19` 30,584,399 B（0 项 chaquopy）、手机版 `com.ok` `minSdk 21` 42,495,890 B、`leanbackPy` `com.okp` `minSdk 21` 42,449,432 B（含 `libpython3.8.so`、`libquickjs-android-wrapper.so` 与 `assets/chaquopy/`）；0032/0033 结构校验项全通过 |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
@@ -1035,7 +1082,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十四、Android 4.4 上的已知边界
+## 三十五、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1048,7 +1095,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 9. **解析内核与线路**：4.4 默认启用 leanback APK 内置的 X5（46914/46279 内核，兼容 API 19），请勿升级 TBS SDK 或 `x5.tbs.apk` 到新版（新版官方只支持 Android 6.0+）；解析失败会自动尝试最多 4 条线路，全部失败时弹「解析失败：…」。若解析页依赖现代 JS 仍失败，优先在配置里使用 type=1 JSON 解析接口，不依赖 WebView。
 10. **老电视用手机推送剧集包**：Android 5/9 以下电视若无法运行现代 JS 源，可在 Android 9+ 手机端的选集弹窗点「推送到电视」，把当前线路全部已解析直链一次性发到电视；电视端按标准剧集列表连续播放，不依赖 JS/WebView。剧集包上限 500 集 / 2 MB，直链时效以手机解析时刻为准。若配置内同时定义了 `push_agent` 隐藏站点（`api=csp_Push`），0023 起剧集包优先于该站点，不会再只显示 1 条假剧集。
 11. **手机版 AI 功能（0018）**：需用户自备 OpenAI 兼容或 Gemini 的 API Key 并联网，调用费用自理；Key 只保存在本机 `Prefers`，不会上传到本项目。AI 字幕/音轨翻译要求 Android 5.0+，OCR 要求 Android 7.0+，低版本点击会提示需要更高系统而不会崩溃；AI 字幕翻译与 AI 音轨翻译仅 EXO 播放器支持，OCR 截取的是片源画面帧，EXO/IJK 均可用；电视版不提供这些入口。AI 字幕翻译为整批 24 条送模型，可能对个别语气词/断句做合并改写，字幕时间轴不变；音轨翻译约 4 秒窗口 + 网络耗时，整体约 6 秒延迟，属于辅助理解而非精确实时字幕；OCR 由多模态模型直接识别并翻译，清晰硬字幕效果较好，花体/竖排/复杂背景/遮挡时可能漏字误识，且显示会滞后画面约 1–3 秒。
-12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、模块化爬虫运行时（Python/Chaquopy 要求 minSdk 21+，与 Android 4.4 冲突）均未移植；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。
+12. **未移植的影视功能**：mpv 引擎与 libass 字幕渲染（依赖 `lib-mpvplayer-release.aar` 与新版 media3，本版 media3 1.4.1 无法使用）、新版影视的可安装模块化爬虫运行时（Python/Node/NewPipe/mpv 等整代架构）未移植；0031 已在手机端单独接回老版 `:pyramid` Python 引擎（Chaquopy 3.8），0033 进一步在 Android 5.0+ 电视版 `leanbackPy` 接回同一引擎（4.4 电视版仍不含 Python）；现有 EXO/IJK + AI 字幕翻译/OCR 可作为替代方案。
 13. **推送剧集的局域网前提（0019）**：手机与电视必须在同一路由器/热点下且未开启 AP 隔离；电视端本应用需保持运行（服务在进入首页时启动、退出应用时停止，端口默认 9978，被占用时自动顺延）；UDP 广播发现依赖路由器转发局域网广播，若被拦截会自动回落到各网卡 /24 段 TCP 探测（最多 3 个子网、每地址 800ms 超时，约 2–4 秒）；部分 Android 16/17 系统需要授予本地网络权限（弹窗首次打开时会申请）。跨网段/AP 隔离环境请用「+」手动输入电视端 IP，若仍连不上即为网络本身不通。
 14. **IJK 降级与加固爬虫（0020）**：设备上 IJK 原生库不可用（常见于旧版 `libplayer.so` 残留）或加载失败时，应用自动降级为 EXO/系统播放器，不再崩溃，但部分仅 IJK 支持的场景不可用；重装应用或清除应用数据可清掉旧原生库残留，一般可恢复 IJK。经 `np.protect` 等工具加固的爬虫 jar 若在 Android 4.4 上初始化失败，应用会先换新类加载器重试一次并在提示/日志中说明，同时首页会自动临时切换到配置中其他已缓存站点（不写回配置，下次启动仍按原首页尝试）。
 15. **加固爬虫 dex 自动补丁（0021）**：Android 4.4 加载爬虫 jar 前会自动把 dex 中对 `SigningInfo`/`Base64$Decoder`/`Base64$Encoder`/`Path`/`ThreadLocalRandom` 的 `check-cast` 改为 `Object` 并生成同目录 `*.p21.jar` 副本（原 jar 不改动，Android 5.0+ 不做处理）；首次加载因需重写整个 jar 会多耗时约 1 秒到数秒，日志 `DexPatch` 会记录补丁处数。该方法只修复「类校验因缺失平台类型失败」这一类问题；若加固 jar 在 4.4 上仍有其它不兼容（例如实际执行到依赖 `java.util.function.*` 的方法），应用仍会按 0020 的逻辑重试并临时切换其他站点，并在日志/提示中给出原因。
@@ -1059,3 +1106,4 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 20. **默认配置与 EPG（0029）**：默认点播与直播地址均为本地 `file://tvbox/api.json`（`/sdcard/tvbox/api.json`），文件不存在时启动静默跳过、不弹错；若需恢复空白配置，在设置页点播/直播弹窗中清空地址保存即可（点播清空后回到未配置状态）。EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz` 仅对从未保存过 EPG 的用户生效，用户清空后保持为空。默认本地配置文件由用户自行维护，应用不内置、不下载。
 21. **X5 内核（0026 之后）**：release 包已不再内置 46 MB 的 `x5.tbs.apk`，应用内「下载 X5 内核」地址为本机服务 `/x5.tbs.apk`（优先 `/sdcard/TV/x5.tbs.apk`，其次 `/sdcard/Download/x5.tbs.apk`，否则读 assets——release 已排除，会 404）。因此未手动放置内核文件时电视版会回退系统 WebView；Android 4.4 系统 WebView 为 Chromium 33，对现代解析页兼容性有限。
 22. **推送剧集渐进式更新（0030）**：手机选中电视后先停止本机播放并保存进度，推送完成后**不会自动恢复**手机播放，需要用户手动重新播放；首包只解析当前集及其后 2 集，其余剧集在后台每 5 集一批解析并增量推送，任一增量包失败（电视端断连/切剧/`IGNORED`）会停止后台任务并提示已更新集数，已推送成功的部分仍可在电视端播放；剧集包上限仍为 500 集 / 2 MB（整包始终携带全部集名占位，集数极多时受 2 MB 限制）；手机端未解析集在电视端不可见，待后续增量包到达后才出现；电视端增量刷新仅在推送剧集播放页生效，若用户已退出该剧或切换到其他剧集则不打断当前页面；推送历史键自 0030 起追加剧名，旧历史靠 `vodName` 匹配恢复，若旧记录剧名与本次不一致则不会恢复进度；电视端建议与手机端同时更新到 0030：旧电视端没有 `episodes_info`（手机端按未播放过从第 0 集开始）也不识别 `mode=update`（增量包会被当作新剧集包保存并重新打开播放页，打断当前播放），因此渐进更新的「不打断播放」体验需电视端为 0030 版本。
+23. **手机版与电视完整解析版 Python 源（0031/0033）**：手机版与 0033 新增的 `leanbackPy` 电视版接回 `:pyramid`（Chaquopy Python 3.8），`minSdk` 为 21（Android 5.0+）；Android 4.4 设备无法安装这两版，但 4.4 电视版（`leanback`）继续保持 `minSdk 19` 且不含任何 Python 运行时，可照常在 4.4 电视上使用。含 Python 的 APK 体积增加约 11.8 MB（压缩后），引入 `libpython3.8.so` 等原生库与 `assets/chaquopy/`，可能被部分国产 ROM/杀毒引擎重新触发安装期「木马/病毒」误报（0025–0028 的消警措施仍保留，若出现告警请对照检查）；第三方 `.py` 源的可用性与依赖仍取决于源站和老版 pyramid 运行环境，若解析失败请改用 jar/JS 源。首次加载 `.py` 源需启动 Python 解释器，会有数秒初始化耗时；手机向 4.4 电视推送时仅发送解析出的直链与请求头，且 0032 会在推送前探测直链、依赖本机代理时自动换用可直连源，找不到则取消推送。

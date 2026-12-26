@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 30 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 33 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -66,6 +66,15 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      后台线程继续解析并以 mode=update 增量推送整包（带 sid 防旧任务覆盖，电视端不符返回 IGNORED）；
 #      电视端增量包静默刷新剧集列表并保留当前播放集，不重开页面；推送历史键追加剧名以区分不同剧集，
 #      同名集更新直链时保留播放进度；手机端 Toast 提示后台更新/完成/中断；
+# 0031 手机版接回 :pyramid（Chaquopy Python 3.8）运行 .py 源：仅 mobile flavor 的 minSdk 提到 21，
+#      leanback 仍保持 19 且不打包 py 引擎；pyquery 固定 1.4.3 以兼容 Chaquopy PyPI；
+#      PyLoader 反射所需的 pyramid/chaquopy 类加入 proguard 保留；
+#      手机端解析出的直链/请求头直接走 0030 推送链路发送到电视端，电视端无需 py 引擎；
+# 0032 推送剧集前直链探测与自动换源：推送前先解析代表集，若结果是本机 /proxy 代理地址或无法出直链，
+#      按配置顺序自动试探其他已配置源（搜索同名剧→详情→抽集验证直链），命中后改用该源剧集列表推送；
+#      所有候选源都拿不到直链时直接提示失败，绝不把本机代理地址发给电视；
+# 0033 电视端完整解析版：新增 leanbackPy flavor（复用 leanback UI，minSdk 21，独立包名 com.okp，
+#      内置 :pyramid 与 QuickJS），与手机端一样支持 Java/JS/Python 三种爬虫，4.4 兼容版 leanback 不变；
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -93,7 +102,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 移除冗余安装权限降低木马误报（0025）+ 移除内嵌 ELF 代理/嵌套 APK/shell chmod/DUMP 与定位权限（0026）
 #           + 独立 applicationId 避开官方包名黑名单（0027），0028 缩短为 com.ok
 #           + 默认本地点播/直播配置与默认 EPG（0029）
-#           + 推送剧集停播、电视状态查询续播与后台分批增量推送（0030）。
+#           + 推送剧集停播、电视状态查询续播与后台分批增量推送（0030）
+#           + 手机版接回 :pyramid Python 引擎（0031）
+#           + 推送前直链探测与自动换源（0032）
+#           + 电视端完整解析版 leanbackPy（0033）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -106,9 +118,9 @@ on:
   workflow_dispatch:
     inputs:
       modes:
-        description: '要构建的形态（逗号分隔：leanback,mobile）'
+        description: '要构建的形态（逗号分隔：leanback,leanbackPy,mobile）'
         required: true
-        default: 'leanback,mobile'
+        default: 'leanback,leanbackPy,mobile'
       abis:
         description: '要构建的 ABI（逗号分隔：armeabi_v7a,arm64_v8a,x86）'
         required: true
@@ -158,6 +170,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+
+      # 0031: Chaquopy 14 内置 pip 与 Python 3.13 不兼容，构建机固定 3.8（匹配 Android 端 Python 3.8）
+      - name: 设置构建机 Python 3.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
 
       # ---------- 1. 拉取 OK影视 上游并打补丁 ----------
       - name: 拉取 OK影视并应用 Android 4.4 补丁
@@ -241,9 +259,11 @@ jobs:
           done
 
           echo "=== 补丁应用完成，开始结构校验 ==="
-          for m in app catvod hook tvbus zlive quickjs thunder youtube jianpian forcetech ijkplayer pyramid; do
+          for m in app catvod hook tvbus zlive quickjs thunder youtube jianpian forcetech ijkplayer; do
             grep -q 'minSdk 19' "$m/build.gradle" || { echo "!! $m/build.gradle 的 minSdk 不是 19"; exit 1; }
           done
+          # 0031: pyramid 仅手机端使用，Chaquopy 14 要求 minSdk 21
+          grep -q 'minSdk 21' pyramid/build.gradle || { echo "!! pyramid/build.gradle 的 minSdk 不是 21"; exit 1; }
           if grep -R -E '(fillColor|strokeColor)="@|android:tint="@' app/src --include=*.xml; then
             echo "!! 仍存在引用颜色的 vector drawable，API 19 上可能显示为黑块"; exit 1
           fi
@@ -421,6 +441,21 @@ jobs:
           grep -q 'EPISODE_UPDATE' app/src/main/java/com/fongmi/android/tv/event/ServerEvent.java || { echo "!! 0030 ServerEvent 缺少 EPISODE_UPDATE"; exit 1; }
           grep -q 'onEpisodesUpdated' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0030 电视端缺少增量刷新"; exit 1; }
           grep -q 'push_episodes_background' app/src/main/res/values/strings.xml || { echo "!! 0030 缺少后台更新提示文案"; exit 1; }
+          # 0031: 手机版接回 pyramid Python 引擎
+          grep -q "include ':pyramid'" settings.gradle || { echo "!! 0031 settings.gradle 未 include :pyramid"; exit 1; }
+          grep -q 'minSdk 21' app/build.gradle || { echo "!! 0031 mobile flavor 未设置 minSdk 21"; exit 1; }
+          grep -q "mobileImplementation project(':pyramid')" app/build.gradle || { echo "!! 0031 手机端未依赖 :pyramid"; exit 1; }
+          grep -q 'pyquery==1.4.3' pyramid/build.gradle || { echo "!! 0031 pyquery 未固定兼容版本"; exit 1; }
+          grep -q 'com.undcover.freedom.pyramid.\*\*' app/proguard-rules.pro || { echo "!! 0031 proguard 未保留 pyramid 反射类"; exit 1; }
+          # 0032: 推送前直链探测与自动换源
+          grep -q 'resolvePushSource' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0032 SiteViewModel 缺少直链换源探测"; exit 1; }
+          grep -q 'isDirectPushUrl' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0032 SiteViewModel 缺少本机代理地址识别"; exit 1; }
+          grep -q 'push_episodes_proxy_fail' app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0032 手机端缺少无直链源失败提示"; exit 1; }
+          # 0033: 电视端完整解析版 leanbackPy（复用 leanback 源集 + pyramid）
+          grep -q 'leanbackPy {' app/build.gradle || { echo "!! 0033 app/build.gradle 未定义 leanbackPy flavor"; exit 1; }
+          grep -q 'manifest.srcFile .src/leanback/AndroidManifest.xml.' app/build.gradle || { echo "!! 0033 leanbackPy 未复用电视端清单"; exit 1; }
+          grep -q "leanbackPyImplementation project(':pyramid')" app/build.gradle || { echo "!! 0033 电视端完整解析版未依赖 :pyramid"; exit 1; }
+          grep -q 'applicationId "com.okp"' app/build.gradle || { echo "!! 0033 leanbackPy 未设置独立包名 com.okp"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -583,8 +618,9 @@ jobs:
           for MODE in "${MODES[@]}"; do
             MODE="$(echo "$MODE" | tr -d '[:space:]')"
             case "$MODE" in
-              leanback) MODE_CAP="Leanback" ;;
-              mobile)   MODE_CAP="Mobile" ;;
+              leanback)                 MODE_CAP="Leanback" ;;
+              leanbackpy|leanbackPy)    MODE="leanbackPy"; MODE_CAP="LeanbackPy" ;;
+              mobile)                   MODE_CAP="Mobile" ;;
               *) echo "!! 未知 mode=$MODE"; exit 1 ;;
             esac
             for ABI in "${ABIS[@]}"; do
@@ -609,7 +645,11 @@ jobs:
 
           for MODE in "${MODES[@]}"; do
             MODE="$(echo "$MODE" | tr -d '[:space:]')"
-            case "$MODE" in leanback) MODE_CAP="Leanback" ;; mobile) MODE_CAP="Mobile" ;; esac
+            case "$MODE" in
+              leanback)              MODE_CAP="Leanback" ;;
+              leanbackpy|leanbackPy) MODE="leanbackPy"; MODE_CAP="LeanbackPy" ;;
+              mobile)                MODE_CAP="Mobile" ;;
+            esac
             for ABI in "${ABIS[@]}"; do
               ABI="$(echo "$ABI" | tr -d '[:space:]')"
               case "$ABI" in
@@ -629,8 +669,13 @@ jobs:
               AAPT2="$ANDROID_SDK_ROOT/build-tools/${BUILD_TOOLS_VERSION}/aapt2"
               BADGING="$("$AAPT2" dump badging "$OUT")"
               echo "$BADGING" | head -2
-              echo "$BADGING" | grep -q "minSdkVersion:'19'" || { echo "!! $NAME 的 minSdkVersion 不是 19"; exit 1; }
-              echo "$BADGING" | grep -q "package: name='com.ok'" || { echo "!! $NAME 包名不是 com.ok（0028）"; exit 1; }
+              # 0031/0033: mobile 与 leanbackPy 内置 Chaquopy/pyramid（minSdk 21），leanback 维持 Android 4.4（minSdk 19）
+              EXPECT_MIN_SDK="19"
+              if [ "$MODE" = "mobile" ] || [ "$MODE" = "leanbackPy" ]; then EXPECT_MIN_SDK="21"; fi
+              echo "$BADGING" | grep -q "minSdkVersion:'${EXPECT_MIN_SDK}'" || { echo "!! $NAME 的 minSdkVersion 不是 ${EXPECT_MIN_SDK}"; exit 1; }
+              EXPECT_PKG="com.ok"
+              [ "$MODE" = "leanbackPy" ] && EXPECT_PKG="com.okp"
+              echo "$BADGING" | grep -q "package: name='${EXPECT_PKG}'" || { echo "!! $NAME 包名不是 ${EXPECT_PKG}（0028/0033）"; exit 1; }
               echo "$BADGING" | grep -q "versionName='2.5.8'" || { echo "!! $NAME versionName 不是 2.5.8"; exit 1; }
 
               if [ "$TYPE_DIR" = "release" ]; then
@@ -812,7 +857,10 @@ jobs:
           - 0028：包名进一步缩短为 `com.ok`（仍仅改 `applicationId`，authority/广播全部自动跟随），实测新包安装已不再提示木马；注意与旧包名均不同，安装前请先卸载旧版；外部 `TVBoxOSC/tvbox` 配置目录与 `/sdcard/oktv/oktv-debug.log` 不受影响，但应用内部收藏/历史等本地数据库不会迁移
           - 0029：设置页默认地址——本地点播/直播默认 `file://tvbox/api.json`（即 `/sdcard/tvbox/api.json`，同一份 TVBox 配置同时提供点播与直播），EPG 默认 `https://epg.zsdc.eu.org/t.xml.gz`；默认本地配置不存在时静默跳过，不弹「配置获取失败」
           - 0030：推送剧集渐进式更新——手机选中电视后先停止本机播放并保存进度；先查询电视端该剧最后播放的集数/进度，首包只解析当前集及其后 2 集立即推送（电视端先可看先播），其余后段/前段每 5 集一批在后台解析并增量推送到电视端，电视端静默刷新剧集列表且不打断当前播放；同一部剧多次推送按剧名恢复历史进度，不同剧集历史互不干扰
-          - 本仓库 `patches/kitkat/0001…0030` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0031：手机版接回 `:pyramid`（Chaquopy Python 3.8）运行 `.py` 源；仅 mobile flavor 的 `minSdk` 提到 21，leanback 保持 19 且不含 py 引擎；手机端解析出的直链与请求头直接经 0030 剧集包推送到电视端，电视端无需 py 引擎
+          - 0032：推送剧集前直链探测与自动换源——先解析代表集，若为 `proxy://` / 本机 `/proxy?` 等依赖本地代理的地址，按配置顺序自动试探其他已配置源（搜索同名剧 → 详情 → 抽集验证直链），命中后改用该源的剧集列表推送并提示已换源；所有候选源都拿不到直链则直接取消并提示失败，绝不把本机代理地址发给电视
+          - 0033：电视端完整解析版 `leanbackPy`——复用电视端界面与 `:pyramid`，与手机端同样支持 Java jar / QuickJS / Python 三种爬虫，`minSdk 21`、独立包名 `com.okp`，可与 Android 4.4 兼容版（leanback，`com.ok`，`minSdk 19`）并存安装；4.4 版能力不变
+          - 本仓库 `patches/kitkat/0001…0033` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

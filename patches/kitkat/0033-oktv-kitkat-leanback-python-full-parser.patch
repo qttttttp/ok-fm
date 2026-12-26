@@ -1,0 +1,65 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 7b1d10a..9338249 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -43,6 +43,13 @@ android {
+             // 0031: Chaquopy 14 要求 minSdk 21，仅手机端内置 py 引擎；电视端维持 19
+             minSdk 21
+         }
++        // 0033: 电视端完整解析版（复用 leanback UI，内置 :pyramid Java/JS/Python 三种爬虫），
++        //       与 Android 4.4 兼容的 leanback 版并存；Chaquopy 要求 minSdk 21，独立短包名避免覆盖安装
++        leanbackPy {
++            dimension "mode"
++            minSdk 21
++            applicationId "com.okp"
++        }
+         // 0007: 合并上游 java/python 两个 api flavor 为单一通用包 universal。
+         // 2.5.8 已移除 Chaquopy/pyramid Python 引擎（pyramid 未 include、app 未依赖），
+         // 原 java 与 python 两个 flavor 源码/依赖完全一致；且 Chaquopy 要求 minSdk 21，
+@@ -64,6 +71,15 @@ android {
+         }
+     }
+ 
++    // 0033: leanbackPy 复用电视端界面与清单，并叠加 :pyramid Python 引擎（源码仅维护一份）
++    sourceSets {
++        leanbackPy {
++            manifest.srcFile 'src/leanback/AndroidManifest.xml'
++            java.srcDir 'src/leanback/java'
++            res.srcDir 'src/leanback/res'
++        }
++    }
++
+     buildFeatures {
+         buildConfig true
+         viewBinding true
+@@ -140,8 +156,10 @@ dependencies {
+     implementation project(':jianpian')
+     implementation project(':forcetech')
+     implementation project(':ijkplayer')
+-    // 0031: 仅手机端接回 :pyramid（Chaquopy Python 3.8 运行时），电视端不引入
++    // 0031: 手机端接回 :pyramid（Chaquopy Python 3.8 运行时）；
++    // 0033: 电视端完整解析版 leanbackPy 同样内置，4.4 兼容版 leanback 仍不引入
+     mobileImplementation project(':pyramid')
++    leanbackPyImplementation project(':pyramid')
+     implementation 'androidx.media3:media3-datasource-okhttp:' + media3Version
+     implementation 'androidx.media3:media3-datasource-rtmp:' + media3Version
+     implementation 'androidx.media3:media3-exoplayer:' + media3Version
+@@ -183,12 +201,18 @@ dependencies {
+     implementation(ext: 'aar', name: 'dlna-core-release', group: 'fongmi', version: 'release')
+     implementation(ext: 'aar', name: 'dlna-dmc-release', group: 'fongmi', version: 'release')
+     implementation(ext: 'aar', name: 'dlna-dmr-release', group: 'fongmi', version: 'release')
++    // 0033: leanbackPy 复用电视端 UI，需同步引入 leanback 专属依赖
+     leanbackImplementation('androidx.leanback:leanback:1.2.0-alpha04') {
+         // 0006: 使用 app/src/leanback/java/androidx/leanback/widget 下的 leanback-grid 源码副本（修复触摸滑动回弹）
+         exclude group: 'androidx.leanback', module: 'leanback-grid'
+     }
++    leanbackPyImplementation('androidx.leanback:leanback:1.2.0-alpha04') {
++        exclude group: 'androidx.leanback', module: 'leanback-grid'
++    }
+     leanbackImplementation 'com.github.hedzr:android-file-chooser:v1.2.0-final'
++    leanbackPyImplementation 'com.github.hedzr:android-file-chooser:v1.2.0-final'
+     leanbackImplementation 'com.github.JessYanCoding:AndroidAutoSize:1.2.1'
++    leanbackPyImplementation 'com.github.JessYanCoding:AndroidAutoSize:1.2.1'
+     mobileImplementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+     mobileImplementation 'com.google.android.flexbox:flexbox:3.0.0'
+     mobileImplementation('com.journeyapps:zxing-android-embedded:4.3.0') { transitive = false }

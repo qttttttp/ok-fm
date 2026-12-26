@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 二十二个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 三十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -39,8 +39,22 @@
 | `0020-oktv-kitkat-ijk-crash-crawler-fallback.patch` | 7（均为修改） | 播放器崩溃兜底与爬虫加载回退：`IjkMediaPlayer`/`IjkVideoView`/`IjkLibLoader` 保护所有关键 native 调用，IJK 不可用时回退系统播放器；`Players` 选择 IJK 但不可用时自动改用 EXO 并提示；`JarLoader` 加载失败清理旧加载器后用新 `DexClassLoader` 重试一次、记录 init 失败与加固壳兼容性提示；`SiteViewModel`/`VodConfig` 首页站点失败时自动尝试其他已缓存站点并临时切换首页（不写回配置） |
 | `0021-oktv-kitkat-dex-compat-patch.patch` | 2（新增 1、修改 1） | Android 4.4 加固爬虫 dex 兼容自动补丁：新增 `DexCompatPatcher`，`JarLoader` 在 `DexClassLoader` 加载前调用——扫描 jar 内 `classes*.dex`，把对 API 19 缺失平台类（`android.content.pm.SigningInfo`、`java.util.Base64$Decoder/$Encoder`、`java.nio.file.Path`、`java.util.concurrent.ThreadLocalRandom`）的 `check-cast` 类型索引改写为 `java.lang.Object` 并重算 dex 的 SHA-1/Adler32，生成 `*.p21.jar` 副本加载（原 jar 不动，API≥21 跳过），修复 `csp_Yidong4K` 等加固站点在 4.4 上的 `init` NPE |
 | `0022-oktv-kitkat-empty-play-url-guard.patch` | 2（均为修改） | 空播放地址防御与可读错误提示：`Url.replace(String)` 在 `values` 为空/位置越界时不再抛 `IndexOutOfBoundsException`；`SiteViewModel.fetchPlayer` 对爬虫/解析接口返回空 `url` 且无 `msg` 的结果写入可读提示（避免只显示「错误代码：-1」），保留自动切换下一条线路逻辑 |
+| `0023-oktv-kitkat-episode-pack-priority.patch` | 1（修改） | 推送剧集包优先于配置内 `csp_Push` 站点，修复电视端只显示 1 条假剧集 |
+| `0024-oktv-kitkat-mobile-diagnostics-and-scan-guard.patch` | 5（修改） | 空配置 NPE、空地址日志补 site key、扫描取消与 UDP 快路径、推送并发锁 |
+| `0025-oktv-kitkat-drop-install-permission.patch` | 1（修改） | 移除 `REQUEST_INSTALL_PACKAGES` 权限，降低安装期误报 |
+| `0026-oktv-kitkat-remove-trojan-signals.patch` | 5（修改/删除） | 移除内嵌 ELF 代理 `go_proxy_video`、嵌套 `x5.tbs.apk`、`chmod 777`、DUMP receiver 与定位权限 |
+| `0027-oktv-kitkat-independent-appid.patch` | 2（修改） | 独立 `applicationId` `com.oktv.kitkat` 并随动 QuickJS Provider authority |
+| `0028-oktv-kitkat-shorten-appid.patch` | 1（修改） | `applicationId` 缩短为 `com.ok` |
+| `0029-oktv-kitkat-default-config-and-epg.patch` | 4（修改） | 默认本地点播/直播 `file://tvbox/api.json` 与默认 EPG `https://epg.zsdc.eu.org/t.xml.gz` |
+| `0030-oktv-kitkat-push-progressive.patch` | 10（新增 1） | 推送剧集停播、电视端状态查询续播与后台分批增量推送，电视端静默刷新 |
+| `0031-oktv-kitkat-mobile-python-pyramid.patch` | 4（修改） | 手机版接回 `:pyramid`（Chaquopy Python 3.8，mobile `minSdk 21`） |
+| `0032-oktv-kitkat-push-direct-source-switch.patch` | 4（修改） | 推送剧集前直链探测与自动换源 |
+| `0033-oktv-kitkat-leanback-python-full-parser.patch` | 1（修改） | 电视端完整解析版 `leanbackPy`（`minSdk 21`、包名 `com.okp`） |
+| `0035-oktv-kitkat-local-jar-direct-load.patch` | 3（修改） | 本地 jar 直接加载、远程失败回退已校验缓存、全局 spider 预载失败不再拖垮配置解析、dex 兼容副本改写到内部 `cache/jar` |
+| `0036-oktv-kitkat-signgate-compat.patch` | 2（新增 1、修改 1） | Android 4.4 加固 jar `SignGate` 兼容：应用类加载器提供同名替代类（`catvod`）并 proguard 保留 |
 
-二十二个补丁按 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0016 → 0017 → 0018 → 0019 → 0020 → 0021 → 0022 顺序应用到上游提交即得到当前可构建版本（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+
+三十五个补丁按 0001 → 0002 → … → 0036 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036 见下文第三十七、三十八节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -965,7 +979,45 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十七、验证记录（本机实测，2026-12-23 / 24 / 25 / 26）
+## 三十七、0035：本地 jar 直接加载与容错（3 个文件，修改）
+
+**背景（4.4 现网日志）**：用户配置的点播 `spider` 为相对路径 `./jar/spider.jar`，经 `Decoder.fix` 改写为 `http://<本机IP>:9978/file/jar/spider.jar` 后仍走“本机 HTTP 自下载”，而缓存配置里旧的本机 IP 已失效，导致 jar 下载失败、加固站点全部无法加载；同时 `VodConfig.parseConfig` 里全局 spider 预载异常会让整份配置解析失败。
+
+**改动**：
+- `JarLoader`（`app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java`）：
+  - 新增 `localFile()`：`./jar/...`（被改写成 `http://<IP>:9978/file/...` 的本机地址）、`file://`、`/sdcard/...` 直接映射为 `/sdcard` 下的真实文件交给 `DexClassLoader`，不再走本机 HTTP 自下载；
+  - 远程 jar 下载失败时回退到已校验的缓存 jar（日志 `reuse cached jar`），并把接口 `message` 摘要进日志；`parseJar` 消除未匹配协议时的自递归；
+- `VodConfig.parseConfig`：全局 spider 预载用 try/catch 包裹，失败只记录（`spider preload failed, continue`），配置继续解析、站点照常列出；
+- `DexCompatPatcher`：0021 的 dex 补丁副本改写到应用内部 `Path.jar()`（`cache/jar/dex-<md5>.p21.jar`），本地 jar 同样可补丁且不污染用户目录。
+
+**实测（用户 `oktv-debug-2.log` / `oktv-debug-3.log`）**：0035 生效——`local jar key=... file=/storage/emulated/0/tvbox/jar/spider.jar size=4780302`，`load dexFile=dex-5df796fa1f79dee4f8aa38879038c1f4.p21.jar patched=true`；`parseConfig ok home=cy_douban_search sites=93`。剩余失败点见下一节 0036。
+
+---
+
+## 三十八、0036：Android 4.4 加固 jar `SignGate` 兼容（2 个文件，新增 1 + 修改 1）
+
+**现象（`oktv-debug-3.log`）**：`JarDiag` 捕获堆栈：
+
+```
+java.lang.ClassNotFoundException: com.github.catvod.spider.SignGate
+  Caused by: java.lang.NoClassDefFoundError
+    Caused by: java.lang.VerifyError: com/github/catvod/spider/SignGate   (DexFile.defineClassNative)
+E/JarDiag: SignGate load(noInit) failed
+E/JarDiag: np lookup SignGate.boot -> null
+```
+
+加固爬虫 jar（`np.protect`）里 `com.github.catvod.spider.SignGate` 在 Android 4.4 的 Dalvik 校验器上被直接拒绝（`VerifyError`），`DexClassLoader` 在 `defineClassNative` 阶段就失败。`np.protect` 的 256 个保护类通过 `Class.forName`/`getDeclaredMethod` 反射分发，其中 46 个 key 指向 `SignGate` 成员：57 个加固站点的 `init` 通过 key `29948` 调 `SignGate.boot(Context)`，286 个 `$raw` 方法通过 key `88391` 调 `SignGate.blocked()`；反射查找返回 null 后在 `Method.invoke` 处抛 NPE，57 个加固站点 `init` 全部失败。静态核对（`sg_refcheck.py`，按 `android-19/android.jar` 解析引用）显示 jar 内 `SignGate` 对 API 19 与 dex 内成员的引用都能解析，问题在于 Dalvik 更严格的校验。
+
+**改动**：
+- 新增 `catvod/src/main/java/com/github/catvod/spider/SignGate.java`：在应用自身类加载器（`catvod` 模块，`minSdk 19`）提供**同名同包**的替代类，public API 与原类一致（`boot`/`blocked`/`allow`/`verify`/`apply`/`certSha256`/`cacheFile`/`bootedInProcess`/`markBootedInProcess`/`fetchRemote`/`get`/`hex`/`kick`/`loadCache`/`norm`/`pkgOf`/`refreshAsync`/`same`/`saveCache`/`toast`/`toastLater`/`toastUpdate`/`unwrap` 及静态字段）。行为为“放行”：`blocked()` 返回 `false`，`allow()/verify()` 返回 `true`，不联网拉公告/更新、不弹 Toast；`certSha256` 真实用 `PackageManager.GET_SIGNATURES` + SHA-256 计算。
+- `app/proguard-rules.pro`：`-keep class com.github.catvod.spider.SignGate { *; }`，保证 R8 不重命名/裁剪。
+- **为什么生效**：`JarLoader` 用 `new DexClassLoader(..., App.get().getClassLoader())` 加载 jar，`DexClassLoader` 继承 `ClassLoader.loadClass`，加载任何类时**先委托父加载器**（应用 `PathClassLoader`）；父加载器命中 `catvod` 里的替代类后就不再加载加固 dex 中的原 `SignGate`，加固 dex 里对 `SignGate` 的引用和 `np.protect` 的反射查找都解析到这份实现，从而绕过 `VerifyError`。
+
+**未改动**：0021 的 `DexCompatPatcher`（对 `check-cast` 指向的 5 个缺失平台类做改写）保留；加固 jar 内其它类正常加载。替代类对三端 flavor 与所有 Android 版本一致生效。
+
+---
+
+## 三十九、验证记录（本机实测，2026-12-23 / 24 / 25 / 26）
 
 构建环境：JDK 17（Temurin 17.0.21.1+2）、Gradle 8.8、Android SDK Platform 35 / Build-Tools 35.0.0、AGP 8.5.0。
 
@@ -1094,6 +1146,9 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 | 0033 补丁对 0032 快照 `git apply --check` | `_ok/patchgen8` 生成，65 行、1 个 `diff --git`（`app/build.gradle`）；反向 `git apply --check` 通过（0 reject） |
 | 0033 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackPyUniversalArmeabi_v7aRelease` 首次因缺少 leanback 专属依赖失败（找不到 `androidx.leanback.widget.Presenter`），补齐 3 项 `leanbackPyImplementation` 后 BUILD SUCCESSFUL（3m5s，0 error）；aapt2 badging：4.4 电视版 `com.ok` `minSdk 19` 30,584,399 B（0 项 chaquopy）、手机版 `com.ok` `minSdk 21` 42,495,890 B、`leanbackPy` `com.okp` `minSdk 21` 42,449,432 B（含 `libpython3.8.so`、`libquickjs-android-wrapper.so` 与 `assets/chaquopy/`）；0032/0033 结构校验项全通过 |
 | 0034 工作流 CI 修复 | `actions/python-versions` 清单核对：3.8 系列（最高 3.8.18）Linux 仅 20.04/22.04/24.04，无 26.04（与 build_log_49 报错一致）；改后工作流 YAML 解析通过（jobs: build/backup/release，`build.runs-on = ubuntu-24.04`），提取构建步骤脚本 `bash -n` 通过；`MODE_INPUT` 兜底为 `leanback,leanbackPy,mobile` |
+| 0035 补丁与三端打包（`verify16`） | `0035-oktv-kitkat-local-jar-direct-load.patch` 278 行、3 文件；三端 `assemble*Release -x lint` BUILD SUCCESSFUL；APK 因本地无签名配置曾为未签名，已用 `test-ci.jks` zipalign+apksigner 重签（v1+v2 通过）；现网 `oktv-debug-2.log` 显示本地 jar 直接加载与 `p21` 补丁生效 |
+| 0036 补丁对 0035 快照 `git apply --check` | `_ok/patchgen8` 提交 `1c718e0` 生成，204 行、2 个 `diff --git`（`app/proguard-rules.pro` + 新增 `catvod/.../SignGate.java` 185 行）；在 0035 工作树正向 `git apply --check` 通过（0 reject），应用后两文件与 patchgen8 一致（忽略 CRLF） |
+| 0036 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackUniversalArmeabi_v7aRelease`（6m43s）、`:app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackPyUniversalArmeabi_v7aRelease`（6m18s，`-PchaquopyBuildPython` 指 `_ok/toolchain/py38/python.exe`）均 BUILD SUCCESSFUL；产物 `leanback` 30,748,898 B / `mobile` 42,635,468 B / `leanbackPy` 42,588,398 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；三包 `classes.dex` 均含 `Lcom/github/catvod/spider/SignGate;`，`dexdump` 显示该替代类的静态字段与 25 个方法（含 `boot`/`blocked`/`allow`/`verify`/`certSha256` 等）；`ok_tv_kitkat/deliver/` 三端已替换并更新 `SHA256SUMS.txt`（`99c2a068…` / `b7089ba0…` / `efb958ff…`） |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
 
 > 说明：本机没有 Android 4.4 真机/模拟器，以上为编译期、产物结构与静态 API 检查；未做真机冷启动/播放实测。
@@ -1102,7 +1157,7 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 
 ---
 
-## 三十五、Android 4.4 上的已知边界
+## 四十、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1127,3 +1182,4 @@ UDP 快路径不改变路由器屏蔽广播时的兜底能力（UDP 无结果时
 21. **X5 内核（0026 之后）**：release 包已不再内置 46 MB 的 `x5.tbs.apk`，应用内「下载 X5 内核」地址为本机服务 `/x5.tbs.apk`（优先 `/sdcard/TV/x5.tbs.apk`，其次 `/sdcard/Download/x5.tbs.apk`，否则读 assets——release 已排除，会 404）。因此未手动放置内核文件时电视版会回退系统 WebView；Android 4.4 系统 WebView 为 Chromium 33，对现代解析页兼容性有限。
 22. **推送剧集渐进式更新（0030）**：手机选中电视后先停止本机播放并保存进度，推送完成后**不会自动恢复**手机播放，需要用户手动重新播放；首包只解析当前集及其后 2 集，其余剧集在后台每 5 集一批解析并增量推送，任一增量包失败（电视端断连/切剧/`IGNORED`）会停止后台任务并提示已更新集数，已推送成功的部分仍可在电视端播放；剧集包上限仍为 500 集 / 2 MB（整包始终携带全部集名占位，集数极多时受 2 MB 限制）；手机端未解析集在电视端不可见，待后续增量包到达后才出现；电视端增量刷新仅在推送剧集播放页生效，若用户已退出该剧或切换到其他剧集则不打断当前页面；推送历史键自 0030 起追加剧名，旧历史靠 `vodName` 匹配恢复，若旧记录剧名与本次不一致则不会恢复进度；电视端建议与手机端同时更新到 0030：旧电视端没有 `episodes_info`（手机端按未播放过从第 0 集开始）也不识别 `mode=update`（增量包会被当作新剧集包保存并重新打开播放页，打断当前播放），因此渐进更新的「不打断播放」体验需电视端为 0030 版本。
 23. **手机版与电视完整解析版 Python 源（0031/0033）**：手机版与 0033 新增的 `leanbackPy` 电视版接回 `:pyramid`（Chaquopy Python 3.8），`minSdk` 为 21（Android 5.0+）；Android 4.4 设备无法安装这两版，但 4.4 电视版（`leanback`）继续保持 `minSdk 19` 且不含任何 Python 运行时，可照常在 4.4 电视上使用。含 Python 的 APK 体积增加约 11.8 MB（压缩后），引入 `libpython3.8.so` 等原生库与 `assets/chaquopy/`，可能被部分国产 ROM/杀毒引擎重新触发安装期「木马/病毒」误报（0025–0028 的消警措施仍保留，若出现告警请对照检查）；第三方 `.py` 源的可用性与依赖仍取决于源站和老版 pyramid 运行环境，若解析失败请改用 jar/JS 源。首次加载 `.py` 源需启动 Python 解释器，会有数秒初始化耗时；手机向 4.4 电视推送时仅发送解析出的直链与请求头，且 0032 会在推送前探测直链、依赖本机代理时自动换用可直连源，找不到则取消推送。
+24. **加固 jar 的 `SignGate`（0036）**：部分加固爬虫 jar（`np.protect`）内置的 `com.github.catvod.spider.SignGate` 在 Android 4.4（Dalvik）上被校验器拒绝（`VerifyError`），0036 由应用自身（`catvod` 模块）提供同名同包替代类，行为为“放行”——不联网拉取公告/更新、不弹提示、不阻断站点，因此加固 jar 原本自带的启动公告、版本提示、签名校验门在 4.4 版上**不会出现**（属预期取舍）；由于替代类位于应用自身类加载器且类加载父优先，该行为对**所有 Android 版本、三端 flavor 一致生效**（Android 5.0+ 同样不会再加载 jar 内原 `SignGate`，也不会出现其公告/更新提示）；若后续换成其它加固方案或其它门禁类名（不叫 `SignGate`），需另加对应替代类，届时仍会退回 0020 的重试/提示与首页临时回退逻辑。

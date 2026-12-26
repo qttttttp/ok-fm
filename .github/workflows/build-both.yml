@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 34 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 35 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -83,6 +83,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      也不受缓存配置里旧本机 IP 影响；远程 jar 失效时回退到已校验的缓存 jar 并把接口报错摘要进日志；
 #      全局 spider 预载失败不再让整份配置解析失败（站点照常列出，选中时报可读错误）；
 #      Dex 兼容补丁副本改写到内部 cache/jar，本地 jar 也能在 Android 4.4 上补丁；
+# 0036 Android 4.4 加固 jar 的 SignGate 兼容：加固 dex 里的 com.github.catvod.spider.SignGate
+#      在 Dalvik 上被校验器拒绝（VerifyError），np.protect 反射查找返回 null 导致加固站点 init 全部 NPE；
+#      应用自身（catvod 模块）提供同名同包替代类并 proguard 保留，DexClassLoader 先委托父加载器命中替代类，
+#      行为放行（blocked=false/allow=true），不联网公告、不弹提示、不阻断站点；
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -113,7 +117,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 推送剧集停播、电视状态查询续播与后台分批增量推送（0030）
 #           + 手机版接回 :pyramid Python 引擎（0031）
 #           + 推送前直链探测与自动换源（0032）
-#           + 电视端完整解析版 leanbackPy（0033）。
+#           + 电视端完整解析版 leanbackPy（0033）
+#           + 本地 jar 直接加载与容错（0035）+ 加固 jar SignGate 兼容（0036）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -474,6 +479,11 @@ jobs:
           grep -q 'reuse cached jar' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0035 JarLoader 缺少下载失败缓存回退"; exit 1; }
           grep -q 'spider preload failed, continue' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0035 VodConfig 未容错全局 spider 预载失败"; exit 1; }
           grep -q 'dex-' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0035 DexCompatPatcher 补丁副本未改到内部缓存"; exit 1; }
+          # 0036: Android 4.4 加固 jar 的 SignGate 兼容（应用类加载器提供同名替代类并保留）
+          grep -q 'com.github.catvod.spider.SignGate' app/proguard-rules.pro || { echo "!! 0036 proguard 未保留 SignGate 替代类"; exit 1; }
+          test -f catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 catvod 缺少 SignGate 替代类"; exit 1; }
+          grep -q 'public static boolean blocked()' catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 SignGate 替代类缺少 blocked 放行实现"; exit 1; }
+          grep -q 'public static void boot(Context' catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 SignGate 替代类缺少 boot 入口"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -885,7 +895,8 @@ jobs:
           - 0032：推送剧集前直链探测与自动换源——先解析代表集，若为 `proxy://` / 本机 `/proxy?` 等依赖本地代理的地址，按配置顺序自动试探其他已配置源（搜索同名剧 → 详情 → 抽集验证直链），命中后改用该源的剧集列表推送并提示已换源；所有候选源都拿不到直链则直接取消并提示失败，绝不把本机代理地址发给电视
           - 0033：电视端完整解析版 `leanbackPy`——复用电视端界面与 `:pyramid`，与手机端同样支持 Java jar / QuickJS / Python 三种爬虫，`minSdk 21`、独立包名 `com.okp`，可与 Android 4.4 兼容版（leanback，`com.ok`，`minSdk 19`）并存安装；4.4 版能力不变
           - 0035：本地 jar 直接加载与容错——本地配置 `spider` 为相对路径（如 `./jar/spider.jar`，经 Decoder 改写为 `http://<本机IP>:9978/file/...`）或 `file://` / `/sdcard/...` 时直接读取 `/sdcard` 文件交给 DexClassLoader，不再走本机 HTTP 自下载，也不受缓存配置中旧本机 IP 影响；远程 jar 失效（如 gitlink 仓库无权限返回 JSON）时回退到已校验的缓存 jar，并把接口 `message` 摘要进日志；全局 spider 预载失败不再让整份配置解析失败（站点照常列出，选中时提示具体原因）；Android 4.4 的 dex 兼容补丁副本改为写到应用内部 `cache/jar`，本地 jar 同样可补丁且不污染用户目录
-          - 本仓库 `patches/kitkat/0001…0035` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0036：Android 4.4 加固 jar `SignGate` 兼容——部分加固爬虫 jar（如 np.protect）里的 `com.github.catvod.spider.SignGate` 在 Android 4.4 的 Dalvik 上被校验器拒绝（`VerifyError`），导致 `np.protect` 反射查找返回 null、加固站点 `init` 抛 NPE；改由应用自身（catvod 模块）提供同名同包替代类并在 proguard 中保留，DexClassLoader 按父优先委托先加载替代类，行为保持放行（不联网公告/更新、不弹提示、不阻断站点）
+          - 本仓库 `patches/kitkat/0001…0036` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

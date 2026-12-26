@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 33 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 34 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -78,6 +78,11 @@ name: Build OK影视 Android 4.4 (KitKat)
 # 0034 CI 修复（仅工作流）：build job 固定 ubuntu-24.04 以保留构建机 Python 3.8（ubuntu-latest 已切到
 #      Ubuntu 26.04，setup-python 无 3.8 包会直接失败）；构建时显式传 -PchaquopyBuildPython 并校验版本；
 #      push 触发的默认构建形态补齐为 leanback,leanbackPy,mobile 三端；
+# 0035 本地 jar 直接加载与容错：本地配置里的相对 jar（如 "./jar/spider.jar"，经 Decoder.fix 改写为
+#      http://<本机IP>:9978/file/...）或 file:// 路径直接映射到 /sdcard 文件加载，不再走本机 HTTP 自下载、
+#      也不受缓存配置里旧本机 IP 影响；远程 jar 失效时回退到已校验的缓存 jar 并把接口报错摘要进日志；
+#      全局 spider 预载失败不再让整份配置解析失败（站点照常列出，选中时报可读错误）；
+#      Dex 兼容补丁副本改写到内部 cache/jar，本地 jar 也能在 Android 4.4 上补丁；
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -464,6 +469,11 @@ jobs:
           grep -q 'manifest.srcFile .src/leanback/AndroidManifest.xml.' app/build.gradle || { echo "!! 0033 leanbackPy 未复用电视端清单"; exit 1; }
           grep -q "leanbackPyImplementation project(':pyramid')" app/build.gradle || { echo "!! 0033 电视端完整解析版未依赖 :pyramid"; exit 1; }
           grep -q 'applicationId "com.okp"' app/build.gradle || { echo "!! 0033 leanbackPy 未设置独立包名 com.okp"; exit 1; }
+          # 0035: 本地 jar 直接加载（相对路径/file:// / 本机 9978 /file/ 地址映射回 /sdcard）、远程失败回退缓存、配置解析不被 spider 预载拖垮
+          grep -q 'localFile' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0035 JarLoader 缺少本地 jar 映射"; exit 1; }
+          grep -q 'reuse cached jar' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0035 JarLoader 缺少下载失败缓存回退"; exit 1; }
+          grep -q 'spider preload failed, continue' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0035 VodConfig 未容错全局 spider 预载失败"; exit 1; }
+          grep -q 'dex-' app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java || { echo "!! 0035 DexCompatPatcher 补丁副本未改到内部缓存"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -859,8 +869,8 @@ jobs:
 
           ### 产物说明
           - 文件名：`<mode>-universal-<abi>.apk`
-            - `mode`：`leanback`（电视/盒子） / `mobile`（手机）
-            - `universal`：单一通用包，支持 Java jar 爬虫与 JS 爬虫（上游 2.5.8 不含 Chaquopy Python 引擎，`.py` 站点需 Python 引擎，本版不支持）
+            - `mode`：`leanback`（Android 4.4 电视/盒子，`com.ok`，`minSdk 19`） / `leanbackPy`（Android 5.0+ 电视完整解析版，`com.okp`，`minSdk 21`） / `mobile`（手机，`com.ok`，`minSdk 21`）
+            - `universal`：单一通用包；`mobile` 与 `leanbackPy` 支持 Java jar / JS / Python（`.py`）三种爬虫（内置 QuickJS 与 Chaquopy Python 3.8），`leanback` 支持 Java jar / JS 且保持 Android 4.4 兼容
             - `abi`：`armeabi_v7a`（Android 4.4 设备通常选这个） / `arm64_v8a`
           - `SHA256SUMS.txt`：所有 APK 的 SHA-256
           - 签名：配置仓库 Secrets（KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEYSTORE_ALIAS / KEYSTORE_KEY_PASSWORD）时使用固定正式签名；未配置时为每次随机的 CI 自签，覆盖安装会因签名不同失败
@@ -874,7 +884,8 @@ jobs:
           - 0031：手机版接回 `:pyramid`（Chaquopy Python 3.8）运行 `.py` 源；仅 mobile flavor 的 `minSdk` 提到 21，leanback 保持 19 且不含 py 引擎；手机端解析出的直链与请求头直接经 0030 剧集包推送到电视端，电视端无需 py 引擎
           - 0032：推送剧集前直链探测与自动换源——先解析代表集，若为 `proxy://` / 本机 `/proxy?` 等依赖本地代理的地址，按配置顺序自动试探其他已配置源（搜索同名剧 → 详情 → 抽集验证直链），命中后改用该源的剧集列表推送并提示已换源；所有候选源都拿不到直链则直接取消并提示失败，绝不把本机代理地址发给电视
           - 0033：电视端完整解析版 `leanbackPy`——复用电视端界面与 `:pyramid`，与手机端同样支持 Java jar / QuickJS / Python 三种爬虫，`minSdk 21`、独立包名 `com.okp`，可与 Android 4.4 兼容版（leanback，`com.ok`，`minSdk 19`）并存安装；4.4 版能力不变
-          - 本仓库 `patches/kitkat/0001…0033` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0035：本地 jar 直接加载与容错——本地配置 `spider` 为相对路径（如 `./jar/spider.jar`，经 Decoder 改写为 `http://<本机IP>:9978/file/...`）或 `file://` / `/sdcard/...` 时直接读取 `/sdcard` 文件交给 DexClassLoader，不再走本机 HTTP 自下载，也不受缓存配置中旧本机 IP 影响；远程 jar 失效（如 gitlink 仓库无权限返回 JSON）时回退到已校验的缓存 jar，并把接口 `message` 摘要进日志；全局 spider 预载失败不再让整份配置解析失败（站点照常列出，选中时提示具体原因）；Android 4.4 的 dex 兼容补丁副本改为写到应用内部 `cache/jar`，本地 jar 同样可补丁且不污染用户目录
+          - 本仓库 `patches/kitkat/0001…0035` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

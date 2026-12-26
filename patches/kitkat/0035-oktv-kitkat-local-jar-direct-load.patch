@@ -1,0 +1,278 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index d8901d6..b12beb4 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -183,7 +183,13 @@ public class VodConfig {
+             initSite(object);
+             initParse(object);
+             initOther(object);
+-            BaseLoader.get().parseJar(Json.safeString(object, "spider"));
++            // 0035: 全局 spider 预载失败（远程 jar 失效/无权限等）不再让整份配置解析失败：
++            // 记录原因并继续保存配置，站点照常列出，选中依赖该 jar 的站点时再按 0020/0022 的可读提示报错
++            try {
++                BaseLoader.get().parseJar(Json.safeString(object, "spider"));
++            } catch (Throwable e) {
++                LogFile.e("VodConfig", "spider preload failed, continue: " + e.getMessage());
++            }
+             if (loadLive && object.has("lives")) initLive(object);
+             String notice = Json.safeString(object, "notice");
+             config.logo(Json.safeString(object, "logo"));
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java b/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java
+index 8208cb7..20fb238 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/DexCompatPatcher.java
+@@ -3,6 +3,8 @@ package com.fongmi.android.tv.api.loader;
+ import android.os.Build;
+ 
+ import com.github.catvod.utils.LogFile;
++import com.github.catvod.utils.Path;
++import com.github.catvod.utils.Util;
+ 
+ import java.io.File;
+ import java.io.FileInputStream;
+@@ -139,9 +141,10 @@ public class DexCompatPatcher {
+     }
+ 
+     private static File patchedFile(File jarFile) {
+-        String name = jarFile.getName();
+-        String outName = name.endsWith(".jar") ? name.substring(0, name.length() - 4) + ".p21.jar" : name + ".p21.jar";
+-        return new File(jarFile.getParentFile(), outName);
++        // 0035: 补丁副本固定写在应用内部缓存（cache/jar），不再写到 jar 源文件旁：
++        // 本地 jar（/sdcard/tvbox/jar/spider.jar）也能正常补丁，不污染用户目录、不依赖外部存储可写
++        String key = Util.md5(jarFile.getAbsolutePath() + "|" + jarFile.length() + "|" + jarFile.lastModified());
++        return new File(Path.jar(), "dex-" + key + ".p21.jar");
+     }
+ 
+     private static boolean isDex(String name) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index 800f4db..fc2adf4 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -1,9 +1,13 @@
+ package com.fongmi.android.tv.api.loader;
+ 
+ import android.content.Context;
++import android.net.Uri;
++import android.text.TextUtils;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.api.Decoder;
++import com.fongmi.android.tv.api.config.VodConfig;
++import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.crawler.Spider;
+ import com.github.catvod.crawler.SpiderNull;
+@@ -15,15 +19,19 @@ import com.github.catvod.utils.Util;
+ import org.json.JSONObject;
+ 
+ import java.io.File;
++import java.io.FileInputStream;
+ import java.io.IOException;
+ import java.lang.reflect.Method;
++import java.util.ArrayList;
+ import java.util.HashMap;
+ import java.util.Iterator;
+ import java.util.LinkedHashMap;
++import java.util.List;
+ import java.util.Map;
+ import java.util.concurrent.ConcurrentHashMap;
+ 
+ import dalvik.system.DexClassLoader;
++import okhttp3.HttpUrl;
+ import okhttp3.Request;
+ 
+ public class JarLoader {
+@@ -115,8 +123,8 @@ public class JarLoader {
+             try {
+                 LogFile.d("JarLoader", "download start attempt=" + attempt + " url=" + brief(url));
+                 byte[] data = OkHttp.client(120 * 1000).newCall(new Request.Builder().url(url).build()).execute().body().bytes();
+-                if (data == null || data.length < 1024 || data[0] != 'P' || data[1] != 'K') {
+-                    throw new IOException("下载内容不是有效的 jar/zip（len=" + (data == null ? -1 : data.length) + "）");
++                if (!validJar(data)) {
++                    throw new IOException("下载内容不是有效的 jar/zip（len=" + (data == null ? -1 : data.length) + "）" + describe(data));
+                 }
+                 File out = Path.write(Path.jar(url), data);
+                 LogFile.d("JarLoader", "download ok attempt=" + attempt + " bytes=" + data.length + " in " + (System.currentTimeMillis() - start) + "ms file=" + out.getAbsolutePath());
+@@ -126,11 +134,119 @@ public class JarLoader {
+                 LogFile.e("JarLoader", "download jar failed attempt=" + attempt + " url=" + brief(url), e);
+             }
+         }
++        // 0035: 远程失效/接口报错时优先复用上次已成功下载并校验过的缓存 jar，避免一次风控/换链就让整个配置不可用
++        File cached = Path.jar(url);
++        if (validJar(cached)) {
++            LogFile.w("JarLoader", "download failed, reuse cached jar=" + cached.getAbsolutePath() + " size=" + cached.length());
++            setLastError(null);
++            return cached;
++        }
+         String msg = "jar 下载失败: " + cause;
+         setLastError(msg);
+         throw new RuntimeException(msg, cause);
+     }
+ 
++    private static boolean validJar(byte[] data) {
++        return data != null && data.length >= 1024 && data[0] == 'P' && data[1] == 'K';
++    }
++
++    private static boolean validJar(File file) {
++        if (file == null || !file.isFile() || file.length() < 1024) return false;
++        FileInputStream in = null;
++        try {
++            in = new FileInputStream(file);
++            return in.read() == 'P' && in.read() == 'K';
++        } catch (Throwable e) {
++            return false;
++        } finally {
++            if (in != null) try {
++                in.close();
++            } catch (IOException ignored) {
++            }
++        }
++    }
++
++    // 0035: 把非 zip 响应里常见的小 JSON（如 {"status":403,"message":"您没有权限访问该仓库"}）摘要进错误信息，
++    // 便于直接看出是源站无权限/接口异常还是网络问题
++    private static String describe(byte[] data) {
++        if (data == null || data.length == 0 || data.length > 1024) return "";
++        try {
++            String text = new String(data, "UTF-8").trim();
++            if (text.startsWith("{")) {
++                JSONObject json = new JSONObject(text);
++                String message = json.optString("message").trim();
++                if (!message.isEmpty()) return "，接口返回：" + (message.length() > 80 ? message.substring(0, 80) + "…" : message);
++                String status = json.optString("status").trim();
++                if (!status.isEmpty()) return "，接口返回 status=" + status;
++            } else if (text.startsWith("<")) {
++                return "，接口返回网页/错误页";
++            }
++        } catch (Throwable ignored) {
++        }
++        return "";
++    }
++
++    // 0035: 本地 jar（相对路径 / file:// / 经 Decoder.fix 改写成 http://<本机IP>:9978/file/...）直接映射回外部存储文件，
++    // 不再走一次本机 HTTP 自下载；即使缓存配置里写死了旧的本机 IP，只要 /sdcard 下的文件还在也能加载
++    private File localFile(String jar) {
++        if (jar == null) return null;
++        String s = jar.trim();
++        if (s.isEmpty()) return null;
++        if (s.startsWith("http://") || s.startsWith("https://")) {
++            try {
++                HttpUrl url = HttpUrl.parse(s);
++                if (url == null) return null;
++                int port = url.port();
++                if (port != 9978 && port != Server.get().getPort()) return null;
++                String path = url.encodedPath();
++                if (!path.startsWith("/file/") || path.length() <= 6) return null;
++                File file = Path.root(Uri.decode(path.substring(5)));
++                return validJar(file) ? file : null;
++            } catch (Throwable e) {
++                return null;
++            }
++        }
++        if (s.startsWith("file:")) {
++            File file = Path.local(s);
++            return file.isFile() && file.length() > 0 ? file : null;
++        }
++        if (s.startsWith("/")) {
++            File file = new File(s);
++            if (file.isFile()) return file;
++            file = Path.root(s);
++            return file.isFile() ? file : null;
++        }
++        for (File dir : localBases()) {
++            File file = new File(dir, s);
++            if (file.isFile()) return file;
++        }
++        return null;
++    }
++
++    private List<File> localBases() {
++        List<File> bases = new ArrayList<>();
++        try {
++            String url = VodConfig.get().getConfig().getUrl();
++            if (!TextUtils.isEmpty(url) && (url.startsWith("file:") || url.startsWith("/"))) {
++                String clean = url.split(";")[0];
++                int q = clean.indexOf('?');
++                if (q >= 0) clean = clean.substring(0, q);
++                File cfg = clean.startsWith("file:") ? Path.local(clean) : new File(clean);
++                File dir = cfg.getParentFile();
++                if (dir != null) bases.add(dir);
++            }
++        } catch (Throwable ignored) {
++        }
++        bases.add(Path.root());
++        return bases;
++    }
++
++    private void logMd5(File file, String md5) {
++        String got = Util.md5(file);
++        LogFile.d("JarLoader", "jar md5 got=" + got + " want=" + md5 + " match=" + md5.equalsIgnoreCase(got));
++        if (!md5.equalsIgnoreCase(got)) LogFile.w("JarLoader", "jar md5 mismatch, config md5=" + md5 + " file md5=" + got);
++    }
++
+     public synchronized void parseJar(String key, String jar) {
+         if (loaders.containsKey(key)) return;
+         LogFile.d("JarLoader", "parseJar key=" + key + " jar=" + brief(jar));
+@@ -140,23 +256,50 @@ public class JarLoader {
+         jar = texts[0];
+         if (md5.length() > 0 && Util.equals(jar, md5)) {
+             load(key, Path.jar(jar));
+-        } else if (jar.startsWith("img+")) {
++            return;
++        }
++        if (jar.startsWith("img+")) {
+             load(key, Decoder.getSpider(jar));
+-        } else if (jar.startsWith("http")) {
+-            File file = download(jar);
+-            if (md5.length() > 0) {
+-                String got = Util.md5(file);
+-                LogFile.d("JarLoader", "jar md5 got=" + got + " want=" + md5 + " match=" + md5.equalsIgnoreCase(got));
+-                if (!md5.equalsIgnoreCase(got)) LogFile.w("JarLoader", "jar md5 mismatch, config md5=" + md5 + " file md5=" + got);
++            return;
++        }
++        if (jar.startsWith("assets")) {
++            parseJar(key, UrlUtil.convert(jar));
++            return;
++        }
++        File local = localFile(jar);
++        if (local != null) {
++            LogFile.d("JarLoader", "local jar key=" + key + " file=" + local.getAbsolutePath() + " size=" + local.length());
++            if (!validJar(local)) {
++                String msg = "本地 jar 不是有效的 zip: " + local.getAbsolutePath() + "（len=" + local.length() + "）";
++                setLastError(msg);
++                throw new RuntimeException(msg);
+             }
++            if (md5.length() > 0) logMd5(local, md5);
++            load(key, local);
++            return;
++        }
++        if (jar.startsWith("http")) {
++            File file = download(jar);
++            if (md5.length() > 0) logMd5(file, md5);
+             load(key, file);
+-        } else if (jar.startsWith("file")) {
++            return;
++        }
++        if (jar.startsWith("file")) {
+             load(key, Path.local(jar));
+-        } else if (jar.startsWith("assets")) {
+-            parseJar(key, UrlUtil.convert(jar));
+-        } else if (!jar.isEmpty()) {
+-            parseJar(key, UrlUtil.convert(jar));
++            return;
+         }
++        if (!jar.trim().isEmpty()) {
++            String converted = UrlUtil.convert(jar);
++            if (!converted.equals(jar)) {
++                parseJar(key, converted);
++                return;
++            }
++        }
++        if (jar.trim().isEmpty()) return;
++        // 0035: 未匹配任何协议且本地也找不到时给出可读错误，避免旧逻辑 parseJar(convert(jar)) 自递归 StackOverflowError
++        String msg = "jar 地址无法解析或文件不存在: " + brief(jar);
++        setLastError(msg);
++        throw new RuntimeException(msg);
+     }
+ 
+     public Spider getSpider(String key, String api, String ext, String jar) {

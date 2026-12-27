@@ -1,0 +1,151 @@
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 404cd93..8713393 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -106,4 +106,7 @@
+ # 0031: PyLoader 通过反射调用 pyramid.Loader，保留类名与方法名
+ -dontwarn com.chaquo.python.**
+ -keep class com.undcover.freedom.pyramid.** { *; }
+--keep class com.chaquo.python.** { *; }
+\ No newline at end of file
++-keep class com.chaquo.python.** { *; }
++
++# 0037: jar 子优先类加载器
++-keep class com.fongmi.android.tv.api.loader.JarDexClassLoader { *; }
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/App.java b/app/src/main/java/com/fongmi/android/tv/App.java
+index 2229fc9..6ea1e10 100644
+--- a/app/src/main/java/com/fongmi/android/tv/App.java
++++ b/app/src/main/java/com/fongmi/android/tv/App.java
+@@ -21,6 +21,7 @@ import com.fongmi.android.tv.utils.Notify;
+ import com.github.catvod.Init;
+ import com.github.catvod.bean.Doh;
+ import com.github.catvod.net.OkHttp;
++import com.github.catvod.net.SSLCompat;
+ import com.github.catvod.utils.LogFile;
+ import com.google.gson.Gson;
+ import com.orhanobut.logger.AndroidLogAdapter;
+@@ -112,6 +113,8 @@ public class App extends Application {
+         Notify.createChannel();
+         LanguageUtil.init(this);
+         Logger.addLogAdapter(getLogAdapter());
++        // 0037: 主动初始化 TLS1.1/1.2 默认工厂，保证 jar 内 HttpsURLConnection 也能协商 TLS1.2
++        new SSLCompat();
+         OkHttp.get().setProxy(Setting.getProxy());
+         OkHttp.get().setDoh(Doh.objectFrom(Setting.getDoh()));
+         CaocConfig.Builder.create().backgroundMode(CaocConfig.BACKGROUND_MODE_SILENT).errorActivity(CrashActivity.class).apply();
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java
+new file mode 100644
+index 0000000..0388bdf
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java
+@@ -0,0 +1,51 @@
++package com.fongmi.android.tv.api.loader;
++
++import dalvik.system.DexClassLoader;
++
++/**
++ * 0037: 加固 jar 自带完整的 com.github.catvod.* 实现，与宿主 catvod 模块同名类 API 不一致。
++ * DexClassLoader 默认父优先会让 jar 内站点命中宿主的 Util/Path/Json/OkHttp 等，
++ * 触发 NoSuchFieldError / NoSuchMethodError / NoClassDefFoundError，
++ * 被站点 catch 吞掉后表现为「分类有、列表全空」。
++ * 对 jar 自带实现改被子优先；crawler 抽象接口与 0036 SignGate 替代类仍走父优先。
++ */
++public class JarDexClassLoader extends DexClassLoader {
++
++    private static final String[] CHILD_FIRST = {
++            "com.github.catvod.net.",
++            "com.github.catvod.utils.",
++            "com.github.catvod.bean.",
++            "com.github.catvod.api.",
++            "com.github.catvod.js."
++    };
++
++    public JarDexClassLoader(String dexPath, String optimizedDirectory, String librarySearchPath, ClassLoader parent) {
++        super(dexPath, optimizedDirectory, librarySearchPath, parent);
++    }
++
++    @Override
++    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
++        if (isChildFirst(name)) {
++            Class<?> clz = findLoadedClass(name);
++            if (clz == null) {
++                try {
++                    clz = findClass(name);
++                } catch (ClassNotFoundException ignored) {
++                    clz = super.loadClass(name, false);
++                }
++            }
++            if (resolve) resolveClass(clz);
++            return clz;
++        }
++        return super.loadClass(name, resolve);
++    }
++
++    private static boolean isChildFirst(String name) {
++        if (name.startsWith("com.github.catvod.crawler.")) return false;
++        if (name.equals("com.github.catvod.spider.SignGate")) return false;
++        for (String prefix : CHILD_FIRST) {
++            if (name.startsWith(prefix)) return true;
++        }
++        return false;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index fc2adf4..617e05b 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -82,7 +82,8 @@ public class JarLoader {
+             // 否则加固壳内 SignGate 等类校验失败被吞成 null 后在反射调用处 NPE；无需补丁时返回原文件
+             File dexFile = DexCompatPatcher.patch(file);
+             LogFile.d("JarLoader", "load dexFile=" + dexFile.getName() + " patched=" + (dexFile != file));
+-            loaders.put(key, new DexClassLoader(dexFile.getAbsolutePath(), Path.jar().getAbsolutePath(), null, App.get().getClassLoader()));
++            // 0037: jar 自带 com.github.catvod.* 与宿主同名类 API 不一致，子优先加载避免 NoSuchFieldError/NoSuchMethodError
++            loaders.put(key, new JarDexClassLoader(dexFile.getAbsolutePath(), Path.jar().getAbsolutePath(), null, App.get().getClassLoader()));
+         } catch (Throwable e) {
+             String msg = "jar 载入失败(DexClassLoader): " + e;
+             setLastError(msg);
+diff --git a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+index 3af4a81..d1d336e 100644
+--- a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
++++ b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+@@ -25,8 +25,10 @@ public class SSLCompat extends SSLSocketFactory {
+ 
+     public SSLCompat() {
+         try {
++            SSLSocketFactory def = (SSLSocketFactory) SSLSocketFactory.getDefault();
++            SSLSocketFactory base = def instanceof SSLCompat ? ((SSLCompat) def).factory : def;
+             List<String> list = new LinkedList<>();
+-            SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
++            SSLSocket socket = (SSLSocket) base.createSocket();
+             for (String protocol : socket.getSupportedProtocols()) if (!protocol.toUpperCase().contains("SSL")) list.add(protocol);
+             protocols = list.toArray(new String[0]);
+             List<String> allowedCiphers = Arrays.asList("TLS_RSA_WITH_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", "TLS_ECHDE_RSA_WITH_AES_128_GCM_SHA256", "TLS_RSA_WITH_3DES_EDE_CBC_SHA", "TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA", "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA", "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA");
+@@ -37,7 +39,11 @@ public class SSLCompat extends SSLSocketFactory {
+             cipherSuites = preferredCiphers.toArray(new String[0]);
+             SSLContext context = SSLContext.getInstance("TLS");
+             context.init(null, new X509TrustManager[]{TM}, null);
+-            HttpsURLConnection.setDefaultSSLSocketFactory(factory = context.getSocketFactory());
++            // 0037: 必须把带 upgradeTLS 的 this 设为 HttpsURLConnection 默认工厂，
++            // 否则 jar 内 URL.openConnection()/HttpsURLConnection 仍只启用 TLSv1（Android 4.4）
++            factory = context.getSocketFactory();
++            HttpsURLConnection.setDefaultSSLSocketFactory(this);
++            HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+         } catch (Exception e) {
+             e.printStackTrace();
+         }
+@@ -45,12 +51,12 @@ public class SSLCompat extends SSLSocketFactory {
+ 
+     @Override
+     public String[] getDefaultCipherSuites() {
+-        return cipherSuites;
++        return cipherSuites != null ? cipherSuites : (factory == null ? new String[0] : factory.getDefaultCipherSuites());
+     }
+ 
+     @Override
+     public String[] getSupportedCipherSuites() {
+-        return cipherSuites;
++        return cipherSuites != null ? cipherSuites : (factory == null ? new String[0] : factory.getSupportedCipherSuites());
+     }
+ 
+     @Override

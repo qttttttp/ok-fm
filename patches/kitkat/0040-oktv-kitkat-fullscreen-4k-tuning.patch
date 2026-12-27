@@ -1,0 +1,127 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 26b649a..45536f6 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -31,6 +31,7 @@ import androidx.lifecycle.ViewModelProvider;
+ import androidx.media3.common.C;
+ import androidx.media3.common.PlaybackException;
+ import androidx.media3.common.Player;
++import androidx.media3.ui.AspectRatioFrameLayout;
+ import androidx.media3.ui.PlayerView;
+ import androidx.media3.ui.SubtitleView;
+ import androidx.recyclerview.widget.RecyclerView;
+@@ -97,6 +98,7 @@ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.Sniffer;
+ import com.fongmi.android.tv.utils.Traffic;
++import com.fongmi.android.tv.utils.Util;
+ import com.github.bassaer.library.MDColor;
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
+@@ -361,8 +363,21 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         return mBinding = ActivityVideoBinding.inflate(getLayoutInflater());
+     }
+ 
++    // 0040: 4.4 (API 19) 上 windowTranslucentStatus/Navigation 与沉浸模式组合会占用
++    // 顶部、右侧与底部区域，导致播放界面只有左侧贴齐、其余三面露出白边。
++    private void applyKitkatFullscreen() {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) return;
++        WindowManager.LayoutParams lp = getWindow().getAttributes();
++        lp.flags &= ~WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS;
++        lp.flags &= ~WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
++        lp.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN;
++        getWindow().setAttributes(lp);
++        Util.hideSystemUI(this);
++    }
++
+     @Override
+     protected void initView() {
++        applyKitkatFullscreen();
+         mKeyDown = CustomKeyDownVod.create(this, mBinding.video);
+         mFrameParams = mBinding.video.getLayoutParams();
+         mClock = Clock.create(mBinding.display.clock);
+@@ -952,6 +967,10 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         mBinding.video.requestFocus();
+         setVideoForeground(null);
+         mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
++        applyKitkatFullscreen();
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP && Setting.getScale() == 0) {
++            mBinding.exo.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
++        }
+         mBinding.flag.setSelectedPosition(getFlagPosition());
+         mDanmakuContext.setScaleTextSize(1.2f * Setting.getDanmuSize());
+         mKeyDown.setFull(true);
+@@ -963,6 +982,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private void exitFullscreen() {
+         setVideoForeground(ResUtil.getDrawable(R.drawable.selector_video));
+         mBinding.video.setLayoutParams(mFrameParams);
++        setScale(getScale());
+         mDanmakuContext.setScaleTextSize(0.8f * Setting.getDanmuSize());
+         getFocus1().requestFocus();
+         mKeyDown.setFull(false);
+diff --git a/app/src/leanback/res/values/styles.xml b/app/src/leanback/res/values/styles.xml
+index 664d4fb..0c64a0a 100644
+--- a/app/src/leanback/res/values/styles.xml
++++ b/app/src/leanback/res/values/styles.xml
+@@ -11,11 +11,13 @@
+         <item name="colorPrimaryDark">@color/primaryDark</item>
+         <item name="colorAccent">@color/accent</item>
+         <item name="android:windowFullscreen">true</item>
+-        <item name="android:windowBackground">@null</item>
++        <!-- 0040: 4.4 (API 19) 上 translucent 系统栏与 hideSystemUI 组合会占用上/右/下三面，
++             只在左侧贴齐并露出白边；关闭半透明系统栏、使用黑色窗口背景让界面铺满整屏。 -->
++        <item name="android:windowBackground">@color/black</item>
+         <item name="android:windowAnimationStyle">@null</item>
+         <item name="android:windowDisablePreview">true</item>
+-        <item name="android:windowTranslucentStatus">true</item>
+-        <item name="android:windowTranslucentNavigation">true</item>
++        <item name="android:windowTranslucentStatus">false</item>
++        <item name="android:windowTranslucentNavigation">false</item>
+         <item name="bottomSheetDialogTheme">@style/BottomSheetDialog</item>
+     </style>
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+index e9dcb24..c568c01 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+@@ -3,6 +3,7 @@ package com.fongmi.android.tv.player.exo;
+ import android.content.Context;
+ import android.graphics.Color;
+ import android.net.Uri;
++import android.os.Build;
+ import android.os.Bundle;
+ import android.text.TextUtils;
+ import android.view.accessibility.CaptioningManager;
+@@ -36,6 +37,15 @@ import java.util.Map;
+ public class ExoUtil {
+ 
+     public static LoadControl buildLoadControl() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
++            // 0040: 4.4 的视频流需经 BCTLS 纯 Java TLS 解密，吞吐低于系统 OpenSSL；
++            // 4K 高码率分片加大缓冲窗口并按时间优先，减少播放中反复卡顿。
++            return new DefaultLoadControl.Builder()
++                    .setBufferDurationsMs(25000, 60000, 4000, 8000)
++                    .setTargetBufferBytes(96 * 1024 * 1024)
++                    .setPrioritizeTimeOverSizeThresholds(true)
++                    .build();
++        }
+         return new DefaultLoadControl();
+     }
+ 
+diff --git a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+index 7614936..cbf8d77 100644
+--- a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
++++ b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+@@ -58,6 +58,12 @@ public class SSLCompat extends SSLSocketFactory {
+             for (String cipher : socket.getSupportedCipherSuites()) {
+                 if (cipher.startsWith("TLS_") && !cipher.contains("EMPTY_RENEGOTIATION") && !cipher.contains("_NULL_")) ciphers.add(cipher);
+             }
++            // 0040: 4.4 的 ARM CPU 无 AES 硬件加速，BCJSSE 纯 Java 下 ChaCha20-Poly1305
++            // 明显快于 AES-GCM；将 ChaCha20 套件前置，降低 4K HTTPS 分片解密开销。
++            List<String> fast = new LinkedList<>();
++            for (String cipher : ciphers) if (cipher.contains("CHACHA20")) fast.add(cipher);
++            ciphers.removeAll(fast);
++            ciphers.addAll(0, fast);
+             cipherSuites = ciphers.toArray(new String[0]);
+             // 0037: 必须把带 upgradeTLS 的 this 设为 HttpsURLConnection 默认工厂，
+             // 否则 jar 内 URL.openConnection()/HttpsURLConnection 仍只启用 TLSv1（Android 4.4）

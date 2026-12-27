@@ -431,7 +431,7 @@ jobs:
           grep -q 'markNativeBroken' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkMediaPlayer.java || { echo "!! 0020 IjkMediaPlayer 缺少 native 异常兜底"; exit 1; }
           grep -q 'checkPlayer' app/src/main/java/com/fongmi/android/tv/player/Players.java || { echo "!! 0020 Players 缺少 IJK 不可用自动降级"; exit 1; }
           grep -q 'tryFallbackHome' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0020 SiteViewModel 缺少首页站点回退"; exit 1; }
-          grep -q 'resetLoader' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫失败重试"; exit 1; }
+          grep -q 'getSpider retry' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫失败重试"; exit 1; }
           grep -q 'getFailure' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/IjkLibLoader.java || { echo "!! 0020 IjkLibLoader 缺少加载失败原因记录"; exit 1; }
           grep -q 'logIjkFallback' ijkplayer/src/main/java/tv/danmaku/ijk/media/player/ui/IjkVideoView.java || { echo "!! 0020 IjkVideoView 缺少系统播放器回退"; exit 1; }
           grep -q 'createSpider' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0020 JarLoader 缺少爬虫重试实现"; exit 1; }

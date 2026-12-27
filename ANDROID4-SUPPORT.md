@@ -59,9 +59,10 @@
 | `0041-oktv-kitkat-player-border-white.patch` | 3（修改） | 移除 API 19 无法清除的 `selector_video` 白色焦点描边、关闭 4.4 `fitSystemWindows` 与易偏移沉浸标志、全屏强制 Zoom 并输出 `KitkatUI` 诊断日志 |
 | `0042-oktv-kitkat-detail-black-fix.patch` | 2（修改） | 修复 4.4 详情/剧集页整页变黑：窗口背景改为仅全屏播放时置黑、退出全屏 `refreshWall()` 恢复壁纸；移除 0041 的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 缩放时序；`KitkatUI` 诊断扩展到详情页各视图 |
 | `0043-oktv-kitkat-spider-reset-loader-reuse.patch` | 2（修改） | 豆瓣等加固 jar 站点「列表时有时无、配置重载后全空」修复：一个加固 spider 失败只 `resetSpider` 重置自身（不再 `resetLoader` 清空整个 jar 的类加载器与全部站点实例）；`JarLoader.clear()` 保留 DexClassLoader/proxy 方法（配置重载时 `parseJar` 直接复用，同进程加固壳只需成功初始化一次）；首页/分类/详情/搜索空结果记录原始返回长度与 spider 类名 |
+| `0044-oktv-kitkat-keep-spider-reopen.patch` | 2（修改） | 修复「第一次打开有列表、再次打开就没了」：同进程重开（Activity 重建、进程未重启、无 `App: onCreate`）时 `JarLoader.clear()` 不再销毁/清空已成功创建的 spider 实例，`createSpider()` 按 `ext`+类名复用（仅站点 ext/类名变化或失败重试才重建）；`SSLCompat.createSocket` 失败时记录 `createSocket failed provider=... host=... port=...` 诊断 |
 
 
-四十二个补丁按 0001 → 0002 → … → 0043 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十三个补丁按 0001 → 0002 → … → 0044 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1164,6 +1165,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0041 补丁对 0040 快照 `git apply --check` | `_ok/patchgen8` 提交生成，113 行、3 个 `diff --git`（`VideoActivity.java`/`activity_video.xml`/`Util.java`）；在 0040 快照上 `git apply --check` 通过（0 reject），工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
 | 0043 补丁对 0042 快照 `git apply --check` | `_ok/patchgen8` 提交 `3262ffd` 生成，129 行、2 个 `diff --git`（`JarLoader.java`/`SiteViewModel.java`）；在 0042 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后两文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043 结构校验四项通过 |
 | 0043 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173456 B / `mobile` 43044936 B / `leanbackPy` 42997866 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7cfd8623…` / `1306ae6d…` / `2d688446…`） |
+| 0044 补丁对 0043 快照 `git apply --check` | `_ok/patchgen8` 提交 `dc134dc` 生成，133 行、2 个 `diff --git`（`JarLoader.java`/`SSLCompat.java`）；在 0043 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后两文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044 结构校验 `check0044.sh` 输出「结构校验通过」 |
+| 0044 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：61 executed / 468 up-to-date）；产物 `leanback` 31173409 B / `mobile` 43044994 B / `leanbackPy` 42997959 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7b662926…` / `6f5ff6eb…` / `42f2c267…`） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1249,7 +1252,19 @@ E/JarDiag: np lookup SignGate.boot -> null
 
 ---
 
-## 四十八、Android 4.4 上的已知边界
+## 四十八、0044：同进程重开列表消失修复——保留并复用已成功创建的加固 spider 实例（2 个文件，修改 2）
+
+用户反馈「第一次打开 app 可以有列表，再次打开就没了」，随附 `oktv-debug-0044.log`（含 0043 `KitkatUI` 与 `JarLoader`/`SiteViewModel` 诊断，确认为 0043 构建）。逐行核对同一日志内两次会话：
+
+- **冷启动成功**：`App: onCreate` 后 `19:56:06.681 spider ok key=cy_douban_search api=csp_DoubanSearch class=com.github.catvod.spider.DoubanSearch`，紧接着 `19:56:06.890 D/SSLCompat: socket provider=BCJSSE class=ProvSSLSocketWrap host=frodo.douban.com protocols=[TLSv1.2, TLSv1.1, TLSv1]`，`19:56:08.119 D/SiteViewModel: done in 1782ms list=20 types=7`——请求发出、TLS 建连、列表正常。
+- **同进程重开失败**：播放后 `19:59:22.070 D/KitkatUI: [exit]`（两次返回退出 `HomeActivity`，进程未退出）→ `19:59:28.655 D/Server: started port=9978`（**无 `App: onCreate`**）→ `19:59:28.670 D/VodConfig: loadConfig url=file://tvbox/api.json`（`HomeActivity.onDestroy()` 里 `VodConfig.get().clear()` → `BaseLoader.get().clear()` → `jarLoader.clear()` 已清空全部 spider 实例）→ `19:59:29.054 D/JarLoader: spider ok key=cy_douban_search`（对已加载的 jar 再次 `newInstance()+init()` 成功）→ **整段会话无任何 `SSLCompat: socket` 日志** → `19:59:35.127 D/SiteViewModel: home empty raw len=14908/0 spider=com.github.catvod.spider.DoubanSearch` / `19:59:35.128 done in 6078ms list=0 types=7`；分类 `19:59:43.079 category empty tid=tv_hot page=1 raw len=0` / `done in 2846ms list=0 types=0`（与 `get()` 重试 2 次、每次 `Thread.sleep(1000L)` 的耗时吻合）。
+- **根因**：0043 已让 `clear()` 保留 `DexClassLoader`，但仍在每次 `clear()` 时 `destroy()+移除` 全部 spider 实例，重开后又重新 `newInstance()+init()`。对 np.protect 加固 spider（`DoubanSearch`）而言，同进程内同一个类加载器下**二次 `newInstance+init` 得到的加固实例**其网络请求在到达 TLS 层之前就静默失败（`request()` 中 `URL.openConnection()` 返回后连 `SSLCompat.createSocket` 都未进入，`get()` 两次尝试各 `sleep 1s` 后抛异常被外层 catch 吞掉），静态解密仍正常（`homeContent` 返回 14908 字节 class/filters），所以表现为「第一次打开有列表，再次打开就没了」。
+- **0044 实现**：① `JarLoader` 新增 `ConcurrentHashMap<String,String> exts` 记录每个 `spKey = md5(jar)+key` 的站点 `ext`；`clear()` 不再销毁/清空 `spiders`（仅 `setLastError(null)`），保留 `DexClassLoader`、proxy 方法与尺寸记录（0043 行为不变）。② `createSpider()` 命中缓存且 `ext` 与类名未变时直接 `spider reuse key=...` 返回原实例；仅在站点 `ext`/`api` 变化（`spider changed key=... rebuild`）时 `destroy()` 旧实例并重建；`resetSpider()` 同步移除 `exts` 记录。③ `SSLCompat.createSocket(Socket/`host,port`)` 加 try/catch，失败时打 `createSocket failed provider=... factory=... host=... port=... autoClose=...` 后再抛出，便于复现日志区分「TLS 工厂建 socket 失败」与「请求在到达 TLS 前静默失败」（后者仍无任何 `SSLCompat` 日志）。
+- **验证**：三端 release 打包签名/badging/dex 字符串核验通过；`ok_tv_kitkat/deliver/` 三端 APK 与 `SHA256SUMS.txt` 已替换（`leanback` 31,173,409 B `7b662926…`、`mobile` 43,044,994 B `6f5ff6eb…`、`leanbackPy` 42,997,959 B `42f2c267…`）。真机复测重点看重开后 `JarLoader: spider reuse key=cy_douban_search`、`SSLCompat: socket provider=BCJSSE ... host=frodo.douban.com` 应重新出现；若仍无 `SSLCompat: socket`，说明失败发生在加固壳内部而非 TLS 层，可再考虑「退出即结束进程（保证每次冷启动）」的兜底方案。
+
+---
+
+## 四十九、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1281,3 +1296,4 @@ E/JarDiag: np lookup SignGate.boot -> null
 28. **4.4 全屏与 4K 播放（0040/0041/0042）**：0041 已移除 API 19 上无法清除的白色焦点边框并强制全屏 Zoom 铺满；0042 把「窗口背景置黑」限制为仅全屏播放时生效、退出全屏恢复壁纸（详情页不再整页变黑），并修正退出全屏时小窗被强制 ZOOM 的时序问题；若仍有白边，可对照日志 `KitkatUI [full] ... flags=... decor=WxH pad=l,t,r,b bg=... video=WxH@V resize=...` 判断是窗口未铺满、DecorView 被加了内边距还是电视 HDMI 输出分辨率/过扫描（overscan）设置问题；4K H.265 源在 4.4 上仍受纯 Java TLS 与软件解码能力限制，可在播放控制菜单切换「缩放」或较低码率线路。
 29. **豆瓣等加固 jar 站点列表时有时无 / 重载后全空（0043）**：0043 起单个加固 spider 失败不再清空同 jar 其他站点与类加载器，配置重载复用已有 `DexClassLoader`；若更新后仍出现空列表且日志出现 `home empty raw len=0` / `category empty` / `detail empty` / `search empty`（带 spider 类名与原始返回长度），说明请求仍未发出或站点返回空，请回传含 `JarLoader`/`SiteViewModel` 行的日志；加固壳 `np.protect` 内部无法插桩，只能依据有无 `SSLCompat socket provider=` 判定请求是否发出。
 30. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。
+31. **同进程重开列表消失（0044）**：0044 起 `JarLoader` 不再因 `HomeActivity` 重建（`VodConfig.clear()` → `jarLoader.clear()`）而销毁已成功创建的加固 spider 实例，重开直接复用原实例（日志 `JarLoader: spider reuse key=...`）；仅在站点 `ext`/`api` 变化或 `getSpider` 失败重试时才重建（`spider changed key=... rebuild` / `resetSpider key=...`）。若重开后仍无列表，先看日志有没有 `SSLCompat: socket provider=`：有 → TLS/网络侧问题；没有 → 请求在加固壳内静默失败（可看是否有新增的 `SSLCompat: createSocket failed ...` 区分工厂建连失败），此时可把应用从最近任务划掉（结束进程）后冷启动，或等待后续「退出即结束进程」兜底版本。

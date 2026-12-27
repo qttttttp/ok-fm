@@ -52,9 +52,14 @@
 | `0033-oktv-kitkat-leanback-python-full-parser.patch` | 1（修改） | 电视端完整解析版 `leanbackPy`（`minSdk 21`、包名 `com.okp`） |
 | `0035-oktv-kitkat-local-jar-direct-load.patch` | 3（修改） | 本地 jar 直接加载、远程失败回退已校验缓存、全局 spider 预载失败不再拖垮配置解析、dex 兼容副本改写到内部 `cache/jar` |
 | `0036-oktv-kitkat-signgate-compat.patch` | 2（新增 1、修改 1） | Android 4.4 加固 jar `SignGate` 兼容：应用类加载器提供同名替代类（`catvod`）并 proguard 保留 |
+| `0037-oktv-kitkat-jar-classloader-tls.patch` | 5（新增 1、修改 4） | 修复「分类有、列表全空」：jar 子优先类加载器 + `SSLCompat` 将带 `upgradeTLS` 的 `this` 设为 `HttpsURLConnection` 默认工厂 |
+| `0038-oktv-kitkat-sni-cipher-diag.patch` | 3（修改） | Android 4.4 HTTPS 兼容与诊断：补 SNI 反射、启用全量 TLS cipher、启动网络自检与子优先命中日志 |
+| `0039-oktv-kitkat-bctls-gcm.patch` | 5（修改） | 捆绑 BouncyCastle BCTLS 1.68 纯 Java JSSE，补齐 API 19 系统 TLS 栈缺失的 TLS1.2 GCM/SHA256/SHA384 套件 |
+| `0040-oktv-kitkat-fullscreen-4k-tuning.patch` | 4（修改） | 4.4 播放界面关闭半透明系统栏并强制全屏铺满消除上/右/下白边；4K 缓冲加大与 ChaCha20 优先降低 BCTLS 解密开销 |
+| `0041-oktv-kitkat-player-border-white.patch` | 3（修改） | 移除 API 19 无法清除的 `selector_video` 白色焦点描边、关闭 4.4 `fitSystemWindows` 与易偏移沉浸标志、全屏强制 Zoom 并输出 `KitkatUI` 诊断日志 |
 
 
-三十五个补丁按 0001 → 0002 → … → 0036 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036 见下文第三十七、三十八节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十个补丁按 0001 → 0002 → … → 0041 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1147,6 +1152,16 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0033 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackPyUniversalArmeabi_v7aRelease` 首次因缺少 leanback 专属依赖失败（找不到 `androidx.leanback.widget.Presenter`），补齐 3 项 `leanbackPyImplementation` 后 BUILD SUCCESSFUL（3m5s，0 error）；aapt2 badging：4.4 电视版 `com.ok` `minSdk 19` 30,584,399 B（0 项 chaquopy）、手机版 `com.ok` `minSdk 21` 42,495,890 B、`leanbackPy` `com.okp` `minSdk 21` 42,449,432 B（含 `libpython3.8.so`、`libquickjs-android-wrapper.so` 与 `assets/chaquopy/`）；0032/0033 结构校验项全通过 |
 | 0034 工作流 CI 修复 | `actions/python-versions` 清单核对：3.8 系列（最高 3.8.18）Linux 仅 20.04/22.04/24.04，无 26.04（与 build_log_49 报错一致）；改后工作流 YAML 解析通过（jobs: build/backup/release，`build.runs-on = ubuntu-24.04`），提取构建步骤脚本 `bash -n` 通过；`MODE_INPUT` 兜底为 `leanback,leanbackPy,mobile` |
 | 0035 补丁与三端打包（`verify16`） | `0035-oktv-kitkat-local-jar-direct-load.patch` 278 行、3 文件；三端 `assemble*Release -x lint` BUILD SUCCESSFUL；APK 因本地无签名配置曾为未签名，已用 `test-ci.jks` zipalign+apksigner 重签（v1+v2 通过）；现网 `oktv-debug-2.log` 显示本地 jar 直接加载与 `p21` 补丁生效 |
+| 0037 补丁对 0036 快照 `git apply --check` | `_ok/patchgen8` 提交 `4507876`+`0685ba7` 生成，151 行、5 个 `diff --git`（新增 `JarDexClassLoader.java` + 修改 `JarLoader.java`/`App.java`/`SSLCompat.java`/`app/proguard-rules.pro`）；在 0036 快照上 `git apply --check` 通过（0 reject），应用后 5 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 解析通过 |
+| 0037 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackUniversalArmeabi_v7aRelease :app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackPyUniversalArmeabi_v7aRelease -x lint` BUILD SUCCESSFUL；产物 `leanback` 30749478 B / `mobile` 42635933 B / `leanbackPy` 42588766 B；`apksigner verify` v1+v2 通过；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f6609ec9…` / `e6ceae24…` / `58840ae0…`） |
+| 0038 补丁对 0037 快照 `git apply --check` | `_ok/patchgen8` 提交 `c4d2b55` 生成，197 行、3 个 `diff --git`（`App.java`/`JarDexClassLoader.java`/`SSLCompat.java`）；在 0037 快照上 `git apply --check` 通过（0 reject），应用后 3 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0038 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 30750384 B / `mobile` 42637184 B / `leanbackPy` 42589796 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`3fd377ec…` / `3e27398b…` / `7c2254a3…`） |
+| 0039 补丁对 0038 快照 `git apply --check` | `_ok/patchgen8` 提交 `5fdb1f7` + `bcfc2f5` 生成，198 行、5 个 `diff --git`（`SSLCompat.java`/`catvod/build.gradle`/`app/build.gradle`/`app/proguard-rules.pro`/`App.java`）；在 0038 快照上 `git apply --check` 通过（0 reject），应用后 5 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0039 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31171867 B / `mobile` 43044217 B / `leanbackPy` 42997787 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`d76eacad…` / `ab42968f…` / `41767959…`） |
+| 0040 补丁对 0039 快照 `git apply --check` | `_ok/patchgen8` 提交 `37960ec` 生成，127 行、4 个 `diff --git`（`styles.xml`/`VideoActivity.java`/`ExoUtil.java`/`SSLCompat.java`）；在 0039 快照上 `git apply --check` 通过（0 reject），应用后 4 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0041 补丁对 0040 快照 `git apply --check` | `_ok/patchgen8` 提交生成，113 行、3 个 `diff --git`（`VideoActivity.java`/`activity_video.xml`/`Util.java`）；在 0040 快照上 `git apply --check` 通过（0 reject），工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
+| 0040 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172227 B / `mobile` 43044239 B / `leanbackPy` 42997492 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`c2adbc72…` / `d81f0e1b…` / `52f25b63…`） |
 | 0036 补丁对 0035 快照 `git apply --check` | `_ok/patchgen8` 提交 `1c718e0` 生成，204 行、2 个 `diff --git`（`app/proguard-rules.pro` + 新增 `catvod/.../SignGate.java` 185 行）；在 0035 工作树正向 `git apply --check` 通过（0 reject），应用后两文件与 patchgen8 一致（忽略 CRLF） |
 | 0036 三端完整打包与产物核验（`verify16`） | `:app:assembleLeanbackUniversalArmeabi_v7aRelease`（6m43s）、`:app:assembleMobileUniversalArmeabi_v7aRelease :app:assembleLeanbackPyUniversalArmeabi_v7aRelease`（6m18s，`-PchaquopyBuildPython` 指 `_ok/toolchain/py38/python.exe`）均 BUILD SUCCESSFUL；产物 `leanback` 30,748,898 B / `mobile` 42,635,468 B / `leanbackPy` 42,588,398 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；三包 `classes.dex` 均含 `Lcom/github/catvod/spider/SignGate;`，`dexdump` 显示该替代类的静态字段与 25 个方法（含 `boot`/`blocked`/`allow`/`verify`/`certSha256` 等）；`ok_tv_kitkat/deliver/` 三端已替换并更新 `SHA256SUMS.txt`（`99c2a068…` / `b7089ba0…` / `efb958ff…`） |
 | 0027 后双端编译 + 清单/BuildConfig 核验（`verify16`） | `compile*JavaWithJavac`、`process*ReleaseManifest` BUILD SUCCESSFUL（49s）；两个 release flavor 合并清单 `package="com.oktv.kitkat"`、全部 authorities 为 `com.oktv.kitkat.*`，`BuildConfig.APPLICATION_ID = "com.oktv.kitkat"`；工作流 badging 校验同步更新 |
@@ -1155,14 +1170,64 @@ E/JarDiag: np lookup SignGate.boot -> null
 >
 > 上述 `./gradlew: Permission denied` 已在工作流修复：打补丁前 `chmod +x gradlew`，`ci-gradle.sh` 的 `run_gradle` 开头再兜底 `[ -x ./gradlew ] || chmod +x ./gradlew`。
 
+## 三十九、0037：Android 4.4「分类有、列表全空」修复（5 个文件，新增 1 + 修改 4）
+
+现网 `oktv-debug.log`（KerryBox，`com.ok` 2.5.8，sdk=19）显示：0036 后 `spider ok` 正常、`cy_douban_search` 7 类 + filters、`cy_mino` 8 类、`cy_daishu` 5 类、`cy_gulu` 均能解析出分类，但所有站点的 `list=0`、`{"class":[],"list":[]}`，全日志无 `E/` 异常（爬虫把 `Throwable` catch 后返回空列表）。
+
+根因两项叠加：
+
+1. **父优先类加载冲突（直接原因）**：`JarLoader.load()` 用 `new DexClassLoader(dex, ..., App.get().getClassLoader())`，默认父优先。加固 jar 自带完整 `com.github.catvod.*`（666 个类），与宿主 catvod 模块同名类冲突 8 个（`net.OkHttp`、`utils.Util/Path/Json/Prefers/Shell/UriUtil`、`spider.SignGate`）。jar 内数百个站点类 `<clinit>` 都会读取 `com.github.catvod.utils.Util.short` 字段，而宿主 `Util` 根本没有该字段；宿主 `OkHttp` 也缺 `OkResult` 与 `get(String,Map,Map)` / `string(String,Map,Map)` / `post(...)` 等 jar 反射调用的方法（jar 中 34 个类经 `np.protect` 反射调用 `net.OkHttp`）。因此站点在初始化或发请求时抛 `NoSuchFieldError` / `NoSuchMethodError` / `NoClassDefFoundError`，被站点自身 catch 吞掉后返回空列表。
+2. **Android 4.4 默认仅 TLSv1**：宿主 `SSLCompat` 构造函数把 `HttpsURLConnection.setDefaultSSLSocketFactory(factory = context.getSocketFactory())` 设成了**原生 factory**（不经 `upgradeTLS`），只有宿主 okhttp3 经由 `sslSocketFactory(new SSLCompat(), SSLCompat.TM)` 才会启用 TLSv1.1/1.2；jar 内 `java.net.URL.openConnection()` / `HttpsURLConnection` 与 `DoubanSearch`/`MiNO`/`HC` 等站点的自定制 SSL 均不经过宿主 okhttp3，现代 HTTPS 站点在 4.4 上握手失败同样被吞成空列表。
+
+修复（5 文件）：
+
+- 新增 `app/.../api/loader/JarDexClassLoader.java`（继承 `DexClassLoader`）：对 `com.github.catvod.net.`、`utils.`、`bean.`、`api.`、`js.` 前缀先 `findClass` 子优先加载，jar 中不存在再回退 `super.loadClass`；`com.github.catvod.crawler.` 抽象接口与 0036 `com.github.catvod.spider.SignGate` 替代类明确保持父优先。
+- `JarLoader.java:85` 改用 `new JarDexClassLoader(...)`；`app/proguard-rules.pro` 保留新加载器。
+- `SSLCompat.java`：取默认工厂时先强转 `SSLSocketFactory` 并防重复构造递归，构造末尾改为 `factory = context.getSocketFactory(); HttpsURLConnection.setDefaultSSLSocketFactory(this); HttpsURLConnection.setDefaultHostnameVerifier((h, s) -> true);`，使所有走 `HttpsURLConnection` 的 jar 请求也经 `upgradeTLS` 启用 TLSv1.1/1.2；`getDefaultCipherSuites/getSupportedCipherSuites` 加空值兜底。
+- `App.onCreate()` 在 `OkHttp.get()` 前主动 `new SSLCompat()`，保证任何网络请求前默认工厂已就绪。
+
+## 四十、0038：Android 4.4 SNI / cipher 全量与 HTTPS 连通性诊断（3 个文件，修改 3）
+
+0037 真机复测（`oktv-debug.log`，12-27 10:43–10:44）结果：`JarDexClassLoader` 与 `SSLCompat` 已生效，但 `cy_douban_search` 仍是 7 类 + filters、`homeVideoContent` 约 3 秒后返回空、无 `E/` 异常，与 0036 行为几乎一致。反编译 `DoubanSearch.java` 确认：`homeList()` 捕获 `Exception` 后返回空列表，`get()` 对 `request()` 重试 2 次（间隔 1000ms），3 秒正好对应两次快速失败；`request()` 用 `new URL(str).openConnection()` 发起原生 `HttpsURLConnection`，服务端为 `frodo.douban.com`（dae/envoy 网关，TLS1.2 `ECDHE-RSA-AES256-GCM-SHA384`）。
+
+据此定位两项 4.4 原生 `HttpsURLConnection` 与宿主 okhttp3 的差异：
+
+1. **SNI 缺失**：Android 4.4 原生 `HttpsURLConnection` 不发送 SNI；宿主 okhttp3 3.12 的 `AndroidPlatform.configureTlsExtensions` 通过反射 `setHostname(String)` 为 `org.apache.harmony.xnet.provider.jsse.OpenSSLSocketImpl` 补 SNI。0038 在 `SSLCompat.upgradeTLS` 中反射调用 `setHostname` 与 `setUseSessionTickets(true)`。
+2. **加密套件白名单过窄**：0037 沿用的 `allowedCiphers` 列表漏了 `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`（且 `TLS_ECHDE_RSA_WITH_AES_128_GCM_SHA256` 拼写错误），4.4 默认 enabled cipher 偏旧，可能与服务端无交集。0038 改为启用设备 `getSupportedCipherSuites()` 中全部 `TLS_*` 套件（排除 `EMPTY_RENEGOTIATION` SCSV）。
+
+诊断同时落地：`SSLCompat` 记录初始化协议/套件数、每个 socket 的 host 与协商协议、`upgradeTLS` 异常堆栈；`JarDexClassLoader` 首次子优先命中类名去重打印；`App.onCreate` 提前 `LogFile.init(this)` 并在后台对比原生 `HttpsURLConnection` 与宿主 `OkHttp.string` 对 `https://frodo.douban.com/api/v2/movie/hot_gaia` 的返回码/异常（`SSLProbe`），把此前被爬虫 catch 吞掉的网络异常暴露到 `/sdcard/oktv/oktv-debug.log`。
+
+## 四十二、0039：BouncyCastle BCTLS 补齐 TLS1.2 GCM 套件（5 个文件，修改 5）
+
+0038 诊断版真机日志（`oktv-debug.log`，12-27 11:38–11:39）首次暴露了被爬虫吞掉的异常：`SSLProbe HttpsURLConnection failed` 与 `E/OkHttp: string failed` **同时**报 `javax.net.ssl.SSLHandshakeException: ... error:14077410:SSL routines:SSL23_GET_SERVER_HELLO:sslv3 alert handshake failure`，且 `SSLCompat: init protocols=[TLSv1, TLSv1.1, TLSv1.2] ciphers=34`、`SSLCompat: socket host=frodo.douban.com` 说明子优先类加载器（0037）、TLS1.1/1.2 启用（0037）、SNI 反射与全量 cipher（0038）均已生效。
+
+逐套件实测 `frodo.douban.com` 发现服务端**只接受** `ECDHE-RSA-AES256-GCM-SHA384` 与 `ECDHE-RSA-AES128-GCM-SHA256`（TLS1.0/1.1 与全部 CBC 套件均被服务端 `alert handshake failure` 拒绝）。而 Android 官方 `SSLSocket` 文档表明确：GCM / SHA256 / SHA384 套件从 **API 20+** 才支持，API 19 系统栈只有 CBC/SHA1 → **与服务端在 TLS 层无 cipher 交集**，任何只调 `setEnabledProtocols`/`setEnabledCipherSuites` 的修复都不可能成功。
+
+0039 通过 Gradle 依赖捆绑 `org.bouncycastle:bcprov-jdk15on:1.68` + `bctls-jdk15on:1.68`（纯 Java JSSE，API 19 兼容），`SSLCompat` 优先用 `new BouncyCastleJsseProvider(new BouncyCastleProvider())` 构造 `BCJSSE` 的 `SSLContext`（直接传 BC 实例，绕开 4.4 系统自带旧版 `"BC"` provider 名称冲突），设为 `HttpsURLConnection` 默认工厂并供宿主 okhttp3 `sslSocketFactory` 使用；失败时回退系统栈。同时在 `app/build.gradle` 排除 `smbj` 传递的 `bcprov-jdk18on`（Java 8 字节码，与 1.68 重复类冲突），proguard 保留 `org.bouncycastle.**` 防止 R8 按算法名反射裁剪，`SSLProbe` 日志补 `provider` 与 `cipher` 输出。
+
+## 四十四、0040：4.4 播放界面全屏白边与 4K 流畅度（4 个文件，修改 4）
+
+0039 真机日志确认列表已恢复（`SSLProbe provider=BCJSSE cipher=TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`，多个站点返回非空 `list`）。用户反馈的遗留问题为：播放界面**上、右、下三面有白边，只有左边贴齐**，以及 4K 源播放略微卡顿。
+
+- **白边根因**：`app/src/leanback/res/values/styles.xml` 的 `BaseTheme` 同时开启 `windowFullscreen=true`、`windowTranslucentStatus=true`、`windowTranslucentNavigation=true`，再叠加 `Util.hideSystemUI` 的沉浸标志；在 Android 4.4（API 19）上半透明系统栏与沉浸模式冲突，状态栏与横屏导航/底部区域占据屏幕，窗口内容仅左侧贴齐，其他三面露出系统浅色背景。0040 关闭半透明系统栏、设置黑色窗口背景，`VideoActivity` 对 API 19 主动清除 `FLAG_TRANSLUCENT_STATUS/NAVIGATION` 并置 `FLAG_FULLSCREEN`，进入全屏时视频按 `RESIZE_MODE_ZOOM` 铺满，退出全屏恢复用户比例设置。
+- **4K 卡顿**：4.4 上所有 HTTPS 视频分片必须经 BCTLS 纯 Java JSSE 解密（系统栈无 GCM 套件，无法回退原生）；ARMv7 无 AES 硬件加速，AES-GCM 开销高。0040 将 ChaCha20-Poly1305 套件前置（实测 `frodo.douban.com` 与 `svip.tyghyj.com` 均支持），并在 API < 21 下把 ExoPlayer `DefaultLoadControl` 调为 25s/60s 缓冲、4s 起播、8s 重缓冲恢复、96 MB 目标并按时间优先，吸收网络与解密抖动。
+
+## 四十五、0041：播放器白色焦点边框与 4.4 全屏视口修复（3 个文件，修改 3）
+
+0040 真机日志确认播放白边仍在。逐项排查播放界面后发现 0040 只处理了系统栏与窗口背景，漏掉了播放视图自身的白色边框与全屏缩放覆盖：
+
+- **白色边框根因（用户猜测正确）**：`app/src/leanback/res/layout/activity_video.xml` 中 `@+id/video` 带 `android:foreground="@drawable/selector_video"`，`selector_video` 在聚焦时绘制 `shape_video_focused`（1.5dp 白色描边）。`FrameLayout#setForeground(Drawable)` 是 API 23 新增方法，`VideoActivity.setVideoForeground(null)` 在 API 19 上直接跳过；但 XML `android:foreground` 在 API 19 仍生效，进入全屏时 `mBinding.video.requestFocus()` 触发白色描边且无法清除。0041 从 XML 移除该属性，改由 `VideoActivity.initView()` 仅在 API 23+ 动态设置，API 19 彻底不绘制这圈白边。
+- **视口与缩放覆盖**：`BaseActivity.refreshWall()` 会在 `setContentView` 时把窗口背景覆盖为用户壁纸，`Util.hideSystemUI()` 的 `LAYOUT_STABLE`/`LAYOUT_HIDE_NAVIGATION` 又在 `onWindowFocusChanged` 中反复重设，4.4 上会让内容视口预留系统栏区域；同时 `checkHistory()` 在播放初始化时调用 `setScale(getScale())`（默认 0=FIT），把 0040 的 `RESIZE_MODE_ZOOM` 覆盖回 FIT。0041 在 `applyKitkatFullscreen()` 中把窗口背景置黑、关闭 `fitSystemWindows`、API 19 使用不含布局预留标志的沉浸集合并输出 `KitkatUI` 诊断日志（flags/sysUi/decor/video/resize）；`setScale()` 统一在 API 19 全屏且默认比例时强制 `RESIZE_MODE_ZOOM`，`enterFullscreen()` 在 `setFullscreen(true)` 之后调用 `setScale(getScale())` 防止被覆盖。
+- **空列表与 VerifyError 的真实归因（同批日志）**：最新日志 13:40 全站搜索「悲惨世界」中，8 个站点返回非空结果、25 个站点由源站直接返回 `{"list":[]}`（如 `新6V: {"msg":"搜索没有命中：悲惨世界","list":[]}`、`大米星球: {"msg":"short body (0 bytes) from https://dmyy22.com","list":[]}`），另有 10 个网盘/聚合类爬虫（`MiaoKan4K`、`YeZi`、`HuaJuanPan`、`KuaiYingPan`、`WanOuPan`、`OuGePan`、`HuBanPan`、`MuOuPan`、`DuoDuoPan`、`WangPanJuHe`）在 Dalvik 上实例化抛 `VerifyError`。这些是源站接口与加固 jar 自身的 4.4 兼容性问题，并非 TLS 失败：同批日志 `SSLProbe provider=BCJSSE cipher=TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`、`OkHttp len=181 provider=BCJSSE`，且切换 `cy_tiantang` 首页/分类页均正常返回 21 条数据。
+
 ---
 
-## 四十、Android 4.4 上的已知边界
+## 四十六、Android 4.4 上的已知边界
 
-1. **TLS**：`SSLCompat` 在 API 19 上打开 TLS 1.2；但 Android 4.4 的 TLS 栈不支持 TLS 1.3，仅支持 TLS 1.3 的站点无法连接（这是系统限制）。
+1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
 3. **QuickJS**：`quickjs/libs/wrapper-android-release.aar` 原生库声明 `minSdk 21`，manifest 用 `overrideLibrary` 放行。若个别 4.4 ROM 加载 `libquickjs-android-wrapper.so` 失败，依赖 JS 引擎的爬虫源会不可用，但不会影响应用启动与其他播放方式。
-4. **leanback 全屏遮罩**：API 19–22 没有 `View.setForeground`，电视版进入全屏时跳过 `selector_video` 装饰遮罩（仅视觉差异）。
+4. **leanback 全屏遮罩**：0041 起 XML 不再声明 `android:foreground="@drawable/selector_video"`，仅 API 23+ 由 `VideoActivity` 动态添加焦点描边；API 19–22 全屏播放时不再有清不掉的白边。
 5. **状态栏**：手机版 `setStatusBarColor` 在 API < 21 跳过。
 6. **x86**：工作流默认只构建 `armeabi_v7a` 与 `arm64_v8a`；`x86` flavor 可手动加入 `abis` 输入，但上游 `zlive/forcetech/tvbus` 仅带 `armeabi-v7a` 原生库，x86 设备缺少对应原生能力。
 7. **Android 4.4 不存在 64 位系统**：`arm64_v8a` 产物用于现代设备安装 4.4 基线版本；纯 4.4 电视盒子/手机请选择 `armeabi_v7a`。
@@ -1183,3 +1248,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 22. **推送剧集渐进式更新（0030）**：手机选中电视后先停止本机播放并保存进度，推送完成后**不会自动恢复**手机播放，需要用户手动重新播放；首包只解析当前集及其后 2 集，其余剧集在后台每 5 集一批解析并增量推送，任一增量包失败（电视端断连/切剧/`IGNORED`）会停止后台任务并提示已更新集数，已推送成功的部分仍可在电视端播放；剧集包上限仍为 500 集 / 2 MB（整包始终携带全部集名占位，集数极多时受 2 MB 限制）；手机端未解析集在电视端不可见，待后续增量包到达后才出现；电视端增量刷新仅在推送剧集播放页生效，若用户已退出该剧或切换到其他剧集则不打断当前页面；推送历史键自 0030 起追加剧名，旧历史靠 `vodName` 匹配恢复，若旧记录剧名与本次不一致则不会恢复进度；电视端建议与手机端同时更新到 0030：旧电视端没有 `episodes_info`（手机端按未播放过从第 0 集开始）也不识别 `mode=update`（增量包会被当作新剧集包保存并重新打开播放页，打断当前播放），因此渐进更新的「不打断播放」体验需电视端为 0030 版本。
 23. **手机版与电视完整解析版 Python 源（0031/0033）**：手机版与 0033 新增的 `leanbackPy` 电视版接回 `:pyramid`（Chaquopy Python 3.8），`minSdk` 为 21（Android 5.0+）；Android 4.4 设备无法安装这两版，但 4.4 电视版（`leanback`）继续保持 `minSdk 19` 且不含任何 Python 运行时，可照常在 4.4 电视上使用。含 Python 的 APK 体积增加约 11.8 MB（压缩后），引入 `libpython3.8.so` 等原生库与 `assets/chaquopy/`，可能被部分国产 ROM/杀毒引擎重新触发安装期「木马/病毒」误报（0025–0028 的消警措施仍保留，若出现告警请对照检查）；第三方 `.py` 源的可用性与依赖仍取决于源站和老版 pyramid 运行环境，若解析失败请改用 jar/JS 源。首次加载 `.py` 源需启动 Python 解释器，会有数秒初始化耗时；手机向 4.4 电视推送时仅发送解析出的直链与请求头，且 0032 会在推送前探测直链、依赖本机代理时自动换用可直连源，找不到则取消推送。
 24. **加固 jar 的 `SignGate`（0036）**：部分加固爬虫 jar（`np.protect`）内置的 `com.github.catvod.spider.SignGate` 在 Android 4.4（Dalvik）上被校验器拒绝（`VerifyError`），0036 由应用自身（`catvod` 模块）提供同名同包替代类，行为为“放行”——不联网拉取公告/更新、不弹提示、不阻断站点，因此加固 jar 原本自带的启动公告、版本提示、签名校验门在 4.4 版上**不会出现**（属预期取舍）；由于替代类位于应用自身类加载器且类加载父优先，该行为对**所有 Android 版本、三端 flavor 一致生效**（Android 5.0+ 同样不会再加载 jar 内原 `SignGate`，也不会出现其公告/更新提示）；若后续换成其它加固方案或其它门禁类名（不叫 `SignGate`），需另加对应替代类，届时仍会退回 0020 的重试/提示与首页临时回退逻辑。
+25. **jar 子优先类加载与 TLS 默认工厂（0037）**：0037 起爬虫 jar 内 `com.github.catvod.net./utils./bean./api./js.` 由 jar 自己的 `JarDexClassLoader` 优先加载，避免命中宿主同名类；`crawler` 接口与 0036 的 `SignGate` 替代类仍来自宿主。若将来宿主 catvod 升级、主动为 jar 提供共享接口，需注意子优先会遮蔽宿主同名实现；另外 0037 后 `HttpsURLConnection.setDefaultSSLSocketFactory` 与 `setDefaultHostnameVerifier` 为全局信任全部（TVBox 爬虫生态的必要条件），不要在同一进程内接入需要严格证书校验的敏感服务。
+26. **4.4 HTTPS 站点连通性（0038）**：0038 补齐 SNI 与全量 TLS cipher 后，仍可能遇到第三方站点后端下线、风控 403、只支持 TLS1.3 或需要现代加密套件/HTTP2 的情况；启动日志中的 `SSLCompat init/socket`、`SSLProbe HttpsURLConnection/OkHttp`、`JarDexClassLoader child-first` 可用于区分「4.4 TLS/SNI 失败」与「站点侧拒绝」。若 `SSLProbe` 显示原生与 okhttp3 都失败而站点在手机/PC 正常，通常是服务端只支持 TLS1.3 或出口网络限制，属系统/服务端边界。
+27. **4.4 TLS1.2 GCM 套件（0039）**：0039 起 `SSLCompat init provider=BCJSSE` 表示纯 Java BCTLS 已接管，若仍显示 `provider=system` 说明 BCJSSE 初始化失败（检查日志 `BCJSSE unavailable`）；捆绑 BC 1.68 使 APK 增加约 0.4 MB，且全局默认工厂为信任全部证书的 BCJSSE，不要在同一进程内接入需要严格证书校验的敏感服务。
+28. **4.4 全屏与 4K 播放（0040/0041）**：0041 已移除 API 19 上无法清除的白色焦点边框并强制全屏 Zoom 铺满；若仍有白边，可对照日志 `KitkatUI flags=... decor=WxH video=WxH resize=...` 判断是窗口未铺满还是电视 HDMI 输出分辨率/过扫描（overscan）设置问题；4K H.265 源在 4.4 上仍受纯 Java TLS 与软件解码能力限制，可在播放控制菜单切换「缩放」或较低码率线路。
+29. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。

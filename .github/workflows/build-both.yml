@@ -87,6 +87,21 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      在 Dalvik 上被校验器拒绝（VerifyError），np.protect 反射查找返回 null 导致加固站点 init 全部 NPE；
 #      应用自身（catvod 模块）提供同名同包替代类并 proguard 保留，DexClassLoader 先委托父加载器命中替代类，
 #      行为放行（blocked=false/allow=true），不联网公告、不弹提示、不阻断站点；
+# 0037 列表全空修复：jar 自带 com.github.catvod.* 与宿主 catvod 同名类 API 不一致，
+#      DexClassLoader 默认父优先命中宿主 Util/Path/Json/OkHttp（连 Util.short 字段都缺），
+#      抛 NoSuchFieldError/NoSuchMethodError 被站点 catch 吞掉导致分类有、列表全空；
+#      改为子优先加载 jar 自带实现（crawler 接口与 0036 SignGate 替代类仍父优先）；
+#      同时 SSLCompat 把带 upgradeTLS 的 this 设为 HttpsURLConnection 默认工厂并启用
+#      TLS1.1/1.2，App.onCreate 主动初始化，防止 Android 4.4 默认仅 TLSv1 握手失败；
+# 0038 4.4 HTTPS 兼容与诊断：Android 4.4 原生 HttpsURLConnection 不发送 SNI 且默认 cipher 偏旧，
+#      SSLCompat 补全 setHostname/setUseSessionTickets 反射并启用设备支持的全部 TLS_* 套件，
+#      启动时后台对比原生 HttpsURLConnection 与宿主 okhttp3 对 frodo.douban.com 的连通性并写日志；
+# 0039 捆绑 BouncyCastle BCTLS 1.68 纯 Java JSSE：Android 4.4 (API 19) 系统 TLS 栈不支持 GCM/SHA256/SHA384 套件，
+#      与只接受 ECDHE-RSA-AES*-GCM-SHA* 的现代站点无 cipher 交集，SSLCompat 优先用 BCJSSE 提供 TLS1.2 + GCM/ChaCha20；
+# 0040: 4.4 播放界面上/右/下白边——关闭 translucent 系统栏并强制 FLAG_FULLSCREEN，
+#      全屏时按 Zoom 铺满；4K 卡顿——4.4 加大 ExoPlayer 缓冲并优先 ChaCha20 套件降低 BCTLS 解密开销。
+# 0041: 4.4 播放白边——移除 API 19 上无法清除的白色焦点描边，关闭 fitSystemWindows，
+#      全屏默认强制 Zoom 并输出 KitkatUI 诊断日志。
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -118,7 +133,11 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 手机版接回 :pyramid Python 引擎（0031）
 #           + 推送前直链探测与自动换源（0032）
 #           + 电视端完整解析版 leanbackPy（0033）
-#           + 本地 jar 直接加载与容错（0035）+ 加固 jar SignGate 兼容（0036）。
+#           + 本地 jar 直接加载与容错（0035）+ 加固 jar SignGate 兼容（0036）
+#           + jar 子优先类加载与 TLS1.1/1.2 默认工厂（0037）+ SNI/cipher 全量与连通性诊断（0038）
+#           + BouncyCastle BCTLS 纯 Java JSSE 补齐 TLS1.2 GCM 套件（0039）
+#           + 4.4 播放界面全屏白边修复与 4K 缓冲/ChaCha20 调优（0040）
+#           + 4.4 播放器白色焦点边框与全屏视口/缩放修复（0041）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -484,6 +503,31 @@ jobs:
           test -f catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 catvod 缺少 SignGate 替代类"; exit 1; }
           grep -q 'public static boolean blocked()' catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 SignGate 替代类缺少 blocked 放行实现"; exit 1; }
           grep -q 'public static void boot(Context' catvod/src/main/java/com/github/catvod/spider/SignGate.java || { echo "!! 0036 SignGate 替代类缺少 boot 入口"; exit 1; }
+          # 0037: jar 子优先类加载器与 HttpsURLConnection TLS1.1/1.2 默认工厂
+          test -f app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java || { echo "!! 0037 缺少 JarDexClassLoader"; exit 1; }
+          grep -q 'new JarDexClassLoader' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0037 JarLoader 未启用子优先加载器"; exit 1; }
+          grep -q 'HttpsURLConnection.setDefaultSSLSocketFactory(this)' catvod/src/main/java/com/github/catvod/net/SSLCompat.java || { echo "!! 0037 SSLCompat 未启用 TLS1.2 默认工厂"; exit 1; }
+          grep -q 'new SSLCompat()' app/src/main/java/com/fongmi/android/tv/App.java || { echo "!! 0037 App 未主动初始化 SSLCompat"; exit 1; }
+          # 0038: SNI 反射、全量 TLS cipher 与连通性诊断
+          grep -q 'setHostname' catvod/src/main/java/com/github/catvod/net/SSLCompat.java || { echo "!! 0038 SSLCompat 缺少 SNI 反射"; exit 1; }
+          grep -q 'getSupportedCipherSuites' catvod/src/main/java/com/github/catvod/net/SSLCompat.java || { echo "!! 0038 SSLCompat 未启用全量 TLS cipher"; exit 1; }
+          grep -q 'SSLProbe' app/src/main/java/com/fongmi/android/tv/App.java || { echo "!! 0038 App 缺少连通性诊断"; exit 1; }
+          # 0039: BouncyCastle BCTLS JSSE
+          grep -q 'bctls-jdk15on:1.68' catvod/build.gradle || { echo "!! 0039 catvod 缺少 BCTLS 依赖"; exit 1; }
+          grep -q 'BouncyCastleJsseProvider' catvod/src/main/java/com/github/catvod/net/SSLCompat.java || { echo "!! 0039 SSLCompat 未启用 BCJSSE"; exit 1; }
+          grep -q 'org.bouncycastle.**' app/proguard-rules.pro || { echo "!! 0039 proguard 未保留 BouncyCastle"; exit 1; }
+          grep -q "exclude group: 'org.bouncycastle', module: 'bcprov-jdk18on'" app/build.gradle || { echo "!! 0039 app 未排除 bcprov-jdk18on"; exit 1; }
+          # 0040: 4.4 全屏白边与 4K 缓冲/ChaCha20
+          grep -q 'applyKitkatFullscreen' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0040 VideoActivity 未启用 4.4 全屏铺满"; exit 1; }
+          grep -q 'windowTranslucentStatus">false' app/src/leanback/res/values/styles.xml || { echo "!! 0040 主题未关闭半透明状态栏"; exit 1; }
+          grep -q 'setBufferDurationsMs' app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java || { echo "!! 0040 ExoUtil 未设置 4.4 大缓冲"; exit 1; }
+          grep -q 'CHACHA20' catvod/src/main/java/com/github/catvod/net/SSLCompat.java || { echo "!! 0040 SSLCompat 未前置 ChaCha20"; exit 1; }
+          # 0041: 4.4 白色焦点边框与全屏视口/缩放
+          grep -q 'selector_video' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 VideoActivity 未动态管理焦点边框"; exit 1; }
+          ! grep -q 'android:foreground' app/src/leanback/res/layout/activity_video.xml || { echo "!! 0041 布局仍保留 XML 白色边框"; exit 1; }
+          grep -q 'setFitsSystemWindows(false)' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 VideoActivity 未关闭 fitsSystemWindows"; exit 1; }
+          grep -q 'KitkatUI' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 缺少 KitkatUI 诊断日志"; exit 1; }
+          grep -q 'LAYOUT_HIDE_NAVIGATION' app/src/main/java/com/fongmi/android/tv/utils/Util.java || { echo "!! 0041 Util 未区分 4.4 沉浸标志"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -896,7 +940,12 @@ jobs:
           - 0033：电视端完整解析版 `leanbackPy`——复用电视端界面与 `:pyramid`，与手机端同样支持 Java jar / QuickJS / Python 三种爬虫，`minSdk 21`、独立包名 `com.okp`，可与 Android 4.4 兼容版（leanback，`com.ok`，`minSdk 19`）并存安装；4.4 版能力不变
           - 0035：本地 jar 直接加载与容错——本地配置 `spider` 为相对路径（如 `./jar/spider.jar`，经 Decoder 改写为 `http://<本机IP>:9978/file/...`）或 `file://` / `/sdcard/...` 时直接读取 `/sdcard` 文件交给 DexClassLoader，不再走本机 HTTP 自下载，也不受缓存配置中旧本机 IP 影响；远程 jar 失效（如 gitlink 仓库无权限返回 JSON）时回退到已校验的缓存 jar，并把接口 `message` 摘要进日志；全局 spider 预载失败不再让整份配置解析失败（站点照常列出，选中时提示具体原因）；Android 4.4 的 dex 兼容补丁副本改为写到应用内部 `cache/jar`，本地 jar 同样可补丁且不污染用户目录
           - 0036：Android 4.4 加固 jar `SignGate` 兼容——部分加固爬虫 jar（如 np.protect）里的 `com.github.catvod.spider.SignGate` 在 Android 4.4 的 Dalvik 上被校验器拒绝（`VerifyError`），导致 `np.protect` 反射查找返回 null、加固站点 `init` 抛 NPE；改由应用自身（catvod 模块）提供同名同包替代类并在 proguard 中保留，DexClassLoader 按父优先委托先加载替代类，行为保持放行（不联网公告/更新、不弹提示、不阻断站点）
-          - 本仓库 `patches/kitkat/0001…0036` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0037：Android 4.4 站点「分类有、列表全空」修复——加固 jar 自带完整 `com.github.catvod.*` 实现，与宿主 catvod 同名类 API 不一致（宿主 `Util` 缺 `short` 字段、宿主 `OkHttp` 缺 `OkResult` 与 `get/string/post` 等），`DexClassLoader` 默认父优先让 jar 站点命中宿主类抛 `NoSuchFieldError`/`NoSuchMethodError` 被站点 catch 吞掉；新增 `JarDexClassLoader` 对 `net./utils./bean./api./js.` 子优先加载（`crawler` 接口与 0036 `SignGate` 替代类仍父优先），同时修正 `SSLCompat` 把带 `upgradeTLS` 的 `this` 设为 `HttpsURLConnection` 默认工厂并启用 TLS1.1/1.2、`App.onCreate` 主动初始化，解决 Android 4.4 默认仅 TLSv1 导致 HTTPS 请求失败
+          - 0038：Android 4.4 HTTPS 兼容与诊断——原生 `HttpsURLConnection` 不发送 SNI 且默认 cipher 偏旧，`SSLCompat` 反射调用 `setHostname`/`setUseSessionTickets` 补 SNI 并启用设备支持的全部 `TLS_*` 套件（排除 SCSV），启动时后台对比原生 `HttpsURLConnection` 与宿主 okhttp3 对 `frodo.douban.com` 的连通性、记录 `SSLCompat` 协商协议与 `JarDexClassLoader` 子优先命中，把爬虫 catch 吞掉的网络异常写到 `/sdcard/oktv/oktv-debug.log`
+          - 0039：Android 4.4 TLS1.2 GCM 套件支持——系统 `SSLSocket` 的 GCM/SHA256/SHA384 套件从 API 20 才支持，与只接受 `ECDHE-RSA-AES*-GCM-SHA*` 的现代站点无 cipher 交集；捆绑 `bcprov-jdk15on:1.68` + `bctls-jdk15on:1.68` 纯 Java JSSE，`SSLCompat` 优先用 `BCJSSE`（直接传入 BC 实例绕开 4.4 系统旧版 `BC` provider 冲突），为 `HttpsURLConnection` 与宿主 okhttp3 提供 TLS1.2 + GCM/ChaCha20，失败时回退系统栈
+          - 0040：Android 4.4 播放界面全屏白边与 4K 流畅度——关闭 4.4 半透明状态/导航栏并强制 `FLAG_FULLSCREEN`，全屏时视频按 Zoom 铺满消除上/右/下白边；4.4 下 ExoPlayer 缓冲提升至 25s/60s（4s 起播、8s 重缓冲恢复）并按时间优先，BCTLS 套件列表前置 ChaCha20-Poly1305 降低纯 Java TLS 解密开销
+          - 0041：Android 4.4 播放白边根治——移除布局中 API 19 无法清除的 `selector_video` 白色前景描边（改为仅 API 23+ 动态设置），关闭 4.4 `fitSystemWindows` 与 `LAYOUT_STABLE/LAYOUT_HIDE_NAVIGATION` 沉浸标志，播放页窗口背景置黑，全屏后按 `setScale()` 统一强制 Zoom 铺满并输出 `KitkatUI` 诊断日志
+          - 本仓库 `patches/kitkat/0001…0041` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

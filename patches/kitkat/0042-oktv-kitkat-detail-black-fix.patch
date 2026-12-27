@@ -1,0 +1,156 @@
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+index 032d551..e1add4d 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java
+@@ -363,8 +363,13 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         return mBinding = ActivityVideoBinding.inflate(getLayoutInflater());
+     }
+ 
+-    // 0040/0041: 4.4 (API 19) 上 windowTranslucentStatus/Navigation 与沉浸模式组合会占用
++    // 0040/0041/0042: 4.4 (API 19) 上 windowTranslucentStatus/Navigation 与沉浸模式组合会占用
+     // 顶部、右侧与底部区域，导致播放界面只有左侧贴齐、其余三面露出白边。
++    // 0042: 窗口背景不在这里改——BaseActivity.refreshWall() 设置的壁纸就是详情/剧集页的整页背景，
++    //       在 initView() 置黑会让详情页整页变黑；改为仅全屏播放时置黑（applyKitkatWindowBackground）。
++    //       同时移除 0041 对 DecorView/ProgressLayout 的 setFitsSystemWindows(false)：4.4 的
++    //       View#setFitsSystemWindows 只翻转 FITS_SYSTEM_WINDOWS 标志位（onMeasure 才读取），
++    //       不会改变布局，反而在定制 4.4 ROM 上存在未知副作用风险。
+     private void applyKitkatFullscreen() {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) return;
+         WindowManager.LayoutParams lp = getWindow().getAttributes();
+@@ -372,20 +377,53 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         lp.flags &= ~WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
+         lp.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN;
+         getWindow().setAttributes(lp);
+-        // 0041: BaseActivity.refreshWall() 会把窗口背景设为壁纸，播放页直接置黑避免浅色露出
+-        getWindow().setBackgroundDrawableResource(android.R.color.black);
+-        // 0041: 关闭 4.4 的 fitSystemWindows，避免 DecorView 预留系统栏区域形成白边
+-        getWindow().getDecorView().setFitsSystemWindows(false);
+-        mBinding.progressLayout.setFitsSystemWindows(false);
+         // 0041: 4.4 使用不含 LAYOUT_STABLE/LAYOUT_HIDE_NAVIGATION 的沉浸标志，
+         // 防止 onWindowFocusChanged 重设标志后内容视口偏移
+         getWindow().getDecorView().setSystemUiVisibility(
+                 View.SYSTEM_UI_FLAG_LOW_PROFILE | View.SYSTEM_UI_FLAG_FULLSCREEN
+                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+-        LogFile.d("KitkatUI", "flags=" + lp.flags + " sysUi=" + getWindow().getDecorView().getSystemUiVisibility()
+-                + " decor=" + getWindow().getDecorView().getWidth() + "x" + getWindow().getDecorView().getHeight()
+-                + " video=" + mBinding.video.getWidth() + "x" + mBinding.video.getHeight()
+-                + " resize=" + getExo().getResizeMode());
++        logKitkatUi("apply");
++    }
++
++    // 0042: 仅 4.4 全屏播放时把窗口背景置黑（遮住残余浅色缝隙）；退出全屏恢复壁纸，
++    // 详情/剧集页保持 0040 之前的壁纸背景，不再整页变黑。
++    private void applyKitkatWindowBackground(boolean fullscreen) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) return;
++        if (fullscreen) getWindow().setBackgroundDrawableResource(android.R.color.black);
++        else refreshWall();
++    }
++
++    // 0042: 4.4 诊断——窗口背景、DecorView 内边距、ProgressLayout 状态与关键子视图尺寸/可见性/透明度。
++    // 用于区分详情页黑屏是「背景被置黑」「内容被隐藏/尺寸为 0」还是「内容被遮挡」。
++    private void logKitkatUi(String where) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) return;
++        try {
++            View decor = getWindow().getDecorView();
++            Drawable bg = decor.getBackground();
++            LogFile.d("KitkatUI", "[" + where + "] full=" + isFullscreen()
++                    + " flags=" + getWindow().getAttributes().flags
++                    + " sysUi=" + decor.getSystemUiVisibility()
++                    + " decor=" + decor.getWidth() + "x" + decor.getHeight()
++                    + " pad=" + decor.getPaddingLeft() + "," + decor.getPaddingTop() + "," + decor.getPaddingRight() + "," + decor.getPaddingBottom()
++                    + " bg=" + (bg == null ? "null" : bg.getClass().getSimpleName())
++                    + " pl=" + kkView(mBinding.progressLayout)
++                    + " state=" + (mBinding.progressLayout.isContent() ? "C" : mBinding.progressLayout.isEmpty() ? "E" : "P")
++                    + " video=" + kkView(mBinding.video)
++                    + " scale=" + getScale()
++                    + " resize=" + getExo().getResizeMode()
++                    + " name=" + kkView(mBinding.name) + "#" + mBinding.name.getText().length()
++                    + " scroll=" + kkView(mBinding.scroll)
++                    + " flag=" + kkView(mBinding.flag)
++                    + " ep=" + kkView(getEpisodeView())
++                    + " epN=" + (mEpisodeAdapter == null ? -1 : mEpisodeAdapter.size()));
++        } catch (Throwable e) {
++            LogFile.d("KitkatUI", "[" + where + "] log error " + e);
++        }
++    }
++
++    private static String kkView(View v) {
++        if (v == null) return "null";
++        return v.getWidth() + "x" + v.getHeight() + "@" + (v.getVisibility() == View.VISIBLE ? "V" : v.getVisibility() == View.INVISIBLE ? "I" : "G") + "a" + (int) (v.getAlpha() * 100);
+     }
+ 
+     @Override
+@@ -414,6 +452,8 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         checkCast();
+         mBinding.control.repeat.setActivated(Setting.isRepeatOne());
+         checkId();
++        // 0042: 首次布局完成后记录一次详情页真实尺寸/可见性/背景
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) mBinding.progressLayout.post(() -> logKitkatUi("initPost"));
+     }
+ 
+     @Override
+@@ -684,6 +724,8 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+     private void showEmpty() {
+         mBinding.progressLayout.showEmpty();
+         stopSearch();
++        // 0042: 空状态诊断（内容视图会被 ProgressLayout 全部 GONE，只剩空提示）
++        mBinding.progressLayout.postDelayed(() -> logKitkatUi("empty"), 300);
+     }
+ 
+     private void setDetail(Vod item) {
+@@ -713,6 +755,8 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+             mPendingEpisodes = null;
+             onEpisodesUpdated(pending);
+         }
++        // 0042: 详情内容显示 800ms 后记录关键视图尺寸/可见性/透明度/背景，定位 4.4 详情页黑屏
++        mBinding.progressLayout.postDelayed(() -> logKitkatUi("detail"), 800);
+     }
+ 
+     // 0030: 手机端后台分批解析完后续/前面剧集后增量推送，电视端静默刷新剧集列表，不打断当前播放
+@@ -990,6 +1034,7 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         setVideoForeground(null);
+         mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
+         applyKitkatFullscreen();
++        applyKitkatWindowBackground(true);
+         mBinding.flag.setSelectedPosition(getFlagPosition());
+         mDanmakuContext.setScaleTextSize(1.2f * Setting.getDanmuSize());
+         mKeyDown.setFull(true);
+@@ -998,18 +1043,23 @@ public class VideoActivity extends BaseActivity implements CustomKeyDownVod.List
+         setScale(getScale());
+         mFocus2 = null;
+         onPlay();
++        mBinding.video.postDelayed(() -> logKitkatUi("full"), 500);
+     }
+ 
+     private void exitFullscreen() {
+         setVideoForeground(ResUtil.getDrawable(R.drawable.selector_video));
+         mBinding.video.setLayoutParams(mFrameParams);
++        // 0042: 先退出全屏状态再 setScale——0041 把 setScale 放到了 setFullscreen(false) 之前，
++        // 退出瞬间 isFullscreen() 仍为 true，小窗也被强制设成 ZOOM
++        setFullscreen(false);
+         setScale(getScale());
++        applyKitkatWindowBackground(false);
+         mDanmakuContext.setScaleTextSize(0.8f * Setting.getDanmuSize());
+         getFocus1().requestFocus();
+         mKeyDown.setFull(false);
+-        setFullscreen(false);
+         mFocus2 = null;
+         hideInfo();
++        mBinding.video.postDelayed(() -> logKitkatUi("exit"), 500);
+     }
+ 
+     private void onDesc() {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+index ab1e9a7..34dc262 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+@@ -96,7 +96,8 @@ public abstract class BaseActivity extends AppCompatActivity {
+         });
+     }
+ 
+-    private void refreshWall() {
++    // 0042: 改为 protected，供 VideoActivity 在 4.4 退出全屏时恢复详情页壁纸背景
++    protected void refreshWall() {
+         try {
+             if (!customWall()) return;
+             File file = FileUtil.getWall(Setting.getWall());

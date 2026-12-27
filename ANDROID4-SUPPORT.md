@@ -57,9 +57,10 @@
 | `0039-oktv-kitkat-bctls-gcm.patch` | 5（修改） | 捆绑 BouncyCastle BCTLS 1.68 纯 Java JSSE，补齐 API 19 系统 TLS 栈缺失的 TLS1.2 GCM/SHA256/SHA384 套件 |
 | `0040-oktv-kitkat-fullscreen-4k-tuning.patch` | 4（修改） | 4.4 播放界面关闭半透明系统栏并强制全屏铺满消除上/右/下白边；4K 缓冲加大与 ChaCha20 优先降低 BCTLS 解密开销 |
 | `0041-oktv-kitkat-player-border-white.patch` | 3（修改） | 移除 API 19 无法清除的 `selector_video` 白色焦点描边、关闭 4.4 `fitSystemWindows` 与易偏移沉浸标志、全屏强制 Zoom 并输出 `KitkatUI` 诊断日志 |
+| `0042-oktv-kitkat-detail-black-fix.patch` | 2（修改） | 修复 4.4 详情/剧集页整页变黑：窗口背景改为仅全屏播放时置黑、退出全屏 `refreshWall()` 恢复壁纸；移除 0041 的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 缩放时序；`KitkatUI` 诊断扩展到详情页各视图 |
 
 
-四十个补丁按 0001 → 0002 → … → 0041 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十一个补丁按 0001 → 0002 → … → 0042 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1160,6 +1161,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0039 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31171867 B / `mobile` 43044217 B / `leanbackPy` 42997787 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`d76eacad…` / `ab42968f…` / `41767959…`） |
 | 0040 补丁对 0039 快照 `git apply --check` | `_ok/patchgen8` 提交 `37960ec` 生成，127 行、4 个 `diff --git`（`styles.xml`/`VideoActivity.java`/`ExoUtil.java`/`SSLCompat.java`）；在 0039 快照上 `git apply --check` 通过（0 reject），应用后 4 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
 | 0041 补丁对 0040 快照 `git apply --check` | `_ok/patchgen8` 提交生成，113 行、3 个 `diff --git`（`VideoActivity.java`/`activity_video.xml`/`Util.java`）；在 0040 快照上 `git apply --check` 通过（0 reject），工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
+| 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
 | 0040 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172227 B / `mobile` 43044239 B / `leanbackPy` 42997492 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`c2adbc72…` / `d81f0e1b…` / `52f25b63…`） |
 | 0036 补丁对 0035 快照 `git apply --check` | `_ok/patchgen8` 提交 `1c718e0` 生成，204 行、2 个 `diff --git`（`app/proguard-rules.pro` + 新增 `catvod/.../SignGate.java` 185 行）；在 0035 工作树正向 `git apply --check` 通过（0 reject），应用后两文件与 patchgen8 一致（忽略 CRLF） |
@@ -1220,9 +1223,18 @@ E/JarDiag: np lookup SignGate.boot -> null
 - **视口与缩放覆盖**：`BaseActivity.refreshWall()` 会在 `setContentView` 时把窗口背景覆盖为用户壁纸，`Util.hideSystemUI()` 的 `LAYOUT_STABLE`/`LAYOUT_HIDE_NAVIGATION` 又在 `onWindowFocusChanged` 中反复重设，4.4 上会让内容视口预留系统栏区域；同时 `checkHistory()` 在播放初始化时调用 `setScale(getScale())`（默认 0=FIT），把 0040 的 `RESIZE_MODE_ZOOM` 覆盖回 FIT。0041 在 `applyKitkatFullscreen()` 中把窗口背景置黑、关闭 `fitSystemWindows`、API 19 使用不含布局预留标志的沉浸集合并输出 `KitkatUI` 诊断日志（flags/sysUi/decor/video/resize）；`setScale()` 统一在 API 19 全屏且默认比例时强制 `RESIZE_MODE_ZOOM`，`enterFullscreen()` 在 `setFullscreen(true)` 之后调用 `setScale(getScale())` 防止被覆盖。
 - **空列表与 VerifyError 的真实归因（同批日志）**：最新日志 13:40 全站搜索「悲惨世界」中，8 个站点返回非空结果、25 个站点由源站直接返回 `{"list":[]}`（如 `新6V: {"msg":"搜索没有命中：悲惨世界","list":[]}`、`大米星球: {"msg":"short body (0 bytes) from https://dmyy22.com","list":[]}`），另有 10 个网盘/聚合类爬虫（`MiaoKan4K`、`YeZi`、`HuaJuanPan`、`KuaiYingPan`、`WanOuPan`、`OuGePan`、`HuBanPan`、`MuOuPan`、`DuoDuoPan`、`WangPanJuHe`）在 Dalvik 上实例化抛 `VerifyError`。这些是源站接口与加固 jar 自身的 4.4 兼容性问题，并非 TLS 失败：同批日志 `SSLProbe provider=BCJSSE cipher=TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256`、`OkHttp len=181 provider=BCJSSE`，且切换 `cy_tiantang` 首页/分类页均正常返回 21 条数据。
 
+## 四十六、0042：0041 详情/剧集页整页变黑修复（2 个文件，修改 2）
+
+0041 真机日志（`oktv-debug-0042.log`，含 5 条 `D/KitkatUI` 证明为 0041 构建）中，首页与搜索正常、进入详情页（14:40:32 罗摩衍那：传奇崛起、14:46:25 功夫）后详情接口均返回数据，但用户看到「整个剧集界面都黑了」。逐行核对 0041 改动并用 AOSP `kitkat-release` 源码验证后定位：
+
+- **根因：`applyKitkatFullscreen()` 在 `initView()` 就把窗口背景置黑**。`BaseActivity.setContentView()` 会调用 `refreshWall()` 把窗口背景设为壁纸，而 `activity_video.xml` 根布局 `ProgressLayout` 及其子视图均无背景色，**详情/剧集页的整页背景一直就是这层窗口壁纸**；0041 在 `initView()` 里 `getWindow().setBackgroundDrawableResource(android.R.color.black)` 直接把壁纸替换成纯黑——而详情页本身是「透明底 + 白色文字 + 选集」，于是整页只剩黑色（首页/搜索页不经 `applyKitkatFullscreen()`，所以首页正常）。
+- **`setFitsSystemWindows(false)` 无实际作用**：0041 对 `DecorView` 与 `ProgressLayout` 调用它想「避免预留系统栏区域」，但 AOSP 4.4 `View#setFitsSystemWindows` 仅翻转 `FITS_SYSTEM_WINDOWS` 标志位（`setFlags` 内无任何布局/可见性副作用，只在 `fitSystemWindows` 里读写 padding），既不影响白边，反而在定制 4.4 ROM 上存在未知副作用风险。0042 直接移除这两处调用。
+- **`exitFullscreen()` 时序 bug**：0041 的 `setScale()` 在 API 19 全屏且 `scale==0` 时强制 `RESIZE_MODE_ZOOM`，而 `exitFullscreen()` 中 `setScale(getScale())` 排在 `setFullscreen(false)` 之前，退出瞬间 `isFullscreen()` 仍为 `true`，小窗也被设成 ZOOM（会裁切小窗画面）。0042 把 `setFullscreen(false)` 提前到 `setScale(getScale())` 之前。
+- **0042 实现**：新增 `applyKitkatWindowBackground(boolean fullscreen)`——仅 4.4 全屏播放时把窗口背景置黑（遮住残余浅色缝隙），退出全屏调用 `BaseActivity.refreshWall()`（改为 `protected`）恢复壁纸；`initView()` 不再改窗口背景，详情/剧集页恢复 0040 之前的壁纸背景。`KitkatUI` 诊断扩展为 `apply/initPost/detail/empty/full/exit` 六个时机，记录 `full/flags/sysUi/decor/pad(DecorView 内边距)/bg(窗口背景类型)/pl(ProgressLayout 尺寸+可见性+透明度)/state(C/E/P)/video/scale/resize/name/scroll/flag/ep/epN`，若后续仍异常可从日志直接区分「背景被置黑」「内容被隐藏/尺寸为 0」「内容被遮挡」。
+
 ---
 
-## 四十六、Android 4.4 上的已知边界
+## 四十七、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1251,5 +1263,5 @@ E/JarDiag: np lookup SignGate.boot -> null
 25. **jar 子优先类加载与 TLS 默认工厂（0037）**：0037 起爬虫 jar 内 `com.github.catvod.net./utils./bean./api./js.` 由 jar 自己的 `JarDexClassLoader` 优先加载，避免命中宿主同名类；`crawler` 接口与 0036 的 `SignGate` 替代类仍来自宿主。若将来宿主 catvod 升级、主动为 jar 提供共享接口，需注意子优先会遮蔽宿主同名实现；另外 0037 后 `HttpsURLConnection.setDefaultSSLSocketFactory` 与 `setDefaultHostnameVerifier` 为全局信任全部（TVBox 爬虫生态的必要条件），不要在同一进程内接入需要严格证书校验的敏感服务。
 26. **4.4 HTTPS 站点连通性（0038）**：0038 补齐 SNI 与全量 TLS cipher 后，仍可能遇到第三方站点后端下线、风控 403、只支持 TLS1.3 或需要现代加密套件/HTTP2 的情况；启动日志中的 `SSLCompat init/socket`、`SSLProbe HttpsURLConnection/OkHttp`、`JarDexClassLoader child-first` 可用于区分「4.4 TLS/SNI 失败」与「站点侧拒绝」。若 `SSLProbe` 显示原生与 okhttp3 都失败而站点在手机/PC 正常，通常是服务端只支持 TLS1.3 或出口网络限制，属系统/服务端边界。
 27. **4.4 TLS1.2 GCM 套件（0039）**：0039 起 `SSLCompat init provider=BCJSSE` 表示纯 Java BCTLS 已接管，若仍显示 `provider=system` 说明 BCJSSE 初始化失败（检查日志 `BCJSSE unavailable`）；捆绑 BC 1.68 使 APK 增加约 0.4 MB，且全局默认工厂为信任全部证书的 BCJSSE，不要在同一进程内接入需要严格证书校验的敏感服务。
-28. **4.4 全屏与 4K 播放（0040/0041）**：0041 已移除 API 19 上无法清除的白色焦点边框并强制全屏 Zoom 铺满；若仍有白边，可对照日志 `KitkatUI flags=... decor=WxH video=WxH resize=...` 判断是窗口未铺满还是电视 HDMI 输出分辨率/过扫描（overscan）设置问题；4K H.265 源在 4.4 上仍受纯 Java TLS 与软件解码能力限制，可在播放控制菜单切换「缩放」或较低码率线路。
+28. **4.4 全屏与 4K 播放（0040/0041/0042）**：0041 已移除 API 19 上无法清除的白色焦点边框并强制全屏 Zoom 铺满；0042 把「窗口背景置黑」限制为仅全屏播放时生效、退出全屏恢复壁纸（详情页不再整页变黑），并修正退出全屏时小窗被强制 ZOOM 的时序问题；若仍有白边，可对照日志 `KitkatUI [full] ... flags=... decor=WxH pad=l,t,r,b bg=... video=WxH@V resize=...` 判断是窗口未铺满、DecorView 被加了内边距还是电视 HDMI 输出分辨率/过扫描（overscan）设置问题；4K H.265 源在 4.4 上仍受纯 Java TLS 与软件解码能力限制，可在播放控制菜单切换「缩放」或较低码率线路。
 29. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。

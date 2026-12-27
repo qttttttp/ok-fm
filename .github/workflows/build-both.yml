@@ -102,6 +102,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      全屏时按 Zoom 铺满；4K 卡顿——4.4 加大 ExoPlayer 缓冲并优先 ChaCha20 套件降低 BCTLS 解密开销。
 # 0041: 4.4 播放白边——移除 API 19 上无法清除的白色焦点描边，关闭 fitSystemWindows，
 #      全屏默认强制 Zoom 并输出 KitkatUI 诊断日志。
+# 0042: 4.4 详情/剧集页整页变黑——窗口背景仅在进入全屏时置黑、退出全屏恢复壁纸，
+#      修正 exitFullscreen() 缩放时序并补充详情页各视图诊断日志。
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -137,7 +139,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + jar 子优先类加载与 TLS1.1/1.2 默认工厂（0037）+ SNI/cipher 全量与连通性诊断（0038）
 #           + BouncyCastle BCTLS 纯 Java JSSE 补齐 TLS1.2 GCM 套件（0039）
 #           + 4.4 播放界面全屏白边修复与 4K 缓冲/ChaCha20 调优（0040）
-#           + 4.4 播放器白色焦点边框与全屏视口/缩放修复（0041）。
+#           + 4.4 播放器白色焦点边框与全屏视口/缩放修复（0041）
+#           + 4.4 详情页壁纸背景恢复与退出全屏缩放时序修复（0042）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -525,9 +528,12 @@ jobs:
           # 0041: 4.4 白色焦点边框与全屏视口/缩放
           grep -q 'selector_video' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 VideoActivity 未动态管理焦点边框"; exit 1; }
           ! grep -q 'android:foreground' app/src/leanback/res/layout/activity_video.xml || { echo "!! 0041 布局仍保留 XML 白色边框"; exit 1; }
-          grep -q 'setFitsSystemWindows(false)' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 VideoActivity 未关闭 fitsSystemWindows"; exit 1; }
           grep -q 'KitkatUI' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0041 缺少 KitkatUI 诊断日志"; exit 1; }
           grep -q 'LAYOUT_HIDE_NAVIGATION' app/src/main/java/com/fongmi/android/tv/utils/Util.java || { echo "!! 0041 Util 未区分 4.4 沉浸标志"; exit 1; }
+          # 0042: 4.4 详情页背景恢复与退出全屏缩放时序
+          ! grep -q '\.setFitsSystemWindows(false)' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0042 VideoActivity 不应再调用 setFitsSystemWindows(false)"; exit 1; }
+          grep -q 'applyKitkatWindowBackground' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0042 VideoActivity 缺少全屏/详情背景切换"; exit 1; }
+          grep -q 'protected void refreshWall' app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java || { echo "!! 0042 BaseActivity.refreshWall 未开放给子类"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -945,7 +951,8 @@ jobs:
           - 0039：Android 4.4 TLS1.2 GCM 套件支持——系统 `SSLSocket` 的 GCM/SHA256/SHA384 套件从 API 20 才支持，与只接受 `ECDHE-RSA-AES*-GCM-SHA*` 的现代站点无 cipher 交集；捆绑 `bcprov-jdk15on:1.68` + `bctls-jdk15on:1.68` 纯 Java JSSE，`SSLCompat` 优先用 `BCJSSE`（直接传入 BC 实例绕开 4.4 系统旧版 `BC` provider 冲突），为 `HttpsURLConnection` 与宿主 okhttp3 提供 TLS1.2 + GCM/ChaCha20，失败时回退系统栈
           - 0040：Android 4.4 播放界面全屏白边与 4K 流畅度——关闭 4.4 半透明状态/导航栏并强制 `FLAG_FULLSCREEN`，全屏时视频按 Zoom 铺满消除上/右/下白边；4.4 下 ExoPlayer 缓冲提升至 25s/60s（4s 起播、8s 重缓冲恢复）并按时间优先，BCTLS 套件列表前置 ChaCha20-Poly1305 降低纯 Java TLS 解密开销
           - 0041：Android 4.4 播放白边根治——移除布局中 API 19 无法清除的 `selector_video` 白色前景描边（改为仅 API 23+ 动态设置），关闭 4.4 `fitSystemWindows` 与 `LAYOUT_STABLE/LAYOUT_HIDE_NAVIGATION` 沉浸标志，播放页窗口背景置黑，全屏后按 `setScale()` 统一强制 Zoom 铺满并输出 `KitkatUI` 诊断日志
-          - 本仓库 `patches/kitkat/0001…0041` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0042：修正 0041 在详情页 `initView()` 中把窗口背景置黑导致详情/剧集页整页变黑——窗口背景改为仅进入全屏播放时置黑、退出全屏调用 `BaseActivity.refreshWall()` 恢复壁纸（详情页保持原壁纸背景）；移除 0041 对 `DecorView`/`ProgressLayout` 无实际作用的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 中 `setScale()` 早于 `setFullscreen(false)` 的时序问题（原会让小窗也按全屏规则强制 ZOOM）；`KitkatUI` 诊断扩展为 `[apply]/[initPost]/[detail]/[empty]/[full]/[exit]`，记录 `bg`/`pad`/`pl`/`state`/`video`/`name`/`scroll`/`flag`/`ep` 等尺寸、可见性与透明度
+          - 本仓库 `patches/kitkat/0001…0042` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

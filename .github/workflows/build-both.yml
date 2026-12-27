@@ -104,6 +104,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      全屏默认强制 Zoom 并输出 KitkatUI 诊断日志。
 # 0042: 4.4 详情/剧集页整页变黑——窗口背景仅在进入全屏时置黑、退出全屏恢复壁纸，
 #      修正 exitFullscreen() 缩放时序并补充详情页各视图诊断日志。
+# 0043: 豆瓣等 csp 站点列表时有时无/重启后全空——一个加固 spider VerifyError 不再连带清掉
+#      同 jar 的类加载器与其他站点实例（resetLoader 改为 resetSpider 只重置失败站点），
+#      配置重载保留 DexClassLoader 复用（加固壳二次初始化在旧进程里会静默失败），
+#      并在首页/分类/详情/搜索空结果时记录原始返回长度与 spider 类名辅助定位。
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -140,7 +144,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + BouncyCastle BCTLS 纯 Java JSSE 补齐 TLS1.2 GCM 套件（0039）
 #           + 4.4 播放界面全屏白边修复与 4K 缓冲/ChaCha20 调优（0040）
 #           + 4.4 播放器白色焦点边框与全屏视口/缩放修复（0041）
-#           + 4.4 详情页壁纸背景恢复与退出全屏缩放时序修复（0042）。
+#           + 4.4 详情页壁纸背景恢复与退出全屏缩放时序修复（0042）
+#           + 4.4 豆瓣站点列表时有时无/重载全空修复：spider 失败只重置自身、配置重载复用类加载器（0043）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -534,6 +539,11 @@ jobs:
           ! grep -q '\.setFitsSystemWindows(false)' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0042 VideoActivity 不应再调用 setFitsSystemWindows(false)"; exit 1; }
           grep -q 'applyKitkatWindowBackground' app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java || { echo "!! 0042 VideoActivity 缺少全屏/详情背景切换"; exit 1; }
           grep -q 'protected void refreshWall' app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java || { echo "!! 0042 BaseActivity.refreshWall 未开放给子类"; exit 1; }
+          # 0043: 加固 spider 失败只重置自身、配置重载复用类加载器
+          grep -q 'resetSpider(jaKey, key)' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0043 JarLoader 未改为只重置失败站点"; exit 1; }
+          ! grep -q 'resetLoader' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0043 JarLoader 仍存在会清空整个 jar 的 resetLoader"; exit 1; }
+          grep -q 'clear() 保留 loader' app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java || { echo "!! 0043 JarLoader.clear 未保留类加载器"; exit 1; }
+          grep -q 'home empty raw len=' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0043 SiteViewModel 缺少空结果诊断"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -952,7 +962,8 @@ jobs:
           - 0040：Android 4.4 播放界面全屏白边与 4K 流畅度——关闭 4.4 半透明状态/导航栏并强制 `FLAG_FULLSCREEN`，全屏时视频按 Zoom 铺满消除上/右/下白边；4.4 下 ExoPlayer 缓冲提升至 25s/60s（4s 起播、8s 重缓冲恢复）并按时间优先，BCTLS 套件列表前置 ChaCha20-Poly1305 降低纯 Java TLS 解密开销
           - 0041：Android 4.4 播放白边根治——移除布局中 API 19 无法清除的 `selector_video` 白色前景描边（改为仅 API 23+ 动态设置），关闭 4.4 `fitSystemWindows` 与 `LAYOUT_STABLE/LAYOUT_HIDE_NAVIGATION` 沉浸标志，播放页窗口背景置黑，全屏后按 `setScale()` 统一强制 Zoom 铺满并输出 `KitkatUI` 诊断日志
           - 0042：修正 0041 在详情页 `initView()` 中把窗口背景置黑导致详情/剧集页整页变黑——窗口背景改为仅进入全屏播放时置黑、退出全屏调用 `BaseActivity.refreshWall()` 恢复壁纸（详情页保持原壁纸背景）；移除 0041 对 `DecorView`/`ProgressLayout` 无实际作用的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 中 `setScale()` 早于 `setFullscreen(false)` 的时序问题（原会让小窗也按全屏规则强制 ZOOM）；`KitkatUI` 诊断扩展为 `[apply]/[initPost]/[detail]/[empty]/[full]/[exit]`，记录 `bg`/`pad`/`pl`/`state`/`video`/`name`/`scroll`/`flag`/`ep` 等尺寸、可见性与透明度
-          - 本仓库 `patches/kitkat/0001…0042` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0043：豆瓣（`cy_douban_search` / `cy_douban`）等加固 jar 站点「列表时有时无、配置重载后全空」修复——全网搜索时约 10 个加固 spider 在 4.4 上 `VerifyError`，旧逻辑每次失败都 `resetLoader` 清空同 jar 的类加载器与**全部**站点实例（含正常的豆瓣），重建实例后 np.protect 加固壳在旧进程里二次初始化解密静默失败，请求根本不发出（固定 ~2.8s 返回空且无任何 TLS socket 日志）；改为只 `resetSpider` 重置失败站点自身；`VodConfig` 配置重载（`clear()`）保留 DexClassLoader/proxy 方法，`parseJar` 直接复用（同一次进程内加固壳只需成功初始化一次）；首页/分类/详情/搜索空结果时记录原始返回长度与 spider 类名（`home empty raw len=` / `category empty` / `detail empty` / `search empty`），区分「加固壳静默失败」与「站点本身无内容」
+          - 本仓库 `patches/kitkat/0001…0043` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

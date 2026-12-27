@@ -1,0 +1,129 @@
+From 3262ffd83f29c22761005e298c9f951e553662e3 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sun, 27 Dec 2026 18:33:27 +0800
+Subject: [PATCH] kitkat patch 0043: stop resetting whole jar loader on one
+ hardened spider failure; reuse DexClassLoader on config reload; add
+ empty-result diagnostics
+
+---
+ .../android/tv/api/loader/JarLoader.java      | 36 +++++++++----------
+ .../android/tv/model/SiteViewModel.java       | 11 +++++-
+ 2 files changed, 28 insertions(+), 19 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+index 617e05b..107b997 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarLoader.java
+@@ -58,9 +58,10 @@ public class JarLoader {
+     }
+ 
+     public void clear() {
++        // 0043: 只销毁 spider 实例并清空实例缓存，保留已加载的 DexClassLoader、proxy 方法与尺寸记录。
++        // 配置重载/刷新（VodConfig.clear）时 jar 文件未变化，parseJar 直接复用现有 loader，
++        // 避免 np.protect 加固壳在旧进程里二次初始化后解密静默失败导致站点全部空列表。
+         for (Spider spider : spiders.values()) App.execute(spider::destroy);
+-        loaders.clear();
+-        methods.clear();
+         spiders.clear();
+         setLastError(null);
+     }
+@@ -249,6 +250,7 @@ public class JarLoader {
+     }
+ 
+     public synchronized void parseJar(String key, String jar) {
++        // 0043: clear() 保留 loader，配置重载时这里直接复用已加载的类加载器
+         if (loaders.containsKey(key)) return;
+         LogFile.d("JarLoader", "parseJar key=" + key + " jar=" + brief(jar));
+         setLastError(null);
+@@ -310,9 +312,12 @@ public class JarLoader {
+         } catch (Throwable e) {
+             cause = e;
+             LogFile.e("JarLoader", "getSpider failed key=" + key + " api=" + api + " jar=" + brief(jar), e);
+-            // 0020: 加固壳（如 np.protect）的类静态状态被首次初始化污染后无法复用时，
+-            // 换一个全新的 DexClassLoader（静态字段重新初始化）再试一次，仍失败才判定为不可用。
+-            if (resetLoader(Util.md5(jar))) {
++            // 0043: 只重置失败的这个 spider 实例后重试一次；不再清空同 jar 的 loader 与其他 spider 实例，
++            // 否则一个加固 spider 的 VerifyError 会把同 jar 里正常的站点（如 DoubanSearch）一起打掉，
++            // 重建后 np.protect 加固壳在旧进程里静默失败，表现为站点列表全空
++            String jaKey = Util.md5(jar);
++            if (loaders.containsKey(jaKey)) {
++                resetSpider(jaKey, key);
+                 try {
+                     Spider spider = createSpider(key, api, ext, jar);
+                     LogFile.d("JarLoader", "getSpider retry ok key=" + key + " api=" + api);
+@@ -350,21 +355,16 @@ public class JarLoader {
+         return spider;
+     }
+ 
+-    private boolean resetLoader(String jaKey) {
+-        boolean removed = loaders.remove(jaKey) != null;
+-        methods.remove(jaKey);
+-        Iterator<Map.Entry<String, Spider>> iterator = spiders.entrySet().iterator();
+-        while (iterator.hasNext()) {
+-            Map.Entry<String, Spider> entry = iterator.next();
+-            if (entry.getKey().startsWith(jaKey)) {
+-                try {
+-                    entry.getValue().destroy();
+-                } catch (Throwable ignored) {
+-                }
+-                iterator.remove();
++    // 0043: 只移除指定站点自己的 spider 实例（destroy + 从缓存摘除），保留同 jar 其他站点的实例与类加载器
++    private void resetSpider(String jaKey, String key) {
++        Spider failed = spiders.remove(jaKey + key);
++        if (failed != null) {
++            LogFile.d("JarLoader", "resetSpider key=" + key + " api=" + failed.getClass().getName());
++            try {
++                failed.destroy();
++            } catch (Throwable ignored) {
+             }
+         }
+-        return removed;
+     }
+ 
+     private String hint(Throwable e) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index e25c1b7..2370e3e 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -127,6 +127,8 @@ public class SiteViewModel extends ViewModel {
+             String homeVideoContent = spider.homeVideoContent();
+             SpiderDebug.log(homeVideoContent);
+             result.setList(Result.fromJson(homeVideoContent).getList());
++            // 0043: 首页空列表时记录原始返回长度与 spider 实例，区分「加固壳静默失败返回空」与「站点本身无内容」
++            if (result.getList().isEmpty()) LogFile.d("SiteViewModel", "home empty raw len=" + homeContent.length() + "/" + homeVideoContent.length() + " spider=" + spider.getClass().getName());
+             return result;
+         } else if (site.getType() == 4) {
+             ArrayMap<String, String> params = new ArrayMap<>();
+@@ -189,7 +191,10 @@ public class SiteViewModel extends ViewModel {
+                 Spider spider = getSpider(site, true);
+                 String categoryContent = spider.categoryContent(tid, page, filter, extend);
+                 SpiderDebug.log(categoryContent);
+-                return Result.fromJson(categoryContent);
++                // 0043: 分类空列表时记录原始返回长度与 spider 实例（区分加固壳静默失败与站点无内容）
++                Result result = Result.fromJson(categoryContent);
++                if (result.getList().isEmpty()) LogFile.d("SiteViewModel", "category empty tid=" + tid + " page=" + page + " raw len=" + categoryContent.length() + " spider=" + spider.getClass().getName());
++                return result;
+             } else {
+                 ArrayMap<String, String> params = new ArrayMap<>();
+                 if (site.getType() == 1 && !extend.isEmpty()) params.put("f", App.gson().toJson(extend));
+@@ -217,6 +222,8 @@ public class SiteViewModel extends ViewModel {
+                 Spider spider = getSpider(site, true);
+                 String detailContent = spider.detailContent(Arrays.asList(id));
+                 SpiderDebug.log(detailContent);
++                // 0043: 详情空列表时记录原始返回长度与 spider 实例（区分加固壳静默失败与站点无内容）
++                if (detailContent.length() < 40) LogFile.d("SiteViewModel", "detail empty raw len=" + detailContent.length() + " id=" + id + " spider=" + spider.getClass().getName());
+                 Result result = Result.fromJson(detailContent);
+                 if (!result.getList().isEmpty()) result.getList().get(0).setVodFlags();
+                 if (!result.getList().isEmpty()) Source.get().parse(result.getList().get(0).getVodFlags());
+@@ -507,6 +514,8 @@ public class SiteViewModel extends ViewModel {
+                 String searchContent = getSpider(site, false).searchContent(Trans.t2s(keyword), false, page);
+                 SpiderDebug.log(site.getName() + "," + searchContent);
+                 Result result = Result.fromJson(searchContent);
++                // 0043: 搜索空结果时记录原始返回长度，区分加固壳静默失败与站点真的没搜到
++                if (result.getList().isEmpty()) LogFile.d("SiteViewModel", "search empty site=" + site.getKey() + " page=" + page + " raw len=" + searchContent.length());
+                 for (Vod vod : result.getList()) vod.setSite(site);
+                 return result;
+             } else {
+-- 
+2.55.0.windows.3
+

@@ -58,9 +58,10 @@
 | `0040-oktv-kitkat-fullscreen-4k-tuning.patch` | 4（修改） | 4.4 播放界面关闭半透明系统栏并强制全屏铺满消除上/右/下白边；4K 缓冲加大与 ChaCha20 优先降低 BCTLS 解密开销 |
 | `0041-oktv-kitkat-player-border-white.patch` | 3（修改） | 移除 API 19 无法清除的 `selector_video` 白色焦点描边、关闭 4.4 `fitSystemWindows` 与易偏移沉浸标志、全屏强制 Zoom 并输出 `KitkatUI` 诊断日志 |
 | `0042-oktv-kitkat-detail-black-fix.patch` | 2（修改） | 修复 4.4 详情/剧集页整页变黑：窗口背景改为仅全屏播放时置黑、退出全屏 `refreshWall()` 恢复壁纸；移除 0041 的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 缩放时序；`KitkatUI` 诊断扩展到详情页各视图 |
+| `0043-oktv-kitkat-spider-reset-loader-reuse.patch` | 2（修改） | 豆瓣等加固 jar 站点「列表时有时无、配置重载后全空」修复：一个加固 spider 失败只 `resetSpider` 重置自身（不再 `resetLoader` 清空整个 jar 的类加载器与全部站点实例）；`JarLoader.clear()` 保留 DexClassLoader/proxy 方法（配置重载时 `parseJar` 直接复用，同进程加固壳只需成功初始化一次）；首页/分类/详情/搜索空结果记录原始返回长度与 spider 类名 |
 
 
-四十一个补丁按 0001 → 0002 → … → 0042 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十二个补丁按 0001 → 0002 → … → 0043 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1161,6 +1162,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0039 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31171867 B / `mobile` 43044217 B / `leanbackPy` 42997787 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`d76eacad…` / `ab42968f…` / `41767959…`） |
 | 0040 补丁对 0039 快照 `git apply --check` | `_ok/patchgen8` 提交 `37960ec` 生成，127 行、4 个 `diff --git`（`styles.xml`/`VideoActivity.java`/`ExoUtil.java`/`SSLCompat.java`）；在 0039 快照上 `git apply --check` 通过（0 reject），应用后 4 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
 | 0041 补丁对 0040 快照 `git apply --check` | `_ok/patchgen8` 提交生成，113 行、3 个 `diff --git`（`VideoActivity.java`/`activity_video.xml`/`Util.java`）；在 0040 快照上 `git apply --check` 通过（0 reject），工作流结构校验 `ALL_STRUCT_OK`、YAML 3 jobs 通过 |
+| 0043 补丁对 0042 快照 `git apply --check` | `_ok/patchgen8` 提交 `3262ffd` 生成，129 行、2 个 `diff --git`（`JarLoader.java`/`SiteViewModel.java`）；在 0042 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后两文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043 结构校验四项通过 |
+| 0043 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173456 B / `mobile` 43044936 B / `leanbackPy` 42997866 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7cfd8623…` / `1306ae6d…` / `2d688446…`） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1234,7 +1237,19 @@ E/JarDiag: np lookup SignGate.boot -> null
 
 ---
 
-## 四十七、Android 4.4 上的已知边界
+## 四十七、0043：豆瓣等加固 jar 站点列表时有时无 / 重载后全空修复（2 个文件，修改 2）
+
+用户反馈「douban 搜索这个里面其它页面，偶尔刷出前面两个列表，后面的刷不出，重启应用后前两个也刷不出」，随附 `oktv-debug-0043.log`（788,919 B / 4,908 行，27 个 session，`pkg=com.ok sdk=19 release=4.4.2`，含 0042 `KitkatUI` 日志，确认为 0042 构建）。日志显示 0042 修复在真机生效（进入详情/全屏/退出背景切换正常），豆瓣空列表为长期既有问题（历史日志中 `SSLCompat` socket 计数 0038=0 → 0039=20 → 0041=49 → 0042=135 → 0043=8），不是 0040–0042 回归；`frodo.douban.com` 本地直连可达（HTTP 400 = 缺 apiKey，正常），排除 TLS/BCJSSE、DNS、IP 限流。
+
+逐行核对 `JarLoader.java` / `SiteViewModel.java` 后定位两条失效路径：
+
+- **路径一：一个加固 spider 失败连带打掉整个 jar 站点**。`JarLoader.getSpider()` 失败时调用 `resetLoader(jaKey)`，而它 `loaders.remove(jaKey)` 并遍历 `spiders` 把以 `jaKey` 为前缀的**全部** spider 实例 destroy 移除。全网搜索 93 站中约 10 个加固 spider（`MiaoKan4K`/`YeZi`/`HuaJuanPan`/`KuaiYingPan`/`DuoDuoPan`/`OuGePan`/`MuOuPan`/`WangPanJuHe` 等）在 4.4 上 `java.lang.VerifyError` → 每次 `getSpider failed`/`retry failed` 都清空整个 jar 的 loader 与实例，连带打掉原本正常的 `DoubanSearch`；实例被重建后，np.protect 加固壳在旧进程里二次初始化静默失败，后续请求在加固壳内被直接吞掉——没有 `SSLCompat socket provider=` 日志、固定 ~2838 ms 返回 `list=0`，即「偶尔刷出前两个、后面刷不出」。
+- **路径二：配置重载重建加固壳**。`VodConfig.clear()` → `BaseLoader.get().clear()` → `jarLoader.clear()` 清掉 `loaders` → `parseJar` 新建 `JarDexClassLoader` → 同进程内 np.protect 解密二次初始化失败 → 首页/分类 `list=0`（重启应用后前两个也刷不出）。
+- **0043 实现**：① `getSpider()` 失败只调用新增的 `resetSpider(jaKey, key)`（只 destroy + remove 该 `spKey = jaKey + key` 对应实例，其他站点实例与类加载器保持不动），并记录 `getSpider retry ok key=... api=...`；删除 `resetLoader`。② `JarLoader.clear()` 只销毁 spider 并清空实例缓存，保留已加载的 `DexClassLoader`、proxy 方法与尺寸记录，`parseJar()` 检测到 `loaders` 已有该 key 时直接返回复用。③ `SiteViewModel` 的 `loadHome`/`categoryContent`/`detailContent`/`searchContent` 的 type==3 分支在结果为空时记录原始返回长度与头部（`home empty raw len=`、`category empty`、`detail empty`、`search empty`），便于区分「加固壳静默失败」与「站点本身无内容」。
+
+---
+
+## 四十八、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1264,4 +1279,5 @@ E/JarDiag: np lookup SignGate.boot -> null
 26. **4.4 HTTPS 站点连通性（0038）**：0038 补齐 SNI 与全量 TLS cipher 后，仍可能遇到第三方站点后端下线、风控 403、只支持 TLS1.3 或需要现代加密套件/HTTP2 的情况；启动日志中的 `SSLCompat init/socket`、`SSLProbe HttpsURLConnection/OkHttp`、`JarDexClassLoader child-first` 可用于区分「4.4 TLS/SNI 失败」与「站点侧拒绝」。若 `SSLProbe` 显示原生与 okhttp3 都失败而站点在手机/PC 正常，通常是服务端只支持 TLS1.3 或出口网络限制，属系统/服务端边界。
 27. **4.4 TLS1.2 GCM 套件（0039）**：0039 起 `SSLCompat init provider=BCJSSE` 表示纯 Java BCTLS 已接管，若仍显示 `provider=system` 说明 BCJSSE 初始化失败（检查日志 `BCJSSE unavailable`）；捆绑 BC 1.68 使 APK 增加约 0.4 MB，且全局默认工厂为信任全部证书的 BCJSSE，不要在同一进程内接入需要严格证书校验的敏感服务。
 28. **4.4 全屏与 4K 播放（0040/0041/0042）**：0041 已移除 API 19 上无法清除的白色焦点边框并强制全屏 Zoom 铺满；0042 把「窗口背景置黑」限制为仅全屏播放时生效、退出全屏恢复壁纸（详情页不再整页变黑），并修正退出全屏时小窗被强制 ZOOM 的时序问题；若仍有白边，可对照日志 `KitkatUI [full] ... flags=... decor=WxH pad=l,t,r,b bg=... video=WxH@V resize=...` 判断是窗口未铺满、DecorView 被加了内边距还是电视 HDMI 输出分辨率/过扫描（overscan）设置问题；4K H.265 源在 4.4 上仍受纯 Java TLS 与软件解码能力限制，可在播放控制菜单切换「缩放」或较低码率线路。
-29. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。
+29. **豆瓣等加固 jar 站点列表时有时无 / 重载后全空（0043）**：0043 起单个加固 spider 失败不再清空同 jar 其他站点与类加载器，配置重载复用已有 `DexClassLoader`；若更新后仍出现空列表且日志出现 `home empty raw len=0` / `category empty` / `detail empty` / `search empty`（带 spider 类名与原始返回长度），说明请求仍未发出或站点返回空，请回传含 `JarLoader`/`SiteViewModel` 行的日志；加固壳 `np.protect` 内部无法插桩，只能依据有无 `SSLCompat socket provider=` 判定请求是否发出。
+30. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。

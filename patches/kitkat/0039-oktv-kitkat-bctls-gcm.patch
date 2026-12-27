@@ -1,0 +1,198 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 9338249..055ee09 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -185,7 +185,10 @@ dependencies {
+     implementation 'com.google.net.cronet:cronet-okhttp:0.1.0'
+     implementation 'com.google.zxing:core:3.3.0'
+     implementation 'com.guolindev.permissionx:permissionx:1.7.0'
+-    implementation 'com.hierynomus:smbj:0.13.0'
++    // 0039: 排除 smbj 传递的 bcprov-jdk18on（Java 8 字节码，API 19 不兼容），统一使用 bcprov-jdk15on:1.68
++    implementation('com.hierynomus:smbj:0.13.0') {
++        exclude group: 'org.bouncycastle', module: 'bcprov-jdk18on'
++    }
+     implementation 'com.tencent.tbs:tbssdk:44286'
+     implementation 'javax.servlet:javax.servlet-api:3.1.0'
+     implementation 'org.chromium.net:cronet-embedded:76.3809.111'
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 8713393..42b2b49 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -109,4 +109,8 @@
+ -keep class com.chaquo.python.** { *; }
+ 
+ # 0037: jar 子优先类加载器
+--keep class com.fongmi.android.tv.api.loader.JarDexClassLoader { *; }
+\ No newline at end of file
++-keep class com.fongmi.android.tv.api.loader.JarDexClassLoader { *; }
++
++# 0039: BouncyCastle BCTLS（按算法名反射查找，禁止 R8 裁剪）
++-keep class org.bouncycastle.** { *; }
++-dontwarn org.bouncycastle.**
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/App.java b/app/src/main/java/com/fongmi/android/tv/App.java
+index 98e5dbf..8fd5eea 100644
+--- a/app/src/main/java/com/fongmi/android/tv/App.java
++++ b/app/src/main/java/com/fongmi/android/tv/App.java
+@@ -130,18 +130,18 @@ public class App extends Application {
+         execute(() -> {
+             String probe = "https://frodo.douban.com/api/v2/movie/hot_gaia";
+             try {
+-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(probe).openConnection();
++                javax.net.ssl.HttpsURLConnection conn = (javax.net.ssl.HttpsURLConnection) new java.net.URL(probe).openConnection();
+                 conn.setConnectTimeout(8000);
+                 conn.setReadTimeout(8000);
+                 int code = conn.getResponseCode();
+-                LogFile.d("SSLProbe", "HttpsURLConnection code=" + code + " type=" + conn.getContentType());
++                LogFile.d("SSLProbe", "HttpsURLConnection code=" + code + " cipher=" + conn.getCipherSuite() + " provider=" + SSLCompat.provider() + " type=" + conn.getContentType());
+                 conn.disconnect();
+             } catch (Throwable e) {
+-                LogFile.e("SSLProbe", "HttpsURLConnection failed", e);
++                LogFile.e("SSLProbe", "HttpsURLConnection failed provider=" + SSLCompat.provider(), e);
+             }
+             try {
+                 String body = OkHttp.string(probe);
+-                LogFile.d("SSLProbe", "OkHttp len=" + (body == null ? -1 : body.length()));
++                LogFile.d("SSLProbe", "OkHttp len=" + (body == null ? -1 : body.length()) + " provider=" + SSLCompat.provider());
+             } catch (Throwable e) {
+                 LogFile.e("SSLProbe", "OkHttp failed", e);
+             }
+diff --git a/catvod/build.gradle b/catvod/build.gradle
+index 611dcf8..599165e 100644
+--- a/catvod/build.gradle
++++ b/catvod/build.gradle
+@@ -22,4 +22,7 @@ dependencies {
+     api 'com.orhanobut:logger:2.2.0'
+     api 'com.squareup.okhttp3:okhttp:' + okhttpVersion
+     api 'com.squareup.okhttp3:okhttp-dnsoverhttps:' + okhttpVersion
++    // 0039: Android 4.4 系统 TLS 栈不支持 GCM 套件，使用 BouncyCastle BCTLS 纯 Java JSSE
++    implementation 'org.bouncycastle:bcprov-jdk15on:1.68'
++    implementation 'org.bouncycastle:bctls-jdk15on:1.68'
+ }
+\ No newline at end of file
+diff --git a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+index ba4ab64..7614936 100644
+--- a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
++++ b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+@@ -4,10 +4,14 @@ import android.annotation.SuppressLint;
+ 
+ import com.github.catvod.utils.LogFile;
+ 
++import org.bouncycastle.jce.provider.BouncyCastleProvider;
++import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
++
+ import java.io.IOException;
+ import java.lang.reflect.Method;
+ import java.net.InetAddress;
+ import java.net.Socket;
++import java.security.Provider;
+ import java.security.cert.X509Certificate;
+ import java.util.Arrays;
+ import java.util.LinkedList;
+@@ -21,37 +25,74 @@ import javax.net.ssl.X509TrustManager;
+ 
+ public class SSLCompat extends SSLSocketFactory {
+ 
++    private static volatile SSLSocketFactory bcFactory;
++
+     private SSLSocketFactory factory;
+     private String[] cipherSuites;
+     private String[] protocols;
++    private String provider = "system";
+ 
+     public SSLCompat() {
+         try {
+-            SSLSocketFactory def = (SSLSocketFactory) SSLSocketFactory.getDefault();
+-            SSLSocketFactory base = def instanceof SSLCompat ? ((SSLCompat) def).factory : def;
++            // 0039: Android 4.4 (API 19) 系统 SSLSocket 不支持 GCM/SHA256/SHA384 套件（API 20+ 才有），
++            // 而现代站点（如 frodo.douban.com）只接受 ECDHE-RSA-AES*-GCM-SHA*，
++            // 与系统栈无 cipher 交集，会出现 SSL23_GET_SERVER_HELLO:sslv3 alert handshake failure。
++            // 使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 TLS1.2 + GCM/ChaCha20。
++            SSLSocketFactory bc = getBouncyCastleFactory();
++            if (bc != null) {
++                factory = bc;
++                provider = "BCJSSE";
++            } else {
++                SSLContext context = SSLContext.getInstance("TLS");
++                context.init(null, new X509TrustManager[]{TM}, null);
++                factory = context.getSocketFactory();
++            }
++            SSLSocket socket = (SSLSocket) factory.createSocket();
+             List<String> list = new LinkedList<>();
+-            SSLSocket socket = (SSLSocket) base.createSocket();
+-            for (String protocol : socket.getSupportedProtocols()) if (!protocol.toUpperCase().contains("SSL")) list.add(protocol);
++            for (String protocol : socket.getSupportedProtocols()) {
++                String upper = protocol.toUpperCase();
++                if (!upper.contains("SSL") && (upper.equals("TLSV1.2") || upper.equals("TLSV1.1") || upper.equals("TLSV1"))) list.add(protocol);
++            }
+             protocols = list.toArray(new String[0]);
+-            // 0038: Android 4.4 默认 enabled cipher 偏旧，使用设备支持的全部 TLS_* 套件，
+-            // 避免与服务端 ECDHE-RSA-AES*-GCM 无交集导致握手失败
+             List<String> ciphers = new LinkedList<>();
+-            for (String cipher : socket.getSupportedCipherSuites()) if (cipher.startsWith("TLS_") && !cipher.contains("EMPTY_RENEGOTIATION")) ciphers.add(cipher);
++            for (String cipher : socket.getSupportedCipherSuites()) {
++                if (cipher.startsWith("TLS_") && !cipher.contains("EMPTY_RENEGOTIATION") && !cipher.contains("_NULL_")) ciphers.add(cipher);
++            }
+             cipherSuites = ciphers.toArray(new String[0]);
+-            SSLContext context = SSLContext.getInstance("TLS");
+-            context.init(null, new X509TrustManager[]{TM}, null);
+             // 0037: 必须把带 upgradeTLS 的 this 设为 HttpsURLConnection 默认工厂，
+             // 否则 jar 内 URL.openConnection()/HttpsURLConnection 仍只启用 TLSv1（Android 4.4）
+-            factory = context.getSocketFactory();
+             HttpsURLConnection.setDefaultSSLSocketFactory(this);
+             HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+-            LogFile.d("SSLCompat", "init protocols=" + Arrays.toString(protocols) + " ciphers=" + cipherSuites.length);
++            LogFile.d("SSLCompat", "init provider=" + provider + " protocols=" + Arrays.toString(protocols) + " ciphers=" + cipherSuites.length);
+         } catch (Exception e) {
+             LogFile.e("SSLCompat", "init failed", e);
+             e.printStackTrace();
+         }
+     }
+ 
++    private static SSLSocketFactory getBouncyCastleFactory() {
++        if (bcFactory != null) return bcFactory;
++        synchronized (SSLCompat.class) {
++            if (bcFactory != null) return bcFactory;
++            try {
++                // 直接传入 BC 实例，绕开 Android 4.4 系统自带的旧版 "BC" provider 名称冲突
++                Provider jsse = new BouncyCastleJsseProvider(new BouncyCastleProvider());
++                SSLContext context = SSLContext.getInstance("TLS", jsse);
++                context.init(null, new X509TrustManager[]{TM}, null);
++                bcFactory = context.getSocketFactory();
++                return bcFactory;
++            } catch (Throwable e) {
++                LogFile.e("SSLCompat", "BCJSSE unavailable, fallback to system TLS", e);
++                return null;
++            }
++        }
++    }
++
++    public static String provider() {
++        SSLSocketFactory def = HttpsURLConnection.getDefaultSSLSocketFactory();
++        return def instanceof SSLCompat ? ((SSLCompat) def).provider : "other";
++    }
++
+     @Override
+     public String[] getDefaultCipherSuites() {
+         return cipherSuites != null ? cipherSuites : (factory == null ? new String[0] : factory.getDefaultCipherSuites());
+@@ -101,9 +142,8 @@ public class SSLCompat extends SSLSocketFactory {
+         try {
+             if (protocols != null) ssl.setEnabledProtocols(protocols);
+             if (cipherSuites != null) ssl.setEnabledCipherSuites(cipherSuites);
+-            // 0038: Android 4.4 HttpsURLConnection 不发送 SNI，反射补 setHostname
+-            // （与 okhttp3 AndroidPlatform.configureTlsExtensions 同款，4.4 为 org.apache.harmony...OpenSSLSocketImpl）
+-            if (host != null) {
++            // BCJSSE 通过 createSocket 传入的 host 自动设置 SNI；系统栈需反射补 setHostname
++            if (host != null && !"BCJSSE".equals(provider)) {
+                 try {
+                     Method setHostname = ssl.getClass().getMethod("setHostname", String.class);
+                     setHostname.invoke(ssl, host);
+@@ -115,7 +155,7 @@ public class SSLCompat extends SSLSocketFactory {
+                 } catch (Throwable ignored) {
+                 }
+             }
+-            LogFile.d("SSLCompat", "socket host=" + host + " protocols=" + Arrays.toString(ssl.getEnabledProtocols()));
++            LogFile.d("SSLCompat", "socket provider=" + provider + " class=" + ssl.getClass().getSimpleName() + " host=" + host + " protocols=" + Arrays.toString(ssl.getEnabledProtocols()));
+         } catch (Throwable e) {
+             LogFile.e("SSLCompat", "upgradeTLS failed host=" + host, e);
+         }

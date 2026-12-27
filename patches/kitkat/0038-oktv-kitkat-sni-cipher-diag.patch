@@ -1,0 +1,197 @@
+diff --git a/app/src/main/java/com/fongmi/android/tv/App.java b/app/src/main/java/com/fongmi/android/tv/App.java
+index 6ea1e10..98e5dbf 100644
+--- a/app/src/main/java/com/fongmi/android/tv/App.java
++++ b/app/src/main/java/com/fongmi/android/tv/App.java
+@@ -111,6 +111,7 @@ public class App extends Application {
+     public void onCreate() {
+         super.onCreate();
+         Notify.createChannel();
++        LogFile.init(this);
+         LanguageUtil.init(this);
+         Logger.addLogAdapter(getLogAdapter());
+         // 0037: 主动初始化 TLS1.1/1.2 默认工厂，保证 jar 内 HttpsURLConnection 也能协商 TLS1.2
+@@ -118,13 +119,33 @@ public class App extends Application {
+         OkHttp.get().setProxy(Setting.getProxy());
+         OkHttp.get().setDoh(Doh.objectFrom(Setting.getDoh()));
+         CaocConfig.Builder.create().backgroundMode(CaocConfig.BACKGROUND_MODE_SILENT).errorActivity(CrashActivity.class).apply();
+-        LogFile.init(this);
+         String version = "";
+         try {
+             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+         } catch (Throwable ignored) {
+         }
+         LogFile.d("App", "onCreate pkg=" + getPackageName() + " version=" + version + " sdk=" + Build.VERSION.SDK_INT + " release=" + Build.VERSION.RELEASE + " model=" + Build.MODEL + " log=" + LogFile.path());
++        // 0038: 对比原生 HttpsURLConnection 与宿主 okhttp3 对同一 HTTPS 主机的连通性，
++        // 把 4.4 上被爬虫 catch 吞掉的网络异常写入日志
++        execute(() -> {
++            String probe = "https://frodo.douban.com/api/v2/movie/hot_gaia";
++            try {
++                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(probe).openConnection();
++                conn.setConnectTimeout(8000);
++                conn.setReadTimeout(8000);
++                int code = conn.getResponseCode();
++                LogFile.d("SSLProbe", "HttpsURLConnection code=" + code + " type=" + conn.getContentType());
++                conn.disconnect();
++            } catch (Throwable e) {
++                LogFile.e("SSLProbe", "HttpsURLConnection failed", e);
++            }
++            try {
++                String body = OkHttp.string(probe);
++                LogFile.d("SSLProbe", "OkHttp len=" + (body == null ? -1 : body.length()));
++            } catch (Throwable e) {
++                LogFile.e("SSLProbe", "OkHttp failed", e);
++            }
++        });
+         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+             LogFile.e("Crash", "uncaught in " + thread.getName(), throwable);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java b/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java
+index 0388bdf..c76c248 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/loader/JarDexClassLoader.java
+@@ -1,5 +1,11 @@
+ package com.fongmi.android.tv.api.loader;
+ 
++import com.github.catvod.utils.LogFile;
++
++import java.util.Collections;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
++
+ import dalvik.system.DexClassLoader;
+ 
+ /**
+@@ -18,6 +24,8 @@ public class JarDexClassLoader extends DexClassLoader {
+             "com.github.catvod.api.",
+             "com.github.catvod.js."
+     };
++    // 0038: 仅记录首次子优先命中的关键类，确认加载器生效且不刷屏
++    private static final Set<String> LOGGED = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+ 
+     public JarDexClassLoader(String dexPath, String optimizedDirectory, String librarySearchPath, ClassLoader parent) {
+         super(dexPath, optimizedDirectory, librarySearchPath, parent);
+@@ -30,6 +38,7 @@ public class JarDexClassLoader extends DexClassLoader {
+             if (clz == null) {
+                 try {
+                     clz = findClass(name);
++                    if (LOGGED.add(name)) LogFile.d("JarDexClassLoader", "child-first " + name);
+                 } catch (ClassNotFoundException ignored) {
+                     clz = super.loadClass(name, false);
+                 }
+diff --git a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+index d1d336e..ba4ab64 100644
+--- a/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
++++ b/catvod/src/main/java/com/github/catvod/net/SSLCompat.java
+@@ -2,12 +2,14 @@ package com.github.catvod.net;
+ 
+ import android.annotation.SuppressLint;
+ 
++import com.github.catvod.utils.LogFile;
++
+ import java.io.IOException;
++import java.lang.reflect.Method;
+ import java.net.InetAddress;
+ import java.net.Socket;
+ import java.security.cert.X509Certificate;
+ import java.util.Arrays;
+-import java.util.HashSet;
+ import java.util.LinkedList;
+ import java.util.List;
+ 
+@@ -31,12 +33,11 @@ public class SSLCompat extends SSLSocketFactory {
+             SSLSocket socket = (SSLSocket) base.createSocket();
+             for (String protocol : socket.getSupportedProtocols()) if (!protocol.toUpperCase().contains("SSL")) list.add(protocol);
+             protocols = list.toArray(new String[0]);
+-            List<String> allowedCiphers = Arrays.asList("TLS_RSA_WITH_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", "TLS_ECHDE_RSA_WITH_AES_128_GCM_SHA256", "TLS_RSA_WITH_3DES_EDE_CBC_SHA", "TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA", "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA", "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA");
+-            List<String> availableCiphers = Arrays.asList(socket.getSupportedCipherSuites());
+-            HashSet<String> preferredCiphers = new HashSet<>(allowedCiphers);
+-            preferredCiphers.retainAll(availableCiphers);
+-            preferredCiphers.addAll(new HashSet<>(Arrays.asList(socket.getEnabledCipherSuites())));
+-            cipherSuites = preferredCiphers.toArray(new String[0]);
++            // 0038: Android 4.4 默认 enabled cipher 偏旧，使用设备支持的全部 TLS_* 套件，
++            // 避免与服务端 ECDHE-RSA-AES*-GCM 无交集导致握手失败
++            List<String> ciphers = new LinkedList<>();
++            for (String cipher : socket.getSupportedCipherSuites()) if (cipher.startsWith("TLS_") && !cipher.contains("EMPTY_RENEGOTIATION")) ciphers.add(cipher);
++            cipherSuites = ciphers.toArray(new String[0]);
+             SSLContext context = SSLContext.getInstance("TLS");
+             context.init(null, new X509TrustManager[]{TM}, null);
+             // 0037: 必须把带 upgradeTLS 的 this 设为 HttpsURLConnection 默认工厂，
+@@ -44,7 +45,9 @@ public class SSLCompat extends SSLSocketFactory {
+             factory = context.getSocketFactory();
+             HttpsURLConnection.setDefaultSSLSocketFactory(this);
+             HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
++            LogFile.d("SSLCompat", "init protocols=" + Arrays.toString(protocols) + " ciphers=" + cipherSuites.length);
+         } catch (Exception e) {
++            LogFile.e("SSLCompat", "init failed", e);
+             e.printStackTrace();
+         }
+     }
+@@ -62,41 +65,60 @@ public class SSLCompat extends SSLSocketFactory {
+     @Override
+     public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+         Socket ssl = factory.createSocket(s, host, port, autoClose);
+-        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl);
++        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl, host);
+         return ssl;
+     }
+ 
+     @Override
+     public Socket createSocket(String host, int port) throws IOException {
+         Socket ssl = factory.createSocket(host, port);
+-        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl);
++        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl, host);
+         return ssl;
+     }
+ 
+     @Override
+     public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+         Socket ssl = factory.createSocket(host, port, localHost, localPort);
+-        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl);
++        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl, host);
+         return ssl;
+     }
+ 
+     @Override
+     public Socket createSocket(InetAddress host, int port) throws IOException {
+         Socket ssl = factory.createSocket(host, port);
+-        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl);
++        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl, host.getHostAddress());
+         return ssl;
+     }
+ 
+     @Override
+     public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+         Socket ssl = factory.createSocket(address, port, localAddress, localPort);
+-        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl);
++        if (ssl instanceof SSLSocket) upgradeTLS((SSLSocket) ssl, address.getHostAddress());
+         return ssl;
+     }
+ 
+-    private void upgradeTLS(SSLSocket ssl) {
+-        if (protocols != null) ssl.setEnabledProtocols(protocols);
+-        if (cipherSuites != null) ssl.setEnabledCipherSuites(cipherSuites);
++    private void upgradeTLS(SSLSocket ssl, String host) {
++        try {
++            if (protocols != null) ssl.setEnabledProtocols(protocols);
++            if (cipherSuites != null) ssl.setEnabledCipherSuites(cipherSuites);
++            // 0038: Android 4.4 HttpsURLConnection 不发送 SNI，反射补 setHostname
++            // （与 okhttp3 AndroidPlatform.configureTlsExtensions 同款，4.4 为 org.apache.harmony...OpenSSLSocketImpl）
++            if (host != null) {
++                try {
++                    Method setHostname = ssl.getClass().getMethod("setHostname", String.class);
++                    setHostname.invoke(ssl, host);
++                } catch (Throwable ignored) {
++                }
++                try {
++                    Method tickets = ssl.getClass().getMethod("setUseSessionTickets", boolean.class);
++                    tickets.invoke(ssl, true);
++                } catch (Throwable ignored) {
++                }
++            }
++            LogFile.d("SSLCompat", "socket host=" + host + " protocols=" + Arrays.toString(ssl.getEnabledProtocols()));
++        } catch (Throwable e) {
++            LogFile.e("SSLCompat", "upgradeTLS failed host=" + host, e);
++        }
+     }
+ 
+     @SuppressLint({"TrustAllX509TrustManager", "CustomX509TrustManager"})

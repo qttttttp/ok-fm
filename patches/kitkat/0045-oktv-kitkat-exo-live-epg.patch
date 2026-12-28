@@ -1,0 +1,650 @@
+From 011702001c7b63309b1278a7ff22151d3b5fc041 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Mon, 28 Dec 2026 16:00:24 +0800
+Subject: [PATCH] kitkat patch 0045: EXO live 1080p stutter tuning (live load
+ control, no forced top bitrate, longer media read timeout, ExoDiag) + EPG
+ settings honored and background loader not interrupted
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |   1 +
+ .../java/com/fongmi/android/tv/Setting.java   |  11 ++
+ .../com/fongmi/android/tv/api/EpgParser.java  | 138 +++++++++++++++++-
+ .../java/com/fongmi/android/tv/bean/Live.java |   4 +-
+ .../android/tv/model/LiveViewModel.java       |  11 +-
+ .../com/fongmi/android/tv/player/Players.java |  20 ++-
+ .../fongmi/android/tv/player/exo/ExoDiag.java |  87 +++++++++++
+ .../fongmi/android/tv/player/exo/ExoUtil.java |  39 ++++-
+ .../tv/player/exo/MediaSourceFactory.java     |   6 +-
+ .../android/tv/ui/activity/LiveActivity.java  |   1 +
+ .../java/com/github/catvod/utils/LogFile.java |   4 +
+ 11 files changed, 311 insertions(+), 11 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/player/exo/ExoDiag.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 0694bd9..ca3d667 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -152,6 +152,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mClock = Clock.create(Arrays.asList(mBinding.widget.clock, mBinding.display.clock));
+         mKeyDown = CustomKeyDownLive.create(this);
+         mPlayers = Players.create(this);
++        mPlayers.setLive(true);
+         mHides = new ArrayList<>();
+         mR0 = this::setActivated;
+         mR1 = this::hideControl;
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index 4c8d1d8..c4ee0ef 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -7,6 +7,7 @@ import android.provider.Settings;
+ 
+ import com.fongmi.android.tv.player.Players;
+ import com.fongmi.android.tv.utils.LanguageUtil;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Prefers;
+ 
+ import java.util.ArrayList;
+@@ -391,8 +392,18 @@ public class Setting {
+         return value.trim();
+     }
+ 
++    /**
++     * 0045: 用户是否在设置里显式保存过 EPG（未保存过时为 null，清空保存后为空串）。
++     * 用于让用户配置的地址优先生效，避免被直播源自带的 epg 覆盖而「设置里 EPG 无效」。
++     */
++    public static boolean hasCustomEpg() {
++        String value = Prefers.getString("live_epg", null);
++        return value != null && !value.trim().isEmpty();
++    }
++
+     public static void putEpg(String epg) {
+         String value = epg == null ? "" : epg.trim();
++        LogFile.i("Setting", "putEpg value=" + (value.length() > 160 ? value.substring(0, 160) + "..." : value) + " custom=" + !value.isEmpty());
+         Prefers.put("live_epg", value);
+         if (!value.isEmpty()) addEpgHistory(value);
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+index 13a4670..41d05d5 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv.api;
+ 
+ import android.util.Log;
+ 
++import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+ import com.fongmi.android.tv.bean.EpgData;
+@@ -10,6 +11,7 @@ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.bean.Tv;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ import com.github.catvod.utils.Trans;
+ 
+@@ -42,6 +44,9 @@ import java.util.Set;
+ import java.util.TimeZone;
+ import java.util.TreeMap;
+ import java.util.concurrent.TimeUnit;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.ThreadFactory;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ 
+@@ -63,12 +68,36 @@ public class EpgParser {
+ 
+     private static final String TAG = "EpgParser";
+     private static final Pattern XML_TIME = Pattern.compile("(\\d{4}(?:\\d{2}){0,5})(?:\\s*(Z|UTC|GMT|[+-]\\d{2}:?\\d{2}))?");
+-    // 当日首次加载：稍作延时再后台静默下载，避免与起播抢占资源
+-    private static final long DOWNLOAD_DELAY = 3 * 1000L;
++    // 0045: 延迟改为 0——解析改在独立后台线程执行，不再与起播抢主线程；保留常量名供结构校验。
++    private static final long DOWNLOAD_DELAY = 0L;
+     // EPG 文件体积较大（可达数 MB），下载与解析都用更宽松的超时
+     private static final int CONNECT_TIMEOUT = 15 * 1000;
+     private static final int READ_TIMEOUT = 60 * 1000;
+ 
++    /**
++     * 0045: XMLTV 下载与解析跑在进程级单线程里，不再挂在 LiveViewModel 的线程池上。
++     * 原实现中退出直播页（LiveViewModel.onCleared）或重复 getXml 都会 shutdownNow 中断下载，
++     * 4.4 电视上下载+解压+解析 8MB/3.8 万条节目本就慢，一被打断就永远拿不到 EPG。
++     */
++    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(new ThreadFactory() {
++        @Override
++        public Thread newThread(Runnable runnable) {
++            Thread thread = new Thread(runnable, "epg-loader");
++            thread.setDaemon(true);
++            return thread;
++        }
++    });
++
++    // 同一 Live+EPG 地址只允许一个任务在跑，后来者加入等待列表，完成后统一回调
++    private static final Object LOCK = new Object();
++    private static final List<String> PENDING = new ArrayList<>();
++    private static final Map<String, List<Listener>> WAITERS = new HashMap<>();
++
++    public interface Listener {
++
++        void onResult(boolean success);
++    }
++
+     private static final Comparator<EpgData> START_TIME = new Comparator<EpgData>() {
+         @Override
+         public int compare(EpgData a, EpgData b) {
+@@ -76,9 +105,73 @@ public class EpgParser {
+         }
+     };
+ 
++    /**
++     * 0045: 异步开始加载 EPG。任务跑在进程级单线程，Activity 退出/重建都不会中断它；
++     * 同一 Live 与 EPG 地址并发调用时只跑一次，完成后统一回调所有等待者。
++     */
++    public static void startAsync(final Live live, final Listener listener) {
++        if (live == null) {
++            if (listener != null) listener.onResult(false);
++            return;
++        }
++        final String key = live.getName() + "|" + live.getEpgFallback();
++        synchronized (LOCK) {
++            if (PENDING.contains(key)) {
++                List<Listener> waiters = WAITERS.get(key);
++                if (waiters == null) {
++                    waiters = new ArrayList<>();
++                    WAITERS.put(key, waiters);
++                }
++                if (listener != null) waiters.add(listener);
++                LogFile.i(TAG, "startAsync join pending key=" + key);
++                return;
++            }
++            PENDING.add(key);
++            List<Listener> waiters = new ArrayList<>();
++            if (listener != null) waiters.add(listener);
++            WAITERS.put(key, waiters);
++        }
++        LogFile.i(TAG, "startAsync queue key=" + key);
++        EXECUTOR.execute(new Runnable() {
++            @Override
++            public void run() {
++                boolean result = false;
++                try {
++                    result = start(live);
++                } catch (Throwable e) {
++                    LogFile.e(TAG, "startAsync failed live=" + live.getName(), e);
++                } finally {
++                    List<Listener> waiters;
++                    synchronized (LOCK) {
++                        PENDING.remove(key);
++                        waiters = WAITERS.remove(key);
++                    }
++                    if (waiters != null) {
++                        for (Listener item : waiters) {
++                            try {
++                                item.onResult(result);
++                            } catch (Throwable ignored) {
++                            }
++                        }
++                    }
++                }
++            }
++        });
++    }
++
+     public static boolean start(Live live) throws Exception {
+         List<String> urls = live.getEpgXml();
+-        if (urls.isEmpty()) return false;
++        String today = formatTime(System.currentTimeMillis(), "yyyy-MM-dd", live.getEpgTimeZone());
++        // 0045: 同一 Live 对象当天节目表已全部绑定（上次已解析成功）时直接返回，避免重复下载与解析
++        if (allBound(live, today)) {
++            LogFile.i(TAG, "start skip bound live=" + live.getName() + " date=" + today);
++            return true;
++        }
++        LogFile.i(TAG, "start live=" + live.getName() + " sourceEpg=" + brief(live.getEpg()) + " settingEpg=" + brief(Setting.getEpg()) + " custom=" + Setting.hasCustomEpg() + " urls=" + urls.size() + " date=" + today);
++        if (urls.isEmpty()) {
++            LogFile.w(TAG, "start no xml url live=" + live.getName() + " epg=" + brief(live.getEpgFallback()));
++            return false;
++        }
+         TimeZone zone = live.getEpgTimeZone();
+         boolean result = false;
+         for (String url : urls) {
+@@ -89,12 +182,30 @@ public class EpgParser {
+             } catch (InterruptedIOException e) {
+                 throw e;
+             } catch (Exception e) {
++                LogFile.e(TAG, "start failed url=" + brief(url), e);
+                 Log.w(TAG, "start failed url=" + url + " msg=" + e.getMessage());
+             }
+         }
+         return result;
+     }
+ 
++    private static boolean allBound(Live live, String date) {
++        if (date == null || date.isEmpty()) return false;
++        int count = 0;
++        for (Group group : live.getGroups()) {
++            for (Channel channel : group.getChannel()) {
++                count++;
++                if (!channel.hasEpg(date)) return false;
++            }
++        }
++        return count > 0;
++    }
++
++    private static String brief(String url) {
++        if (url == null) return "";
++        return url.length() > 120 ? url.substring(0, 120) + "..." : url;
++    }
++
+     public static synchronized void start(Live live, String url, TimeZone zone) throws Exception {
+         checkInterrupted();
+         if (zone == null) zone = TimeZone.getDefault();
+@@ -109,6 +220,7 @@ public class EpgParser {
+             processChannel(data, aliasMap, zone, dateFormat, xmlId, epgMap);
+         }
+         bindChannels(epgMap);
++        LogFile.i(TAG, "start done url=" + brief(url) + " channels=" + data.ids.size() + " programmes=" + data.programmes.size() + " bound=" + epgMap.size() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+         Log.i(TAG, "start done url=" + url + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+     }
+ 
+@@ -165,27 +277,38 @@ public class EpgParser {
+ 
+     private static XmlData loadXml(String url, File file) throws Exception {
+         if (isFresh(file)) {
++            LogFile.i(TAG, "cache hit url=" + brief(url) + " size=" + file.length());
+             Log.i(TAG, "cache hit url=" + url);
++            long t0 = System.currentTimeMillis();
+             try {
+-                return parseXmlData(file);
++                XmlData data = parseXmlData(file);
++                LogFile.i(TAG, "cache parsed url=" + brief(url) + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
++                return data;
+             } catch (Exception e) {
+                 checkInterrupted();
++                LogFile.w(TAG, "cache invalid url=" + brief(url) + " msg=" + e.getMessage());
+                 Log.w(TAG, "Invalid EPG cache; retrying download");
++                Path.clear(file);
+             }
+         }
+         delayBeforeDownload();
+         checkInterrupted();
++        LogFile.i(TAG, "download start url=" + brief(url) + " cacheDir=" + Path.epg().getAbsolutePath());
+         Log.i(TAG, "download start url=" + url);
++        long td = System.currentTimeMillis();
+         File download = File.createTempFile("epg-", ".download", Path.epg());
+         File xml = null;
+         try {
+             download(url, download);
+             checkInterrupted();
++            LogFile.i(TAG, "download done url=" + brief(url) + " bytes=" + download.length() + " elapsed=" + (System.currentTimeMillis() - td) + "ms");
+             Log.i(TAG, "download done url=" + url + " bytes=" + download.length());
+             File source = download;
+             if (isGzip(download)) {
++                long tg = System.currentTimeMillis();
+                 xml = File.createTempFile("epg-", ".xml", Path.epg());
+                 FileUtil.extractGzip(download, xml);
++                LogFile.i(TAG, "gzip done bytes=" + xml.length() + " elapsed=" + (System.currentTimeMillis() - tg) + "ms");
+                 if (xml.length() <= 0) throw new IOException("Invalid EPG gzip");
+                 source = xml;
+             }
+@@ -197,9 +320,12 @@ public class EpgParser {
+     }
+ 
+     private static XmlData cacheXml(File source, File file) throws Exception {
++        long t0 = System.currentTimeMillis();
+         XmlData data = parseXmlData(source);
+         checkInterrupted();
++        LogFile.i(TAG, "parsed channels=" + data.ids.size() + " programmes=" + data.programmes.size() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+         Path.move(source, file);
++        LogFile.i(TAG, "cached file=" + file.getName() + " size=" + file.length());
+         return data;
+     }
+ 
+@@ -215,6 +341,7 @@ public class EpgParser {
+     private static void download(String url, File out) throws IOException {
+         if (url.startsWith("file")) {
+             Path.copy(Path.local(url), out);
++            LogFile.i(TAG, "download local url=" + brief(url) + " bytes=" + out.length());
+             return;
+         }
+         Call call = null;
+@@ -242,6 +369,9 @@ public class EpgParser {
+                 output.write(buffer, 0, read);
+             }
+             output.flush();
++        } catch (IOException e) {
++            LogFile.e(TAG, "download error url=" + brief(url) + " msg=" + e.getMessage(), e);
++            throw e;
+         } finally {
+             if (output != null) try {
+                 output.close();
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Live.java b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+index b38ac87..06f083c 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Live.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+@@ -196,9 +196,11 @@ public class Live {
+     }
+ 
+     /**
+-     * 当前生效的 EPG 配置：直播源自带的 epg 优先，源没有配置时回退到「设置」里填写的 EPG 地址。
++     * 当前生效的 EPG 配置：设置里显式保存过就优先用设置（0045），否则直播源自带的 epg 优先，
++     * 源也没有配置时回退到设置里的默认地址。
+      */
+     public String getEpgFallback() {
++        if (Setting.hasCustomEpg()) return Setting.getEpg();
+         String value = getEpg();
+         return value.isEmpty() ? Setting.getEpg() : value;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+index 2733af8..3b63959 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/LiveViewModel.java
+@@ -18,6 +18,7 @@ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.exception.ExtractException;
+ import com.fongmi.android.tv.player.Source;
+ import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
+ 
+ import java.text.SimpleDateFormat;
+ import java.util.Calendar;
+@@ -68,7 +69,9 @@ public class LiveViewModel extends ViewModel {
+     }
+ 
+     public void getXml(Live item) {
+-        execute(XML, () -> EpgParser.start(item));
++        // 0045: XMLTV 下载/解析交给 EpgParser 自带的进程级线程，退出直播页或重复 getXml
++        // 不再中断已开始的下载（原实现走 executor4，onCleared/shutdownNow 会把 8MB 下载打断）。
++        EpgParser.startAsync(item, success -> xml.postValue(success));
+     }
+ 
+     public void getEpg(Channel item) {
+@@ -77,13 +80,17 @@ public class LiveViewModel extends ViewModel {
+             boolean template = base.contains("{date}");
+             int start = template ? -1 : 0;
+             int end = template ? 1 : 0;
++            if (base.isEmpty()) LogFile.i("EpgParser", "getEpg skip empty channel=" + item.getTvgName());
+             for (int i = start; i <= end; i++) {
+                 Calendar calendar = Calendar.getInstance();
+                 calendar.add(Calendar.DAY_OF_MONTH, i);
+                 String date = formatDate.format(calendar.getTime());
+                 if (item.hasEpg(date)) continue;
+                 String url = base.replace("{date}", date);
+-                item.setData(Epg.objectFrom(OkHttp.string(url), item.getTvgName(), date, formatTime));
++                if (url.isEmpty()) continue;
++                Epg result = Epg.objectFrom(OkHttp.string(url), item.getTvgName(), date, formatTime);
++                LogFile.i("EpgParser", "getEpg channel=" + item.getTvgName() + " date=" + date + " size=" + result.getList().size());
++                item.setData(result);
+             }
+             return item.getData().selected();
+         });
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/Players.java b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+index cd1bf2c..5a69cfa 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/Players.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/Players.java
+@@ -39,6 +39,7 @@ import com.fongmi.android.tv.event.ErrorEvent;
+ import com.fongmi.android.tv.event.PlayerEvent;
+ import com.fongmi.android.tv.impl.ParseCallback;
+ import com.fongmi.android.tv.impl.SessionCallback;
++import com.fongmi.android.tv.player.exo.ExoDiag;
+ import com.fongmi.android.tv.player.exo.ExoUtil;
+ import com.fongmi.android.tv.receiver.MediaButtonReceiver;
+ import com.fongmi.android.tv.server.Server;
+@@ -105,6 +106,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     private long adTime;
+     private long manualSeekTime;
+     private long adSeekTime;
++    private boolean live;
+     private int decode;
+     private int count;
+     private int player;
+@@ -190,10 +192,24 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+         initIjk(ijk);
+     }
+ 
++    /**
++     * 0045: 标记当前 Players 用于直播（LiveActivity 在 init 前调用），
++     * initExo 据此采用直播专用的缓冲/码率/延迟策略。
++     */
++    public void setLive(boolean live) {
++        this.live = live;
++    }
++
++    public boolean isLiveMode() {
++        return live;
++    }
++
+     private void initExo(PlayerView view) {
+-        exoPlayer = new ExoPlayer.Builder(App.get()).setLoadControl(ExoUtil.buildLoadControl()).setTrackSelector(ExoUtil.buildTrackSelector()).setRenderersFactory(ExoUtil.buildRenderersFactory(decode)).setMediaSourceFactory(ExoUtil.buildMediaSourceFactory()).build();
++        exoPlayer = new ExoPlayer.Builder(App.get()).setLoadControl(ExoUtil.buildLoadControl(live)).setTrackSelector(ExoUtil.buildTrackSelector(live)).setRenderersFactory(ExoUtil.buildRenderersFactory(decode)).setMediaSourceFactory(ExoUtil.buildMediaSourceFactory()).build();
+         exoPlayer.setAudioAttributes(AudioAttributes.DEFAULT, !Setting.isPlayWithOthers());
+         exoPlayer.addAnalyticsListener(new EventLogger());
++        // 0045: 关键播放信息写文件日志（EventLogger 只进 logcat，4.4 电视拿不到）
++        exoPlayer.addAnalyticsListener(new ExoDiag());
+         exoPlayer.setHandleAudioBecomingNoisy(true);
+         exoPlayer.setPlayWhenReady(true);
+         exoPlayer.addListener(this);
+@@ -666,7 +682,7 @@ public class Players implements Player.Listener, IMediaPlayer.Listener, ParseCal
+     private void setMediaSource(Map<String, String> headers, String url, String format, Drm drm, List<Sub> subs, int timeout) {
+         resetAdState();
+         if (isIjk() && ijkPlayer != null) ijkPlayer.setMediaSource(IjkUtil.getSource(this.headers = checkUa(headers), this.url = url), position);
+-        if (isExo() && exoPlayer != null) exoPlayer.setMediaItem(ExoUtil.getMediaItem(this.headers = checkUa(headers), UrlUtil.uri(this.url = url), this.format = format, this.drm = drm, checkSub(this.subs = subs), decode), position);
++        if (isExo() && exoPlayer != null) exoPlayer.setMediaItem(ExoUtil.getMediaItem(this.headers = checkUa(headers), UrlUtil.uri(this.url = url), this.format = format, this.drm = drm, checkSub(this.subs = subs), decode, live), position);
+         if (isExo() && exoPlayer != null) exoPlayer.prepare();
+         App.post(runnable, timeout);
+         PlayerEvent.prepare();
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoDiag.java b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoDiag.java
+new file mode 100644
+index 0000000..fa92eee
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoDiag.java
+@@ -0,0 +1,87 @@
++package com.fongmi.android.tv.player.exo;
++
++import androidx.annotation.NonNull;
++import androidx.media3.common.Format;
++import androidx.media3.common.PlaybackException;
++import androidx.media3.exoplayer.DecoderReuseEvaluation;
++import androidx.media3.exoplayer.analytics.AnalyticsListener;
++import androidx.media3.exoplayer.source.LoadEventInfo;
++import androidx.media3.exoplayer.source.MediaLoadData;
++
++import com.github.catvod.utils.LogFile;
++
++import java.util.Locale;
++
++/**
++ * 0045: 直播/点播播放诊断。EventLogger 只写 logcat，4.4 电视上拿不到，
++ * 这里把码率、分辨率、解码器、丢帧、带宽估算、加载失败等关键信息限频写入 oktv-debug.log，
++ * 便于「EXO 直播 1080p 卡顿、IJK 不卡」这类问题在用户复测后直接定位。
++ */
++public class ExoDiag implements AnalyticsListener {
++
++    private static final String TAG = "ExoDiag";
++    // 同类事件最小记录间隔，避免 HLS 分片把日志刷满
++    private static final long INTERVAL = 15 * 1000L;
++
++    private long lastFormat;
++    private long lastBandwidth;
++    private long lastDropped;
++    private long lastLoad;
++
++    private static boolean allow(long last) {
++        long now = android.os.SystemClock.elapsedRealtime();
++        return now - last >= INTERVAL;
++    }
++
++    private static long now() {
++        return android.os.SystemClock.elapsedRealtime();
++    }
++
++    @Override
++    public void onVideoInputFormatChanged(@NonNull EventTime eventTime, @NonNull Format format, DecoderReuseEvaluation evaluation) {
++        if (!allow(lastFormat)) return;
++        lastFormat = now();
++        LogFile.i(TAG, String.format(Locale.US, "video fmt %dx%d %.3ffps mime=%s codecs=%s bitrate=%d", format.width, format.height, format.frameRate, format.sampleMimeType, format.codecs, format.bitrate));
++    }
++
++    @Override
++    public void onVideoDecoderInitialized(@NonNull EventTime eventTime, @NonNull String decoderName, long initializedTimestampMs, long initializationDurationMs) {
++        LogFile.i(TAG, "decoder name=" + decoderName + " init=" + initializationDurationMs + "ms");
++    }
++
++    @Override
++    public void onDroppedVideoFrames(@NonNull EventTime eventTime, int droppedFrames, long elapsedMs) {
++        if (!allow(lastDropped)) return;
++        lastDropped = now();
++        LogFile.w(TAG, "dropped=" + droppedFrames + " elapsed=" + elapsedMs + "ms");
++    }
++
++    @Override
++    public void onBandwidthEstimate(@NonNull EventTime eventTime, int totalLoadTimeMs, long totalBytesLoaded, long bitrateEstimate) {
++        if (!allow(lastBandwidth)) return;
++        lastBandwidth = now();
++        LogFile.i(TAG, "bandwidth=" + (bitrateEstimate / 1024) + "kbps load=" + totalLoadTimeMs + "ms bytes=" + totalBytesLoaded);
++    }
++
++    @Override
++    public void onLoadCompleted(@NonNull EventTime eventTime, @NonNull LoadEventInfo loadEventInfo, @NonNull MediaLoadData mediaLoadData) {
++        if (!allow(lastLoad)) return;
++        lastLoad = now();
++        LogFile.i(TAG, "load done bytes=" + loadEventInfo.bytesLoaded + " elapsed=" + loadEventInfo.loadDurationMs + "ms uri=" + brief(loadEventInfo.uri.toString()));
++    }
++
++    @Override
++    public void onPlayerError(@NonNull EventTime eventTime, @NonNull PlaybackException error) {
++        LogFile.e(TAG, "player error code=" + error.errorCode + " name=" + error.getErrorCodeName() + " msg=" + error.getMessage(), error);
++    }
++
++    @Override
++    public void onIsLoadingChanged(@NonNull EventTime eventTime, boolean isLoading) {
++        LogFile.i(TAG, "loading=" + isLoading);
++    }
++
++    private static String brief(String uri) {
++        if (uri == null) return "";
++        return uri.length() > 110 ? uri.substring(0, 110) + "..." : uri;
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+index c568c01..1027ac3 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/ExoUtil.java
+@@ -37,6 +37,25 @@ import java.util.Map;
+ public class ExoUtil {
+ 
+     public static LoadControl buildLoadControl() {
++        return buildLoadControl(false);
++    }
++
++    /**
++     * 0045: 直播与点播分开调缓冲策略。
++     * <ul>
++     *     <li>直播：4.4 电视经 BCJSSE 纯 Java TLS 取流、码率固定不可降档，缓冲窗口放大到 25s/60s，
++     *     同时把起播等待压到 2s、重缓冲恢复压到 4s（原先 4s/8s，一次卡顿要等 8 秒才继续，体感更卡）。</li>
++     *     <li>点播：沿用 0040 对 4.4 的大缓冲（4K 高码率分片）与系统默认。</li>
++     * </ul>
++     */
++    public static LoadControl buildLoadControl(boolean live) {
++        if (live) {
++            return new DefaultLoadControl.Builder()
++                    .setBufferDurationsMs(25000, 60000, 2000, 4000)
++                    .setTargetBufferBytes(96 * 1024 * 1024)
++                    .setPrioritizeTimeOverSizeThresholds(true)
++                    .build();
++        }
+         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+             // 0040: 4.4 的视频流需经 BCTLS 纯 Java TLS 解密，吞吐低于系统 OpenSSL；
+             // 4K 高码率分片加大缓冲窗口并按时间优先，减少播放中反复卡顿。
+@@ -50,8 +69,21 @@ public class ExoUtil {
+     }
+ 
+     public static TrackSelector buildTrackSelector() {
++        return buildTrackSelector(false);
++    }
++
++    /**
++     * 0045: 直播不再强制最高码率轨道。
++     * setForceHighestSupportedBitrate(true) 会让多码率 HLS 直播始终锁在最高码率档、忽略带宽估计，
++     * 4.4 电视走 BCJSSE 取流带宽有限时就会持续缓冲（同一路 IJK 播放正常）；直播交给自适应码率按实测带宽选档。
++     */
++    public static TrackSelector buildTrackSelector(boolean live) {
+         DefaultTrackSelector trackSelector = new DefaultTrackSelector(App.get());
+-        trackSelector.setParameters(trackSelector.buildUponParameters().setPreferredTextLanguage(Locale.getDefault().getISO3Language()).setForceHighestSupportedBitrate(true).setTunnelingEnabled(Setting.isTunnel()));
++        DefaultTrackSelector.Parameters.Builder builder = trackSelector.buildUponParameters()
++                .setPreferredTextLanguage(Locale.getDefault().getISO3Language())
++                .setTunnelingEnabled(Setting.isTunnel());
++        if (!live) builder.setForceHighestSupportedBitrate(true);
++        trackSelector.setParameters(builder);
+         return trackSelector;
+     }
+ 
+@@ -120,11 +152,16 @@ public class ExoUtil {
+     }
+ 
+     public static MediaItem getMediaItem(Map<String, String> headers, Uri uri, String mimeType, Drm drm, List<Sub> subs, int decode) {
++        return getMediaItem(headers, uri, mimeType, drm, subs, decode, false);
++    }
++
++    public static MediaItem getMediaItem(Map<String, String> headers, Uri uri, String mimeType, Drm drm, List<Sub> subs, int decode, boolean live) {
+         MediaItem.Builder builder = new MediaItem.Builder().setUri(uri);
+         builder.setRequestMetadata(getRequestMetadata(headers, uri));
+         builder.setSubtitleConfigurations(getSubtitleConfigs(subs));
+         if (drm != null) builder.setDrmConfiguration(drm.get());
+         if (mimeType != null) builder.setMimeType(mimeType);
++        if (live) builder.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder().setMinOffsetMs(5000).setMaxOffsetMs(60000).build());
+         builder.setMediaId(uri.toString());
+         return builder.build();
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java b/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
+index 321c5d6..07186b3 100644
+--- a/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
++++ b/app/src/main/java/com/fongmi/android/tv/player/exo/MediaSourceFactory.java
+@@ -25,6 +25,7 @@ import com.github.catvod.net.OkHttp;
+ 
+ import java.util.HashMap;
+ import java.util.Map;
++import java.util.concurrent.TimeUnit;
+ 
+ public class MediaSourceFactory implements MediaSource.Factory {
+ 
+@@ -96,7 +97,10 @@ public class MediaSourceFactory implements MediaSource.Factory {
+     }
+ 
+     private HttpDataSource.Factory getHttpDataSourceFactory() {
+-        if (httpDataSourceFactory == null) httpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.client());
++        // 0045: 4.4 上媒体分片要经 BCJSSE 纯 Java TLS 解密，1080p 直播单分片下载明显慢于系统 OpenSSL；
++        // 原先复用 OkHttp.client() 的 30s 读超时容易在慢分片上触发超时重试（表现为周期性卡顿），
++        // 这里给媒体请求单独放宽到连接 15s / 读 60s / 写 15s。
++        if (httpDataSourceFactory == null) httpDataSourceFactory = new OkHttpDataSource.Factory(OkHttp.client().newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS).build());
+         return httpDataSourceFactory;
+     }
+ }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 99230bb..1021eb7 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -174,6 +174,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         setPadding(mBinding.widget.epg, true);
+         setPadding(mBinding.recycler, true);
+         mPlayers = Players.create(this);
++        mPlayers.setLive(true);
+         mObserveEpg = this::setEpg;
+         mObserveUrl = this::start;
+         mHides = new ArrayList<>();
+diff --git a/catvod/src/main/java/com/github/catvod/utils/LogFile.java b/catvod/src/main/java/com/github/catvod/utils/LogFile.java
+index 929753b..de1a0ac 100644
+--- a/catvod/src/main/java/com/github/catvod/utils/LogFile.java
++++ b/catvod/src/main/java/com/github/catvod/utils/LogFile.java
+@@ -72,6 +72,10 @@ public class LogFile {
+         write("D", tag, msg, null);
+     }
+ 
++    public static void i(String tag, String msg) {
++        write("I", tag, msg, null);
++    }
++
+     public static void w(String tag, String msg) {
+         write("W", tag, msg, null);
+     }
+-- 
+2.55.0.windows.3
+

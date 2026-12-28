@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 三十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 四十四个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -60,9 +60,10 @@
 | `0042-oktv-kitkat-detail-black-fix.patch` | 2（修改） | 修复 4.4 详情/剧集页整页变黑：窗口背景改为仅全屏播放时置黑、退出全屏 `refreshWall()` 恢复壁纸；移除 0041 的 `setFitsSystemWindows(false)`；修正 `exitFullscreen()` 缩放时序；`KitkatUI` 诊断扩展到详情页各视图 |
 | `0043-oktv-kitkat-spider-reset-loader-reuse.patch` | 2（修改） | 豆瓣等加固 jar 站点「列表时有时无、配置重载后全空」修复：一个加固 spider 失败只 `resetSpider` 重置自身（不再 `resetLoader` 清空整个 jar 的类加载器与全部站点实例）；`JarLoader.clear()` 保留 DexClassLoader/proxy 方法（配置重载时 `parseJar` 直接复用，同进程加固壳只需成功初始化一次）；首页/分类/详情/搜索空结果记录原始返回长度与 spider 类名 |
 | `0044-oktv-kitkat-keep-spider-reopen.patch` | 2（修改） | 修复「第一次打开有列表、再次打开就没了」：同进程重开（Activity 重建、进程未重启、无 `App: onCreate`）时 `JarLoader.clear()` 不再销毁/清空已成功创建的 spider 实例，`createSpider()` 按 `ext`+类名复用（仅站点 ext/类名变化或失败重试才重建）；`SSLCompat.createSocket` 失败时记录 `createSocket failed provider=... host=... port=...` 诊断 |
+| `0045-oktv-kitkat-exo-live-epg.patch` | 11（新增 1、修改 10） | 电视端 EXO 1080p 直播卡顿（IJK 不卡）与设置里 EPG 无效修复：直播不再强制最高码率（关闭 `setForceHighestSupportedBitrate`，多码率 HLS 可按带宽选档）、直播缓冲改为 25000/60000/2000/4000 + 96MB 与 `LiveConfiguration`（min 5s/max 60s）兜底、媒体数据源超时改为连接 15s / 读 60s、新增 `ExoDiag` 限频播放诊断（格式/解码器/丢帧/带宽/加载）、两端 `LiveActivity` 标记 `setLive(true)`；用户显式保存的 EPG 设置优先于直播源自带 `url-tvg`（`Setting.hasCustomEpg()`）、XMLTV 下载/解析移出会被 `onCleared()` `shutdownNow` 中断的线程池改为进程级单线程 `epg-loader`（重复请求去重合并回调、当天已绑定跳过、`DOWNLOAD_DELAY` 3s→0），全链路写 `LogFile`（`EpgParser: start/download done/parsed/start done bound=`、`Setting: putEpg`） |
 
 
-四十三个补丁按 0001 → 0002 → … → 0044 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十四个补丁按 0001 → 0002 → … → 0045 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1167,6 +1168,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0043 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173456 B / `mobile` 43044936 B / `leanbackPy` 42997866 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7cfd8623…` / `1306ae6d…` / `2d688446…`） |
 | 0044 补丁对 0043 快照 `git apply --check` | `_ok/patchgen8` 提交 `dc134dc` 生成，133 行、2 个 `diff --git`（`JarLoader.java`/`SSLCompat.java`）；在 0043 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后两文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044 结构校验 `check0044.sh` 输出「结构校验通过」 |
 | 0044 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：61 executed / 468 up-to-date）；产物 `leanback` 31173409 B / `mobile` 43044994 B / `leanbackPy` 42997959 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7b662926…` / `6f5ff6eb…` / `42f2c267…`） |
+| 0045 补丁对 0044 快照 `git apply` | `_ok/patchgen8` 提交 `0117020` 生成，32349 B、11 个 `diff --git`（新增 `ExoDiag.java`；修改 `EpgParser`/`LiveViewModel`/`Setting`/`Live`/`Players`/`ExoUtil`/`MediaSourceFactory`/两端 `LiveActivity`/`catvod LogFile.java`）；在 0044 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后 11 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044+0045 结构校验 `check0045.sh` 输出「结构校验通过」；YAML 3 jobs 解析通过 |
+| 0045 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：71 executed / 458 up-to-date，13m17s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,040,356 B / `leanbackPy` 42,991,634 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`、`targetSdk 28`、`versionName 2.5.8 (258)`；三包 `classes.dex` 字面量核验命中 `epg-loader`/`ExoDiag`/`startAsync`/`allBound`/`hasCustomEpg`/`video fmt`/`decoder name=`/`bandwidth=`/`start skip bound`/`download done url=`/`putEpg value=`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`3b9d03d1…` / `412372c8…` / `43fe0aff…`） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1264,7 +1267,17 @@ E/JarDiag: np lookup SignGate.boot -> null
 
 ---
 
-## 四十九、Android 4.4 上的已知边界
+## 四十九、0045：电视端 EXO 1080p 直播卡顿（IJK 不卡）与 EPG 设置无效修复（11 个文件，新增 1 修改 10）
+
+用户反馈「电视端用 exo 播放器 1080p 的直播卡顿，用 ljk 不卡，并且设置里 epg 配置无效，手机端 egp 可以用」，随附 `oktv-debug-0045.log`（1,030,192 B / 6,071 行，34 个 session，`sdk=19 release=4.4.2 model=KerryBox` `pkg=com.ok`，含 0044 `spider reuse` 日志确认 0044 生效）。
+
+- **EPG 电视端无效 / 手机端可用**：日志中播放期间仅两次 `epg.zsdc.eu.org` TLS socket（`12-28 13:01:06.074`、`13:02:48.091`），中间 `13:02:14.789` 用户已返回点播页（豆瓣 spider reuse）；`EpgParser` 原先只有 `android.util.Log`（TAG `EpgParser`）与静默 catch，**完全不写 `LogFile`**，故 `oktv-debug.log` 无任何 EPG 诊断。定位三条原因：① EPG 下载/解析挂在 `LiveViewModel.executor4`（`newFixedThreadPool(2)`，每次 `getXml` 先 `shutdownNow()` 旧的，`onCleared()` 对 4 个线程池全部 `shutdownNow()`）——退出直播页或重复 `getXml` 即把 8MB 下载/解压/解析打断（`EpgParser.download` 循环检查 `Thread.isInterrupted()` → `call.cancel()` 抛 `InterruptedIOException`；`loadXml` finally 清临时文件不留缓存），4.4 电视上永远拿不到 EPG；② `Live.getEpgFallback()` 原逻辑「直播源自带 `epg` 优先，空才回退 `Setting.getEpg()`」——源 m3u 带 `url-tvg`/`x-tvg-url` 时用户设置被完全忽略，且 `Live.getEpgXml()` 中 `fallback = getEpg().isEmpty()` 会把用户填的不含 `xml`/`gz` 的地址过滤掉；③ `DOWNLOAD_DELAY` 3 秒加上 788 KB gzip→8.2 MB XML 解压（137 频道 + 38,057 条 programme）与 4.4 上的 slow simple-xml 解析，耗时远超用户停留时间。
+- **EXO 1080p 直播卡顿**：`ExoUtil.buildTrackSelector()` 原全局 `setForceHighestSupportedBitrate(true)`（javap 确认 `DefaultTrackSelector$VideoTrackInfo.evaluateSelectionEligibility` 在 true 时返回 1 参与「最高码率」、false 返回 2），多码率 HLS 直播被锁在最高档、忽略带宽估计；4.4 上媒体分片经 `OkHttpDataSource` + BCJSSE 纯 Java TLS，吞吐低于 IJK 的 native FFmpeg，易持续缓冲；`buildLoadControl()` 直播沿用 `25000/60000/4000/8000`（起播 4s、重缓冲后要等 8s 才恢复）；`OkHttpDataSource.Factory(OkHttp.client())` 沿用 30s 读超时（4.4 上 1080p 分片解密慢易触发读超时重试）；此外无任何播放诊断日志。
+- **0045 实现**：① `ExoUtil`：`buildLoadControl(boolean live)` / `buildTrackSelector(boolean live)` 新增直播分支——直播 `setBufferDurationsMs(25000, 60000, 2000, 4000)` + 96MB + 时间优先，不设 `setForceHighestSupportedBitrate`；`getMediaItem(..., live)` 直播时加 `LiveConfiguration`（min 5000 / max 60000）。② `MediaSourceFactory`：数据源 `OkHttp.client().newBuilder()` 连接 15s / 读 60s / 写 15s。③ 新增 `ExoDiag`（`AnalyticsListener`，15s 限频写 `LogFile`：`video fmt` / `decoder name` / `dropped` / `bandwidth` / `load done` / `player error` / `loading`），`Players.initExo` 挂载并新增 `live` 字段与 `setLive(boolean)`，`setMediaSource` 透传 `live`；两端 `LiveActivity` 在 `Players.create(this)` 后 `mPlayers.setLive(true)`。④ EPG：`EpgParser` 新增进程级单线程 `EXECUTOR`（线程名 `epg-loader`、daemon）+ `PENDING`/`WAITERS` 去重合并回调的 `startAsync(Live, Listener)`；`start(Live)` 增加 `allBound(live, today)` 当天已绑定跳过、`start live=... sourceEpg=... settingEpg=... custom=... urls=N date=...` 诊断与每 url 失败日志；`start`/`loadXml`/`cacheXml`/`download` 全链路补 `LogFile`（`download start/done`、`gzip done`、`parsed channels=... programmes=... elapsed=`、`cache hit/parsed/invalid`、`start done ... bound=`）；`DOWNLOAD_DELAY` 3s→0（保留常量名以兼容工作流 0011 校验）。⑤ `LiveViewModel.getXml` 改为 `EpgParser.startAsync(...)`，不再被自身线程池中断；`getEpg` 补空 url 保护与绑定结果日志。⑥ `Setting.hasCustomEpg()` 区分「未保存」与「清空保存」，`Live.getEpgFallback()` 改为用户显式配置优先；`Setting.putEpg` 记录 `putEpg value=... custom=...`。⑦ `LogFile` 新增 `i(String, String)`（INFO 级别，写 `I/`）。
+
+---
+
+## 五十、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1297,3 +1310,4 @@ E/JarDiag: np lookup SignGate.boot -> null
 29. **豆瓣等加固 jar 站点列表时有时无 / 重载后全空（0043）**：0043 起单个加固 spider 失败不再清空同 jar 其他站点与类加载器，配置重载复用已有 `DexClassLoader`；若更新后仍出现空列表且日志出现 `home empty raw len=0` / `category empty` / `detail empty` / `search empty`（带 spider 类名与原始返回长度），说明请求仍未发出或站点返回空，请回传含 `JarLoader`/`SiteViewModel` 行的日志；加固壳 `np.protect` 内部无法插桩，只能依据有无 `SSLCompat socket provider=` 判定请求是否发出。
 30. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。
 31. **同进程重开列表消失（0044）**：0044 起 `JarLoader` 不再因 `HomeActivity` 重建（`VodConfig.clear()` → `jarLoader.clear()`）而销毁已成功创建的加固 spider 实例，重开直接复用原实例（日志 `JarLoader: spider reuse key=...`）；仅在站点 `ext`/`api` 变化或 `getSpider` 失败重试时才重建（`spider changed key=... rebuild` / `resetSpider key=...`）。若重开后仍无列表，先看日志有没有 `SSLCompat: socket provider=`：有 → TLS/网络侧问题；没有 → 请求在加固壳内静默失败（可看是否有新增的 `SSLCompat: createSocket failed ...` 区分工厂建连失败），此时可把应用从最近任务划掉（结束进程）后冷启动，或等待后续「退出即结束进程」兜底版本。
+32. **EXO 直播卡顿与 EPG（0045）**：0045 后 EXO 直播不再强制最高码率，多码率 HLS 会按带宽估计选档——若源最高档本身就低于 1080p，画面清晰度可能低于旧版（属预期取舍，可在播放设置切「软解/换线路」验证）；直播缓冲 2s 起播 / 4s 恢复，弱网下比旧版更快进入播放但抗抖动余量更小，若仍卡顿可对照 `ExoDiag` 日志（`dropped=` 丢帧数、`bandwidth=` 带宽估计 kbps、`load done ... elapsed=` 分片耗时）判断是带宽不足还是解码跟不上——`dropped` 持续增长说明 4.4 CPU 硬/软解跟不上 1080p（建议换 IJK 或较低码率线路），`bandwidth` 低且 `load elapsed` 长则是网络/TLS 吞吐问题。EPG：用户在设置里显式保存的 EPG 现在优先于直播源自带 `url-tvg`（想用源自带的请清空设置里的 EPG 地址）；EPG 下载/解析移到进程级后台线程 `epg-loader`，退出直播页不再中断，切回直播后若当天已下载完成直接复用；首次进入直播后 EPG 需要下载 788 KB gzip + 解压 + 解析数万条节目（4.4 上约几十秒），期间节目单显示为空属正常，可看日志 `EpgParser: download done / gzip done / parsed / start done bound=` 进度；`cache hit` 表示命中当天缓存不再下载。

@@ -1,0 +1,511 @@
+From e92e591fd7f153e3a778f8d30dad6938da60405d Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Mon, 28 Dec 2026 18:21:02 +0800
+Subject: [PATCH] kitkat patch 0046: TV text injection receiver - external
+ broadcast text goes straight into the focused input box, replacing all
+ content
+
+---
+ app/src/leanback/AndroidManifest.xml          |  12 +
+ .../tv/receiver/TextInputReceiver.java        |  59 ++++
+ .../android/tv/ui/base/BaseActivity.java      |  15 ++
+ .../android/tv/ui/dialog/ConfigDialog.java    |   3 +
+ .../android/tv/ui/dialog/EpgDialog.java       |   3 +
+ .../android/tv/ui/dialog/ProxyDialog.java     |   3 +
+ .../fongmi/android/tv/ui/dialog/UaDialog.java |   3 +
+ .../android/tv/ui/dialog/BaseDialog.java      |   3 +
+ .../fongmi/android/tv/utils/TextInput.java    | 255 ++++++++++++++++++
+ 9 files changed, 356 insertions(+)
+ create mode 100644 app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
+
+diff --git a/app/src/leanback/AndroidManifest.xml b/app/src/leanback/AndroidManifest.xml
+index 9c98b0e..50795f6 100644
+--- a/app/src/leanback/AndroidManifest.xml
++++ b/app/src/leanback/AndroidManifest.xml
+@@ -174,5 +174,17 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- 0046: 接收其它应用发来的文本，直接写入当前正在输入的输入框（整段替换）。
++             显式 action 走 intent-filter（外部应用按 action 发送即可，包名不固定），
++             同时支持 ${applicationId}.text 便于按包名定向发送。 -->
++        <receiver
++            android:name=".receiver.TextInputReceiver"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="com.fongmi.android.tv.text" />
++                <action android:name="${applicationId}.text" />
++            </intent-filter>
++        </receiver>
++
+     </application>
+ </manifest>
+\ No newline at end of file
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+new file mode 100644
+index 0000000..52d8016
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+@@ -0,0 +1,59 @@
++package com.fongmi.android.tv.receiver;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.BuildConfig;
++import com.fongmi.android.tv.utils.TextInput;
++import com.github.catvod.utils.LogFile;
++
++/**
++ * 0046: 电视端外部文本注入。
++ *
++ * 其它应用（遥控器语音助手、扫码枪、PC 端辅助工具等）可以通过广播把一段文本送进来，
++ * 本接收器直接把它整段写入当前正在输入的输入框（替换掉里面原有的全部内容），
++ * 不弹窗、不切页面、不模拟按键，所以不会触发输入法的组合输入状态。
++ *
++ * 发送示例（adb）：
++ *   adb shell am broadcast -a com.ok.text --es text "庆余年" -p com.ok
++ * 外部应用（Java）：
++ *   Intent i = new Intent("com.ok.text").setPackage("com.ok").putExtra("text", "庆余年");
++ *   context.sendBroadcast(i);
++ * 其中 action 也可用 {@link #getAction()} 取得；文本可放在 text / value / content /
++ * Intent.EXTRA_TEXT 任一 extra 里。
++ */
++public class TextInputReceiver extends BroadcastReceiver {
++
++    /** 通用 action（跨版本固定，方便外部应用硬编码）。 */
++    public static final String ACTION_TEXT = "com.fongmi.android.tv.text";
++
++    public static String getAction() {
++        return BuildConfig.APPLICATION_ID + ".text";
++    }
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        if (intent == null) return;
++        String text = getText(intent);
++        if (TextUtils.isEmpty(text)) {
++            LogFile.w("TextInputReceiver", "action=" + intent.getAction() + " empty text, ignored");
++            return;
++        }
++        boolean ok = TextInput.replace(text);
++        LogFile.d("TextInputReceiver", "action=" + intent.getAction() + " len=" + text.length() + " ok=" + ok + " text=" + TextInput.preview(text));
++    }
++
++    private String getText(Intent intent) {
++        String text = intent.getStringExtra("text");
++        if (TextUtils.isEmpty(text)) text = intent.getStringExtra("value");
++        if (TextUtils.isEmpty(text)) text = intent.getStringExtra("content");
++        if (TextUtils.isEmpty(text)) text = intent.getStringExtra(Intent.EXTRA_TEXT);
++        if (TextUtils.isEmpty(text)) {
++            CharSequence seq = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
++            if (seq != null) text = seq.toString();
++        }
++        return text == null ? "" : text;
++    }
++}
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+index 34dc262..c527d14 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/base/BaseActivity.java
+@@ -19,6 +19,7 @@ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.fongmi.android.tv.utils.Util;
+ 
+ import org.greenrobot.eventbus.EventBus;
+@@ -48,6 +49,20 @@ public abstract class BaseActivity extends AppCompatActivity {
+     public void setContentView(View view) {
+         super.setContentView(view);
+         refreshWall();
++        // 0046: 登记本页窗口，供外部广播把文本直接注入当前输入框
++        TextInput.attach(this);
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        TextInput.onResume(this);
++    }
++
++    @Override
++    protected void onPause() {
++        super.onPause();
++        TextInput.onPause(this);
+     }
+ 
+     protected Activity getActivity() {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
+index 6942216..69c4cb5 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ConfigDialog.java
+@@ -25,6 +25,7 @@ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.QRCode;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.StoragePermission;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.fongmi.android.tv.utils.UrlUtil;
+ import com.github.catvod.utils.Path;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+@@ -80,6 +81,8 @@ public class ConfigDialog implements DialogInterface.OnDismissListener {
+         dialog.getWindow().setDimAmount(0);
+         dialog.setOnDismissListener(this);
+         dialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入输入框
++        if (dialog.getWindow() != null) TextInput.watch(dialog.getWindow().getDecorView());
+     }
+ 
+     private void initView() {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+index 297b172..44f5140 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java
+@@ -14,6 +14,7 @@ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.databinding.DialogEpgBinding;
+ import com.fongmi.android.tv.impl.EpgCallback;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ public class EpgDialog implements DialogInterface.OnDismissListener {
+@@ -45,6 +46,8 @@ public class EpgDialog implements DialogInterface.OnDismissListener {
+         dialog.getWindow().setDimAmount(0);
+         dialog.setOnDismissListener(this);
+         dialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入输入框
++        if (dialog.getWindow() != null) TextInput.watch(dialog.getWindow().getDecorView());
+     }
+ 
+     private void initView() {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ProxyDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ProxyDialog.java
+index 3299a70..ece6795 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ProxyDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/ProxyDialog.java
+@@ -19,6 +19,7 @@ import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.ui.custom.CustomTextListener;
+ import com.fongmi.android.tv.utils.QRCode;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ import org.greenrobot.eventbus.EventBus;
+@@ -56,6 +57,8 @@ public class ProxyDialog implements DialogInterface.OnDismissListener {
+         dialog.getWindow().setDimAmount(0);
+         dialog.setOnDismissListener(this);
+         dialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入输入框
++        if (dialog.getWindow() != null) TextInput.watch(dialog.getWindow().getDecorView());
+     }
+ 
+     private void initView() {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/UaDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/UaDialog.java
+index b25bf0a..fedd347 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/UaDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/UaDialog.java
+@@ -19,6 +19,7 @@ import com.fongmi.android.tv.server.Server;
+ import com.fongmi.android.tv.ui.custom.CustomTextListener;
+ import com.fongmi.android.tv.utils.QRCode;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.github.catvod.utils.Util;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+@@ -57,6 +58,8 @@ public class UaDialog implements DialogInterface.OnDismissListener {
+         dialog.getWindow().setDimAmount(0);
+         dialog.setOnDismissListener(this);
+         dialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入输入框
++        if (dialog.getWindow() != null) TextInput.watch(dialog.getWindow().getDecorView());
+     }
+ 
+     private void initView() {
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/dialog/BaseDialog.java b/app/src/main/java/com/fongmi/android/tv/ui/dialog/BaseDialog.java
+index f120409..0ad1cab 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/dialog/BaseDialog.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/dialog/BaseDialog.java
+@@ -15,6 +15,7 @@ import androidx.viewbinding.ViewBinding;
+ 
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.bottomsheet.BottomSheetBehavior;
+ import com.google.android.material.bottomsheet.BottomSheetDialog;
+ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
+@@ -65,5 +66,7 @@ public abstract class BaseDialog extends BottomSheetDialogFragment {
+         BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(bottomSheet);
+         behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+         behavior.setSkipCollapsed(true);
++        // 0046: 弹窗有独立窗口，登记后才能把外部广播文本写进弹窗里的输入框
++        if (dialog.getWindow() != null) TextInput.watch(dialog.getWindow().getDecorView());
+     }
+ }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java b/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
+new file mode 100644
+index 0000000..217ff20
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
+@@ -0,0 +1,255 @@
++package com.fongmi.android.tv.utils;
++
++import android.app.Activity;
++import android.os.SystemClock;
++import android.text.InputType;
++import android.text.TextUtils;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.EditText;
++
++import com.fongmi.android.tv.App;
++import com.github.catvod.utils.LogFile;
++
++import java.lang.ref.WeakReference;
++import java.util.ArrayList;
++import java.util.Iterator;
++import java.util.List;
++
++/**
++ * 0046: 记录「当前正在输入的输入框」，供电视端广播接收其它应用推送的文本时整段替换。
++ *
++ * 电视端没有软键盘，输入焦点靠遥控器在控件之间移动，所以不能靠 InputMethodManager 判断
++ * 「当前输入框」，这里按窗口登记 root（Activity 的 decorView、各种对话框的 root），
++ * 收到文本时再在这些窗口里按「窗口是否处于前台 → 谁持有焦点 → 是否只有一个输入框」
++ * 的顺序定位目标，找到后 setText 一次性替换全部内容并把光标放到末尾。
++ * 收到文本时若没有可用的输入框（比如输入页还没打开），先暂存最多 5 分钟，
++ * 等某个输入框获得焦点 / 页面回到前台时自动填入。
++ */
++public class TextInput {
++
++    private static final long PENDING_TTL = 5 * 60 * 1000;
++    /** 单次注入的文本上限，避免异常输入把输入框内容撑爆。 */
++    private static final int MAX_LENGTH = 8 * 1024;
++
++    private static final List<WeakReference<View>> ROOTS = new ArrayList<>();
++    private static WeakReference<EditText> lastFocus = new WeakReference<>(null);
++    private static String pending = "";
++    private static long pendingAt = 0;
++
++    /** Activity 在 setContentView 之后调用。 */
++    public static void attach(Activity activity) {
++        if (activity == null || activity.getWindow() == null) return;
++        watch(activity.getWindow().getDecorView());
++        LogFile.d("TextInput", "attach " + activity.getClass().getSimpleName());
++    }
++
++    /** 页面回到前台（BaseActivity.onResume）：补记当前焦点并尝试填入暂存文本。 */
++    public static void onResume(Activity activity) {
++        if (activity == null || activity.getWindow() == null) return;
++        checkFocus(activity);
++        applyPending();
++    }
++
++    /** 页面离开前台（BaseActivity.onPause）：仅清理，焦点记录保留给恢复时再用。 */
++    public static void onPause(Activity activity) {
++        if (activity == null) return;
++    }
++
++    /** 登记一个窗口 root（Activity decorView / 对话框 decorView），并挂焦点变化监听。 */
++    public static void watch(View root) {
++        if (root == null) return;
++        synchronized (ROOTS) {
++            for (Iterator<WeakReference<View>> it = ROOTS.iterator(); it.hasNext(); ) {
++                View v = it.next().get();
++                if (v == null) it.remove();
++                else if (v == root) return;
++            }
++            ROOTS.add(new WeakReference<>(root));
++        }
++        root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> {
++            if (newFocus instanceof EditText) {
++                setLastFocus((EditText) newFocus);
++                applyPending();
++            }
++        });
++        View focus = root.findFocus();
++        if (focus instanceof EditText) setLastFocus((EditText) focus);
++        LogFile.d("TextInput", "watch " + root.getClass().getSimpleName());
++    }
++
++    /** 页面重新获得焦点时补记一次（4.4 有些定制 View 树不回调焦点变化）。 */
++    public static void checkFocus(Activity activity) {
++        if (activity == null || activity.getWindow() == null) return;
++        EditText editText = find(activity.getWindow().getDecorView());
++        if (editText != null) setLastFocus(editText);
++    }
++
++    private static void setLastFocus(EditText editText) {
++        if (editText == null || editText == lastFocus.get()) return;
++        lastFocus = new WeakReference<>(editText);
++        LogFile.d("TextInput", "focus id=" + id(editText) + " hint=" + String.valueOf(editText.getHint()));
++    }
++
++    public static Activity activity() {
++        return App.activity();
++    }
++
++    /** 页面销毁时移除该窗口的登记。 */
++    public static void release(View root) {
++        if (root == null) return;
++        synchronized (ROOTS) {
++            for (Iterator<WeakReference<View>> it = ROOTS.iterator(); it.hasNext(); ) {
++                View v = it.next().get();
++                if (v == null || v == root) it.remove();
++            }
++        }
++    }
++
++    /**
++     * 把文本整段写入当前输入框：setText 会替换掉输入框里已有的全部内容（并只触发一次
++     * TextWatcher），随后把光标移到末尾。没有可用输入框时暂存，等输入框出现后自动写入。
++     */
++    public static boolean replace(String text) {
++        if (TextUtils.isEmpty(text)) {
++            LogFile.w("TextInput", "replace skip empty");
++            return false;
++        }
++        if (text.length() > MAX_LENGTH) {
++            text = text.substring(0, MAX_LENGTH);
++            LogFile.w("TextInput", "replace truncated to " + MAX_LENGTH);
++        }
++        EditText editText = target();
++        if (editText == null) {
++            pending = text;
++            pendingAt = SystemClock.elapsedRealtime();
++            LogFile.w("TextInput", "replace no input, pending len=" + text.length() + " text=" + preview(text));
++            return false;
++        }
++        pending = "";
++        return write(editText, text);
++    }
++
++    private static boolean write(EditText editText, String text) {
++        try {
++            if (!editText.hasFocus()) editText.requestFocus();
++            // 单行输入框（搜索框、UA、EPG 等）把换行折成空格，避免内容被吃掉
++            boolean multiLine = (editText.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
++            String value = multiLine ? text : text.replace('\n', ' ').replace('\r', ' ');
++            editText.setText(value);
++            editText.setSelection(editText.length());
++            LogFile.d("TextInput", "replace id=" + id(editText) + " len=" + editText.length() + " multi=" + multiLine + " text=" + preview(value));
++            return true;
++        } catch (Throwable e) {
++            LogFile.e("TextInput", "replace failed", e);
++            return false;
++        }
++    }
++
++    private static void applyPending() {
++        if (TextUtils.isEmpty(pending)) return;
++        if (SystemClock.elapsedRealtime() - pendingAt > PENDING_TTL) {
++            pending = "";
++            return;
++        }
++        if (App.activity() == null) return;
++        EditText editText = target();
++        if (editText == null) return;
++        String text = pending;
++        pending = "";
++        LogFile.d("TextInput", "apply pending len=" + text.length());
++        write(editText, text);
++    }
++
++    private static EditText target() {
++        List<View> roots = roots();
++        // 1. 处于前台（拥有窗口焦点）的窗口里正在输入/唯一的输入框
++        for (int i = roots.size() - 1; i >= 0; i--) {
++            View root = roots.get(i);
++            if (!root.hasWindowFocus()) continue;
++            EditText editText = find(root);
++            if (editText != null) return editText;
++            editText = only(root);
++            if (editText != null) return editText;
++        }
++        // 2. 应用在前台时，允许退一步用最近获得焦点的输入框 / 页面上唯一可见的输入框
++        if (App.activity() == null) return null;
++        EditText last = lastFocus.get();
++        if (valid(last) && last.hasFocus()) return last;
++        for (int i = roots.size() - 1; i >= 0; i--) {
++            EditText editText = only(roots.get(i));
++            if (editText != null) return editText;
++        }
++        return null;
++    }
++
++    private static List<View> roots() {
++        List<View> list = new ArrayList<>();
++        synchronized (ROOTS) {
++            for (Iterator<WeakReference<View>> it = ROOTS.iterator(); it.hasNext(); ) {
++                View v = it.next().get();
++                if (v == null) it.remove();
++                else if (v.isAttachedToWindow()) list.add(v);
++            }
++        }
++        return list;
++    }
++
++    /** 该 root 里持有输入焦点的 EditText。 */
++    private static EditText find(View root) {
++        if (root == null) return null;
++        View focus = root.findFocus();
++        if (focus instanceof EditText && valid((EditText) focus)) return (EditText) focus;
++        return walk(root);
++    }
++
++    private static EditText walk(View view) {
++        if (!(view instanceof ViewGroup)) return null;
++        ViewGroup group = (ViewGroup) view;
++        for (int i = 0; i < group.getChildCount(); i++) {
++            View child = group.getChildAt(i);
++            if (child instanceof EditText && valid((EditText) child) && child.hasFocus()) return (EditText) child;
++            EditText found = walk(child);
++            if (found != null) return found;
++        }
++        return null;
++    }
++
++    /** 该 root 里唯一一个可见可用的 EditText（焦点停在按钮上、但页面上只此一个输入框的情况）。 */
++    private static EditText only(View root) {
++        List<EditText> list = new ArrayList<>();
++        collect(root, list);
++        return list.size() == 1 ? list.get(0) : null;
++    }
++
++    private static void collect(View view, List<EditText> out) {
++        if (view == null || out.size() > 1) return;
++        if (view instanceof EditText && valid((EditText) view)) {
++            out.add((EditText) view);
++            return;
++        }
++        if (!(view instanceof ViewGroup)) return;
++        ViewGroup group = (ViewGroup) view;
++        for (int i = 0; i < group.getChildCount(); i++) collect(group.getChildAt(i), out);
++    }
++
++    private static boolean valid(EditText editText) {
++        return editText != null && editText.isAttachedToWindow() && editText.isShown() && editText.isEnabled();
++    }
++
++    private static String id(View view) {
++        int id = view.getId();
++        if (id == View.NO_ID) return "no-id";
++        try {
++            return view.getResources().getResourceEntryName(id);
++        } catch (Throwable e) {
++            return String.valueOf(id);
++        }
++    }
++
++    public static String preview(String text) {
++        if (text == null) return "null";
++        String one = text.replace('\n', ' ').replace('\r', ' ');
++        return one.length() <= 120 ? one : one.substring(0, 120) + "...";
++    }
++}
+\ No newline at end of file
+-- 
+2.55.0.windows.3
+

@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 四十四个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 四十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -61,9 +61,10 @@
 | `0043-oktv-kitkat-spider-reset-loader-reuse.patch` | 2（修改） | 豆瓣等加固 jar 站点「列表时有时无、配置重载后全空」修复：一个加固 spider 失败只 `resetSpider` 重置自身（不再 `resetLoader` 清空整个 jar 的类加载器与全部站点实例）；`JarLoader.clear()` 保留 DexClassLoader/proxy 方法（配置重载时 `parseJar` 直接复用，同进程加固壳只需成功初始化一次）；首页/分类/详情/搜索空结果记录原始返回长度与 spider 类名 |
 | `0044-oktv-kitkat-keep-spider-reopen.patch` | 2（修改） | 修复「第一次打开有列表、再次打开就没了」：同进程重开（Activity 重建、进程未重启、无 `App: onCreate`）时 `JarLoader.clear()` 不再销毁/清空已成功创建的 spider 实例，`createSpider()` 按 `ext`+类名复用（仅站点 ext/类名变化或失败重试才重建）；`SSLCompat.createSocket` 失败时记录 `createSocket failed provider=... host=... port=...` 诊断 |
 | `0045-oktv-kitkat-exo-live-epg.patch` | 11（新增 1、修改 10） | 电视端 EXO 1080p 直播卡顿（IJK 不卡）与设置里 EPG 无效修复：直播不再强制最高码率（关闭 `setForceHighestSupportedBitrate`，多码率 HLS 可按带宽选档）、直播缓冲改为 25000/60000/2000/4000 + 96MB 与 `LiveConfiguration`（min 5s/max 60s）兜底、媒体数据源超时改为连接 15s / 读 60s、新增 `ExoDiag` 限频播放诊断（格式/解码器/丢帧/带宽/加载）、两端 `LiveActivity` 标记 `setLive(true)`；用户显式保存的 EPG 设置优先于直播源自带 `url-tvg`（`Setting.hasCustomEpg()`）、XMLTV 下载/解析移出会被 `onCleared()` `shutdownNow` 中断的线程池改为进程级单线程 `epg-loader`（重复请求去重合并回调、当天已绑定跳过、`DOWNLOAD_DELAY` 3s→0），全链路写 `LogFile`（`EpgParser: start/download done/parsed/start done bound=`、`Setting: putEpg`） |
+| `0046-oktv-kitkat-text-inject-receiver.patch` | 9（新增 2、修改 7） | 电视端外部文本注入：新增 `receiver/TextInputReceiver`（`exported`，action `com.fongmi.android.tv.text` / `${applicationId}.text`），其它应用 / 遥控器语音 / 扫码枪通过广播把文本送进来，直接写入当前正在输入的输入框并**整段替换**（`setText` 一次替换、光标置尾，不弹窗/不切页/不模拟按键，避免触发输入法组合输入）；新增 `utils/TextInput` 按「前台窗口 → 谁持有焦点 → 窗口内唯一输入框」定位目标输入框，`BaseActivity.setContentView` 登记 Activity 窗口、`BaseDialog` 与 EPG/UA/代理/接口四个弹窗登记对话框窗口，因此搜索框与各类设置/密码/字幕服务输入框都可注入；无输入框聚焦时先暂存 5 分钟，等输入框获得焦点或页面回到前台后自动填入；单行输入框把换行折成空格，单次上限 8 KB |
 
 
-四十四个补丁按 0001 → 0002 → … → 0045 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十五个补丁按 0001 → 0002 → … → 0046 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1170,6 +1171,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0044 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：61 executed / 468 up-to-date）；产物 `leanback` 31173409 B / `mobile` 43044994 B / `leanbackPy` 42997959 B；`apksigner verify` 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`7b662926…` / `6f5ff6eb…` / `42f2c267…`） |
 | 0045 补丁对 0044 快照 `git apply` | `_ok/patchgen8` 提交 `0117020` 生成，32349 B、11 个 `diff --git`（新增 `ExoDiag.java`；修改 `EpgParser`/`LiveViewModel`/`Setting`/`Live`/`Players`/`ExoUtil`/`MediaSourceFactory`/两端 `LiveActivity`/`catvod LogFile.java`）；在 0044 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject），应用后 11 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044+0045 结构校验 `check0045.sh` 输出「结构校验通过」；YAML 3 jobs 解析通过 |
 | 0045 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：71 executed / 458 up-to-date，13m17s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,040,356 B / `leanbackPy` 42,991,634 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`、`targetSdk 28`、`versionName 2.5.8 (258)`；三包 `classes.dex` 字面量核验命中 `epg-loader`/`ExoDiag`/`startAsync`/`allBound`/`hasCustomEpg`/`video fmt`/`decoder name=`/`bandwidth=`/`start skip bound`/`download done url=`/`putEpg value=`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`3b9d03d1…` / `412372c8…` / `43fe0aff…`） |
+| 0046 补丁对 0045 快照 `git apply` | `_ok/patchgen8` 提交 `e92e591` 生成，23039 B、9 个 `diff --git`（新增 `TextInputReceiver.java` / `TextInput.java`；修改 leanback `AndroidManifest.xml`、`BaseActivity`、`ConfigDialog`/`EpgDialog`/`ProxyDialog`/`UaDialog`、`BaseDialog`）；在 0045 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject、无 `.rej`），应用后 9 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044+0045+0046 结构校验 `check0046.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
+| 0046 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：38 executed / 491 up-to-date，12m09s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,040,356 B / `leanbackPy` 42,995,730 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`targetSdk 28`、`versionName 2.5.8 (258)`；`aapt2 dump xmltree` 确认 `TextInputReceiver` `exported=true` 且 action 为 `com.fongmi.android.tv.text` + `com.ok.text`；`classes.dex` 命中 `TextInput`/`TextInputReceiver`/`replace no input` 字面量（mobile 无该接收器类，符合只在电视端注册的预期）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`29b3c3f4…` / `71bbd126…` / `9b5d9688…`）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1277,7 +1280,31 @@ E/JarDiag: np lookup SignGate.boot -> null
 
 ---
 
-## 五十、Android 4.4 上的已知边界
+## 五十一、0046：电视端外部文本注入——广播直接把文本写进当前输入框（9 个文件，新增 2 修改 7）
+
+需求：电视端要能被其它应用把一段文本「打进」当前输入框，并且每次都整段替换原有内容（不是追加）。
+
+- **接口**：新增 `com.fongmi.android.tv.receiver.TextInputReceiver`，在 `app/src/leanback/AndroidManifest.xml` 以
+  `android:exported="true"` 注册，`intent-filter` 同时声明两个 action——固定 action `com.fongmi.android.tv.text`
+  （外部应用可直接硬编码、不受包名变化影响）与 `${applicationId}.text`（按包名定向发送，当前为 `com.ok.text`）。
+  文本依次从 extra `text` / `value` / `content` / `Intent.EXTRA_TEXT` 读取，空文本直接忽略并记日志。
+- **目标输入框定位**（`utils/TextInput`）：电视端没有软键盘，`InputMethodManager` 无法判断「当前输入框」，
+  因此改为按窗口登记 root：`BaseActivity.setContentView()` 登记 Activity 的 decorView，
+  `BaseDialog.setOnShowListener` 与 EPG / UA / 代理 / 接口四个 `MaterialAlertDialog` 的 `initDialog()` 登记对话框 decorView，
+  每个 root 挂 `ViewTreeObserver.OnGlobalFocusChangeListener` 记住最近获得焦点的 `EditText`。
+  收到文本时依次尝试：① 拥有窗口焦点（`hasWindowFocus()`）的窗口里持有焦点的输入框；② 该窗口里唯一可见可用的输入框
+  （焦点停在按钮上时也能用）；③ 最近获得过焦点且仍持有焦点的输入框；④ 任一登记窗口里唯一可见的输入框。
+- **整段替换**：`editText.setText(value)` 一次替换全部内容（只触发一次 `TextWatcher`，不会像逐字插入那样反复触发搜索建议），
+  随后 `setSelection(length())` 把光标放到末尾。单行输入框（`inputType` 不含 `TYPE_TEXT_FLAG_MULTI_LINE`）会把
+  `\n` / `\r` 折成空格，避免多行文本被单行控件丢弃；单次注入上限 8 KB，超出截断并记日志。
+- **暂存与自动填入**：收到文本时若没有任何可用输入框（例如还在首页、搜索页尚未打开），先暂存 5 分钟；
+  `BaseActivity.onResume()` 与任一输入框的焦点变化都会尝试填入，因此「先广播、再进搜索页」也能生效，超时自动丢弃。
+- **日志**：`TextInput: attach/watch/focus/replace/apply pending`、`TextInputReceiver: action=... len=... ok=...`
+  全部走 `LogFile`，在 `oktv-debug.log` 里可确认文本是否命中、命中哪个输入框（`id=` / `hint=`）以及是否被截断。
+- **边界**：只有电视端（`leanback` / `leanbackPy`）注册该接收器，手机端不注册；接收器 `exported` 且无权限保护，
+  同机任意应用都可注入文本（这是需求本身要求的能力，介意可自行加 `android:permission` 做签名级限制）。
+
+## 五十一、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1311,3 +1338,4 @@ E/JarDiag: np lookup SignGate.boot -> null
 30. **部分站源搜索无结果 / 网盘爬虫 VerifyError**：4.4 上 25 个站点返回空列表属源站搜索接口未命中或已失效，10 个网盘/聚合类爬虫因加固 jar 的 Dalvik 字节码校验失败无法实例化；两者都不能通过客户端 TLS 修复解决，换用有结果的站点或更新 spider.jar 即可。
 31. **同进程重开列表消失（0044）**：0044 起 `JarLoader` 不再因 `HomeActivity` 重建（`VodConfig.clear()` → `jarLoader.clear()`）而销毁已成功创建的加固 spider 实例，重开直接复用原实例（日志 `JarLoader: spider reuse key=...`）；仅在站点 `ext`/`api` 变化或 `getSpider` 失败重试时才重建（`spider changed key=... rebuild` / `resetSpider key=...`）。若重开后仍无列表，先看日志有没有 `SSLCompat: socket provider=`：有 → TLS/网络侧问题；没有 → 请求在加固壳内静默失败（可看是否有新增的 `SSLCompat: createSocket failed ...` 区分工厂建连失败），此时可把应用从最近任务划掉（结束进程）后冷启动，或等待后续「退出即结束进程」兜底版本。
 32. **EXO 直播卡顿与 EPG（0045）**：0045 后 EXO 直播不再强制最高码率，多码率 HLS 会按带宽估计选档——若源最高档本身就低于 1080p，画面清晰度可能低于旧版（属预期取舍，可在播放设置切「软解/换线路」验证）；直播缓冲 2s 起播 / 4s 恢复，弱网下比旧版更快进入播放但抗抖动余量更小，若仍卡顿可对照 `ExoDiag` 日志（`dropped=` 丢帧数、`bandwidth=` 带宽估计 kbps、`load done ... elapsed=` 分片耗时）判断是带宽不足还是解码跟不上——`dropped` 持续增长说明 4.4 CPU 硬/软解跟不上 1080p（建议换 IJK 或较低码率线路），`bandwidth` 低且 `load elapsed` 长则是网络/TLS 吞吐问题。EPG：用户在设置里显式保存的 EPG 现在优先于直播源自带 `url-tvg`（想用源自带的请清空设置里的 EPG 地址）；EPG 下载/解析移到进程级后台线程 `epg-loader`，退出直播页不再中断，切回直播后若当天已下载完成直接复用；首次进入直播后 EPG 需要下载 788 KB gzip + 解压 + 解析数万条节目（4.4 上约几十秒），期间节目单显示为空属正常，可看日志 `EpgParser: download done / gzip done / parsed / start done bound=` 进度；`cache hit` 表示命中当天缓存不再下载。
+33. **外部文本注入（0046）**：电视端新增 `TextInputReceiver`（`exported`，`com.fongmi.android.tv.text` / `com.ok.text`），任意同机应用都能把文本注入当前输入框并整段替换，这既是需求也是风险点，不需要时可自行在清单里加 `android:permission` 收紧；注入依赖「有输入框正在聚焦」或「窗口内只有唯一输入框」，若目标页面上有多个输入框且焦点停在按钮上，只会命中「唯一输入框」的页面（搜索页、EPG/UA/代理/接口弹窗），字幕搜索这类含两个输入框的弹窗需先点中其中一个再发送。

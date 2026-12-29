@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 45 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 46 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -122,6 +122,10 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      通过广播把文本送进来，直接写入当前正在输入的输入框并整段替换（setText 一次替换 + 光标置尾），
 #      不弹窗、不切页面、不模拟按键；无输入框聚焦时暂存 5 分钟，等输入框获得焦点后自动填入；
 #      弹窗（EPG/UA/代理/接口/字幕服务）里的输入框同样可注入。
+# 0047: EPG 解析提速——XMLTV 不再用 simple-xml 反射映射解析（4.4 电视上 7MB 要 79 秒），
+#      改用 XmlPullParser 流式直填 Tv 对象（只取 channel 与 programme 的 title/start/stop 等）；解析完同时写
+#      一份紧凑二进制索引（.idx），当天缓存命中直接读索引，不再重解析 XML；时间解析/格式化用的
+#      SimpleDateFormat 改线程内复用。
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -163,6 +167,7 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 4.4 同进程重开列表消失修复：保留并复用已成功创建的加固 spider 实例（0044）
 #           + 4.4 EXO 1080p 直播卡顿调优与 EPG 设置/后台加载修复（0045）。
 #           + 4.4 电视端广播文本注入当前输入框（整段替换）（0046）。
+#           + 4.4 EPG 解析提速（XMLTV 流式解析 + 解析索引缓存 + 时间格式复用）（0047）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -590,6 +595,17 @@ jobs:
           grep -q 'TextInput.watch(dialog.getWindow().getDecorView())' app/src/leanback/java/com/fongmi/android/tv/ui/dialog/EpgDialog.java || { echo "!! 0046 EpgDialog 未登记弹窗窗口"; exit 1; }
           grep -q 'public static boolean replace(String text)' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0046 TextInput 缺少 replace"; exit 1; }
           grep -q 'editText.setText(value)' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0046 TextInput 未整段替换输入框内容"; exit 1; }
+          # 0047: EPG 解析提速（KXmlParser 流式解析 + 解析索引缓存 + 时间格式复用）
+          test -f app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缺少 EpgParser"; exit 1; }
+          grep -q 'XmlPullParserFactory' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 EpgParser 未改用流式 XmlPullParser 解析"; exit 1; }
+          ! grep -q 'new Persister()' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 EpgParser 仍在用 simple-xml 反射解析 XMLTV"; exit 1; }
+          grep -q 'private static void writeIndex' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缺少解析索引写入"; exit 1; }
+          grep -q 'private static XmlData readIndex' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缺少解析索引读取"; exit 1; }
+          grep -q 'source=index' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缓存命中未走索引分支"; exit 1; }
+          grep -q 'writeIndex(file, data)' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 解析后未写索引"; exit 1; }
+          grep -q 'ThreadLocal<Map<String, SimpleDateFormat>>' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缺少 SimpleDateFormat 线程内复用"; exit 1; }
+          grep -q 'public void addChannel' app/src/main/java/com/fongmi/android/tv/bean/Tv.java || { echo "!! 0047 Tv 缺少流式解析填充入口"; exit 1; }
+          grep -q 'public void addProgramme' app/src/main/java/com/fongmi/android/tv/bean/Tv.java || { echo "!! 0047 Tv 缺少节目填充入口"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1012,7 +1028,8 @@ jobs:
           - 0044：第一次打开有列表、再次打开就没了——同进程重开（Activity 重建但进程未重启，日志无 `App: onCreate`）时 `HomeActivity.onDestroy()` → `VodConfig.clear()` → `BaseLoader.clear()` → `JarLoader.clear()` 会销毁并清空所有已创建的 spider 实例，重开后再次 `newInstance()+init()`；np.protect 加固 spider（如 `DoubanSearch`）在旧进程里二次初始化后网络请求在到达 TLS 层前就静默失败（约 2×1s 重试后返回空，整段日志无 `SSLCompat: socket`），表现为首页列表出现一次后重开即空。0044 让 `JarLoader.clear()` 保留已成功创建的实例，`createSpider()` 按站点 `ext`+类名复用（`spider reuse key=`），仅 ext/类名变化（`spider changed key=`）或 `getSpider` 失败重试（`resetSpider`）才销毁重建；`SSLCompat.createSocket` 抛异常时补日志（`createSocket failed`），便于区分 TLS 工厂失败与连接前失败
           - 0045：电视端 EXO 1080p 直播卡顿（IJK 不卡）与 EPG 设置无效修复——直播模式不再强制最高码率（原 `setForceHighestSupportedBitrate(true)` 把多码率 HLS 锁在最高档、忽略带宽估计，4.4 上纯 Java TLS 吞吐不足就持续缓冲），直播缓冲改为 25s/60s、起播 2s、重缓冲恢复 4s（原 8s），`LiveConfiguration`（min 5s / max 60s）兜底直播偏移，媒体数据源超时改为连接 15s / 读 60s（原 30s 读超时在慢分片上易触发重试），新增 `ExoDiag` 限频日志记录视频格式/解码器/丢帧/带宽估计/加载耗时，两端 `LiveActivity` 标记直播模式；EPG：用户在设置里显式填写的 EPG 地址优先于直播源自带 `url-tvg`（原被完全忽略/过滤），XMLTV 下载/解析从会被 `onCleared()` `shutdownNow` 中断的 ViewModel 线程池移到进程级单线程（`epg-loader`，重复请求去重合并回调、当天已绑定直接跳过），`DOWNLOAD_DELAY` 3s→0，全链路写 `oktv-debug.log`（`EpgParser: start/download done/parsed/start done bound=`、`Setting: putEpg`、`ExoDiag: video fmt/decoder/dropped/bandwidth`）
           - 0046：电视端外部文本注入——新增 `TextInputReceiver`（`exported`，action `com.fongmi.android.tv.text` / `<applicationId>.text`），其它应用、遥控器语音助手、扫码枪等通过 `am broadcast`/`sendBroadcast` 把文本送进来，直接写入当前正在输入的输入框并**整段替换**（`setText` 一次替换、光标置尾，不弹窗/不切页/不模拟按键，避免触发输入法组合输入）；目标输入框通过 `TextInput` 按「前台窗口 → 持有焦点 → 窗口内唯一输入框」定位，弹窗（EPG、UA、代理、接口、字幕服务、直播密码）里的输入框同样适用；当前没有输入框聚焦时先暂存 5 分钟，等输入框出现后自动填入；单行输入框会把换行折成空格，单次注入上限 8 KB。示例：`adb shell am broadcast -a com.ok.text --es text "庆余年" -p com.ok`
-          - 本仓库 `patches/kitkat/0001…0046` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0047：EPG 解析提速——XMLTV 解析从 `simple-xml` `Persister` 反射映射改为 `XmlPullParser`（KXmlParser）流式遍历，只取 `channel`（id / icon src / display-name）与 `programme`（start / stop / channel / title），`desc`/`category` 等其余元素直接跳过；解析结果与旧映射逐条一致（离线对比 7MB 样本：137 个 channel 定义、124 个唯一频道、38327 条节目，字段全等）；解析完 `cacheXml` 顺带把结果写成紧凑二进制索引 `xxx.xml.idx`，当天 app 重启后再打开 `cache hit` 直接读索引（`source=index`）跳过 7MB XML 重解析，索引缺失/损坏/比 xml 旧时回退解析 XML（`source=xml`）并补写；`formatTime`/`parseTime` 的 `SimpleDateFormat` 改线程内复用（原每条节目 new 4 个，38327 条 = 15 万个）；新增日志 `parsed ... elapsed`、`cache parsed ... source=index|xml`、`index written`/`index read failed`/`index write failed`
+          - 本仓库 `patches/kitkat/0001…0047` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

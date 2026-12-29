@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 四十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 四十六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -62,9 +62,10 @@
 | `0044-oktv-kitkat-keep-spider-reopen.patch` | 2（修改） | 修复「第一次打开有列表、再次打开就没了」：同进程重开（Activity 重建、进程未重启、无 `App: onCreate`）时 `JarLoader.clear()` 不再销毁/清空已成功创建的 spider 实例，`createSpider()` 按 `ext`+类名复用（仅站点 ext/类名变化或失败重试才重建）；`SSLCompat.createSocket` 失败时记录 `createSocket failed provider=... host=... port=...` 诊断 |
 | `0045-oktv-kitkat-exo-live-epg.patch` | 11（新增 1、修改 10） | 电视端 EXO 1080p 直播卡顿（IJK 不卡）与设置里 EPG 无效修复：直播不再强制最高码率（关闭 `setForceHighestSupportedBitrate`，多码率 HLS 可按带宽选档）、直播缓冲改为 25000/60000/2000/4000 + 96MB 与 `LiveConfiguration`（min 5s/max 60s）兜底、媒体数据源超时改为连接 15s / 读 60s、新增 `ExoDiag` 限频播放诊断（格式/解码器/丢帧/带宽/加载）、两端 `LiveActivity` 标记 `setLive(true)`；用户显式保存的 EPG 设置优先于直播源自带 `url-tvg`（`Setting.hasCustomEpg()`）、XMLTV 下载/解析移出会被 `onCleared()` `shutdownNow` 中断的线程池改为进程级单线程 `epg-loader`（重复请求去重合并回调、当天已绑定跳过、`DOWNLOAD_DELAY` 3s→0），全链路写 `LogFile`（`EpgParser: start/download done/parsed/start done bound=`、`Setting: putEpg`） |
 | `0046-oktv-kitkat-text-inject-receiver.patch` | 9（新增 2、修改 7） | 电视端外部文本注入：新增 `receiver/TextInputReceiver`（`exported`，action `com.fongmi.android.tv.text` / `${applicationId}.text`），其它应用 / 遥控器语音 / 扫码枪通过广播把文本送进来，直接写入当前正在输入的输入框并**整段替换**（`setText` 一次替换、光标置尾，不弹窗/不切页/不模拟按键，避免触发输入法组合输入）；新增 `utils/TextInput` 按「前台窗口 → 谁持有焦点 → 窗口内唯一输入框」定位目标输入框，`BaseActivity.setContentView` 登记 Activity 窗口、`BaseDialog` 与 EPG/UA/代理/接口四个弹窗登记对话框窗口，因此搜索框与各类设置/密码/字幕服务输入框都可注入；无输入框聚焦时先暂存 5 分钟，等输入框获得焦点或页面回到前台后自动填入；单行输入框把换行折成空格，单次上限 8 KB |
+| `0047-oktv-kitkat-epg-fast-parse.patch` | 2（修改） | EPG 解析提速：`EpgParser` 不再用 simple-xml `Persister` 反射映射解析 7MB XMLTV（4.4 电视实测 79 秒），改为 `XmlPullParser`（KXmlParser）流式只遍历 `<channel>` / `<programme>` 的 id/icon/display-name/title/start/stop；解析完写紧凑二进制索引 `xxx.xml.idx`，当天 `cache hit` 直接读索引（`source=index`）不再重解析 XML，索引缺失/过期/损坏回退解析并补写；`formatTime`/`parseTime` 的 `SimpleDateFormat` 改线程内复用（原来每条节目 new 4 个） |
 
 
-四十五个补丁按 0001 → 0002 → … → 0046 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+四十六个补丁按 0001 → 0002 → … → 0047 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1173,6 +1174,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0045 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：71 executed / 458 up-to-date，13m17s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,040,356 B / `leanbackPy` 42,991,634 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`、`targetSdk 28`、`versionName 2.5.8 (258)`；三包 `classes.dex` 字面量核验命中 `epg-loader`/`ExoDiag`/`startAsync`/`allBound`/`hasCustomEpg`/`video fmt`/`decoder name=`/`bandwidth=`/`start skip bound`/`download done url=`/`putEpg value=`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`3b9d03d1…` / `412372c8…` / `43fe0aff…`） |
 | 0046 补丁对 0045 快照 `git apply` | `_ok/patchgen8` 提交 `e92e591` 生成，23039 B、9 个 `diff --git`（新增 `TextInputReceiver.java` / `TextInput.java`；修改 leanback `AndroidManifest.xml`、`BaseActivity`、`ConfigDialog`/`EpgDialog`/`ProxyDialog`/`UaDialog`、`BaseDialog`）；在 0045 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject、无 `.rej`），应用后 9 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044+0045+0046 结构校验 `check0046.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
 | 0046 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：38 executed / 491 up-to-date，12m09s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,040,356 B / `leanbackPy` 42,995,730 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`targetSdk 28`、`versionName 2.5.8 (258)`；`aapt2 dump xmltree` 确认 `TextInputReceiver` `exported=true` 且 action 为 `com.fongmi.android.tv.text` + `com.ok.text`；`classes.dex` 命中 `TextInput`/`TextInputReceiver`/`replace no input` 字面量（mobile 无该接收器类，符合只在电视端注册的预期）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`29b3c3f4…` / `71bbd126…` / `9b5d9688…`）|
+| 0047 补丁对 0046 快照 `git apply` | `_ok/patchgen8` 提交 `c0f929a` 生成，24029 B、2 个 `diff --git`（`EpgParser.java` / `Tv.java`）；在 0046 全量补丁树（`wfcheck43`）上 `git apply` 干净应用（0 reject、无 `.rej`），应用后 2 文件与 patchgen8 逐字一致（忽略 CRLF）；工作流 0043+0044+0045+0046+0047 结构校验 `check0047.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
+| 0047 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：25 executed / 504 up-to-date，12m42s）；签名产物 `leanback` 31,169,113 B / `mobile` 43,044,452 B / `leanbackPy` 42,995,730 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.ok`/`com.okp`、`targetSdk 28`、`versionName 2.5.8 (258)`；`classes.dex` 命中 `XmlPullParserFactory`/`writeIndex`/`readIndex`/`index written` 字面量；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`78659ea3…` / `ae5abe56…` / `12721468…`）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1304,7 +1307,38 @@ E/JarDiag: np lookup SignGate.boot -> null
 - **边界**：只有电视端（`leanback` / `leanbackPy`）注册该接收器，手机端不注册；接收器 `exported` 且无权限保护，
   同机任意应用都可注入文本（这是需求本身要求的能力，介意可自行加 `android:permission` 做签名级限制）。
 
-## 五十一、Android 4.4 上的已知边界
+## 五十二、0047：EPG 解析提速——XMLTV 流式解析 + 解析索引缓存 + 时间格式复用（2 个文件，修改 2）
+
+现象：0045/0046 之后 EPG 能正常加载，但 `oktv-debug.log` 里每次解析 7MB XMLTV 要 79 秒
+（`EpgParser: parsed channels=122 programmes=122 elapsed=79202ms`），且当天 app 重启后 `cache hit` 仍要完整重解析一遍。
+
+- **根因**：`parseXmlData` 走 `new Persister().read(Tv.class, root, false)`，simple-xml 靠反射 + 注解把 3.8 万条
+  `<programme>` 逐节点映射成对象，在 4.4 电视上要 79 秒；另外每条节目还要 `new` 4 个 `SimpleDateFormat`
+  （`parseTime` 开始/结束各 1 个、`formatTime` 开始/结束各 1 个），3.8 万条就是 15 万个格式化器实例。
+- **流式解析**：`parseXmlData` 改用 `XmlPullParserFactory.newInstance().newPullParser()`（Android 内置 KXmlParser）
+  流式遍历根 `<tv>`，只读 `<channel>` 的 `id` / `<icon src>` / `<display-name>` 与 `<programme>` 的
+  `start` / `stop` / `channel` / `<title>`；`<title>` 有多个时逐个记录、取值取第一个非空（与 simple-xml 行为一致），
+  `desc` / `category` / 其它未知元素用 `skipElement` 直接跳过、不建对象；`Tv` 只新增
+  `addChannel/addProgramme/addDisplayName/addTitle/setId/setSrc/setText/...` 这些流式填充用的 setter，
+  原有的 simple-xml 注解保留不删（其它类仍在用 simple-xml）。
+- **解析索引**：`cacheXml` 解析完把 `XmlData` 用 `DataOutputStream` 写成紧凑二进制索引 `xxx.xml.idx`
+  （通道定义 + 节目定义）；`loadXml` 当天缓存命中先 `readIndex`，命中即返回（日志 `cache parsed ... source=index`），
+  索引缺失 / 比 xml 旧 / 损坏都回退解析 XML（`source=xml`）并补写索引；读写失败只记日志不回滚已有结果。
+  解析被中断时每 4096 个事件检查一次线程中断（`checkInterrupted`），与 0045 的取消语义一致。
+- **时间格式复用**：`SimpleDateFormat` 按「pattern + 时区 + lenient」放进
+  `ThreadLocal<Map<String, SimpleDateFormat>>` 在线程内复用，`formatTime` / `parseTime` 都走它；
+  仍按线程各存一份（`SimpleDateFormat` 本身不是线程安全的）。
+- **等价性与耗时**：离线用 7MB 样本（137 个 channel 定义 / 124 个唯一频道 / 38327 条节目）对比新旧解析器——
+  `ids` 顺序、每个 channel 的 id/icon/display-name、每条 programme 的 start/stop/channel/title 全等；
+  桌面基准：解析 2439ms → 348ms（约 7 倍），时间解析 + 格式化 994ms → 261ms（约 4 倍）。
+  4.4 电视实际耗时以日志 `parsed ... elapsed=` / `cache parsed ... source=index elapsed=` 为准。
+- **日志**：`parsed channels=... programmes=... elapsed=`、`cache parsed ... source=index|xml elapsed=`、
+  `index written file=... size=`、`index read failed` / `index write failed`。
+- **边界**：索引只是解析结果缓存，删掉 `.idx` 会回退解析 XML（慢但结果一致）；`.idx` 的字符串用 `writeUTF`，
+  单个字符串超过 65535 字节会让索引写入失败（回退 XML 解析，不影响结果）；索引与 xml 同目录（`cache/epg/`），
+  按 `idx.mtime >= xml.mtime` 判新旧，当天 xml 换新后旧索引自动失效。
+
+## 五十三、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1339,3 +1373,4 @@ E/JarDiag: np lookup SignGate.boot -> null
 31. **同进程重开列表消失（0044）**：0044 起 `JarLoader` 不再因 `HomeActivity` 重建（`VodConfig.clear()` → `jarLoader.clear()`）而销毁已成功创建的加固 spider 实例，重开直接复用原实例（日志 `JarLoader: spider reuse key=...`）；仅在站点 `ext`/`api` 变化或 `getSpider` 失败重试时才重建（`spider changed key=... rebuild` / `resetSpider key=...`）。若重开后仍无列表，先看日志有没有 `SSLCompat: socket provider=`：有 → TLS/网络侧问题；没有 → 请求在加固壳内静默失败（可看是否有新增的 `SSLCompat: createSocket failed ...` 区分工厂建连失败），此时可把应用从最近任务划掉（结束进程）后冷启动，或等待后续「退出即结束进程」兜底版本。
 32. **EXO 直播卡顿与 EPG（0045）**：0045 后 EXO 直播不再强制最高码率，多码率 HLS 会按带宽估计选档——若源最高档本身就低于 1080p，画面清晰度可能低于旧版（属预期取舍，可在播放设置切「软解/换线路」验证）；直播缓冲 2s 起播 / 4s 恢复，弱网下比旧版更快进入播放但抗抖动余量更小，若仍卡顿可对照 `ExoDiag` 日志（`dropped=` 丢帧数、`bandwidth=` 带宽估计 kbps、`load done ... elapsed=` 分片耗时）判断是带宽不足还是解码跟不上——`dropped` 持续增长说明 4.4 CPU 硬/软解跟不上 1080p（建议换 IJK 或较低码率线路），`bandwidth` 低且 `load elapsed` 长则是网络/TLS 吞吐问题。EPG：用户在设置里显式保存的 EPG 现在优先于直播源自带 `url-tvg`（想用源自带的请清空设置里的 EPG 地址）；EPG 下载/解析移到进程级后台线程 `epg-loader`，退出直播页不再中断，切回直播后若当天已下载完成直接复用；首次进入直播后 EPG 需要下载 788 KB gzip + 解压 + 解析数万条节目（4.4 上约几十秒），期间节目单显示为空属正常，可看日志 `EpgParser: download done / gzip done / parsed / start done bound=` 进度；`cache hit` 表示命中当天缓存不再下载。
 33. **外部文本注入（0046）**：电视端新增 `TextInputReceiver`（`exported`，`com.fongmi.android.tv.text` / `com.ok.text`），任意同机应用都能把文本注入当前输入框并整段替换，这既是需求也是风险点，不需要时可自行在清单里加 `android:permission` 收紧；注入依赖「有输入框正在聚焦」或「窗口内只有唯一输入框」，若目标页面上有多个输入框且焦点停在按钮上，只会命中「唯一输入框」的页面（搜索页、EPG/UA/代理/接口弹窗），字幕搜索这类含两个输入框的弹窗需先点中其中一个再发送。
+34. **EPG 解析提速（0047）**：`EpgParser` 改为流式解析并新增 `.idx` 解析索引，首次下载仍需解析 7MB XML（4.4 上比 0045 的 79 秒大幅缩短，具体看日志 `parsed ... elapsed=`），当天 app 重启后 `cache hit` 直接读索引（`cache parsed ... source=index`）；若解析又变慢，先看 `source=` 是 `index` 还是 `xml`（`xml` 表示索引缺失/过期/损坏，本次重新解析后会补写），再对照 `parsed ... elapsed=` 判断是设备性能还是数据源变大。

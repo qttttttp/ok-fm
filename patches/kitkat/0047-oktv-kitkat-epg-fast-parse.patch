@@ -1,0 +1,575 @@
+From c0f929aab445ff57495c04c81e80e68bfe1b76b9 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Tue, 29 Dec 2026 15:13:50 +0800
+Subject: [PATCH] kitkat patch 0047: faster EPG load - stream XMLTV with
+ XmlPullParser instead of simple-xml reflection, cache parsed .idx index so
+ same-day cache hit skips re-parsing, reuse SimpleDateFormat
+
+---
+ .../com/fongmi/android/tv/api/EpgParser.java  | 336 ++++++++++++++++--
+ .../java/com/fongmi/android/tv/bean/Tv.java   |  57 +++
+ 2 files changed, 354 insertions(+), 39 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+index 41d05d5..d485017 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/EpgParser.java
+@@ -15,16 +15,20 @@ import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ import com.github.catvod.utils.Trans;
+ 
+-import org.simpleframework.xml.core.Persister;
+-import org.simpleframework.xml.stream.InputNode;
+-import org.simpleframework.xml.stream.NodeBuilder;
++import org.xmlpull.v1.XmlPullParser;
++import org.xmlpull.v1.XmlPullParserFactory;
+ 
+ import java.io.BufferedInputStream;
++import java.io.BufferedOutputStream;
++import java.io.DataInputStream;
++import java.io.DataOutputStream;
+ import java.io.File;
+ import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+ import java.io.IOException;
++import java.io.InputStream;
+ import java.io.InterruptedIOException;
++import java.io.Reader;
+ import java.io.StringReader;
+ import java.text.SimpleDateFormat;
+ import java.util.ArrayList;
+@@ -67,12 +71,16 @@ import okhttp3.Response;
+ public class EpgParser {
+ 
+     private static final String TAG = "EpgParser";
++    // 0047: 解析改为 KXmlParser 流式直填 Tv 对象（原来用 simple-xml Persister 反射解析 7MB 的 XMLTV，
++    //       4.4 电视上要 79 秒）；解析完同时把结果写成 .idx 紧凑索引，当天缓存命中直接读索引，
++    //       不再重解析 XML；时间解析/格式化用的 SimpleDateFormat 也改为线程内复用。
+     private static final Pattern XML_TIME = Pattern.compile("(\\d{4}(?:\\d{2}){0,5})(?:\\s*(Z|UTC|GMT|[+-]\\d{2}:?\\d{2}))?");
+     // 0045: 延迟改为 0——解析改在独立后台线程执行，不再与起播抢主线程；保留常量名供结构校验。
+     private static final long DOWNLOAD_DELAY = 0L;
+     // EPG 文件体积较大（可达数 MB），下载与解析都用更宽松的超时
+     private static final int CONNECT_TIMEOUT = 15 * 1000;
+     private static final int READ_TIMEOUT = 60 * 1000;
++    private static final TimeZone UTC_ZONE = TimeZone.getTimeZone("UTC");
+ 
+     /**
+      * 0045: XMLTV 下载与解析跑在进程级单线程里，不再挂在 LiveViewModel 的线程池上。
+@@ -230,7 +238,7 @@ public class EpgParser {
+     public static Epg getEpg(String xml, String key, String date, TimeZone zone) {
+         if (zone == null) zone = TimeZone.getDefault();
+         try {
+-            XmlData data = parseXmlData(NodeBuilder.read(new StringReader(xml)));
++            XmlData data = parseXmlData(new StringReader(xml));
+             String xmlId = resolveXmlId(data, key);
+             if (xmlId == null) return new Epg();
+             List<EpgData> entries = getProgrammeData(data.programmes.get(xmlId), zone);
+@@ -280,9 +288,15 @@ public class EpgParser {
+             LogFile.i(TAG, "cache hit url=" + brief(url) + " size=" + file.length());
+             Log.i(TAG, "cache hit url=" + url);
+             long t0 = System.currentTimeMillis();
++            XmlData index = readIndex(file);
++            if (index != null) {
++                LogFile.i(TAG, "cache parsed url=" + brief(url) + " source=index elapsed=" + (System.currentTimeMillis() - t0) + "ms");
++                return index;
++            }
+             try {
+                 XmlData data = parseXmlData(file);
+-                LogFile.i(TAG, "cache parsed url=" + brief(url) + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
++                LogFile.i(TAG, "cache parsed url=" + brief(url) + " source=xml elapsed=" + (System.currentTimeMillis() - t0) + "ms");
++                writeIndex(file, data);
+                 return data;
+             } catch (Exception e) {
+                 checkInterrupted();
+@@ -326,9 +340,120 @@ public class EpgParser {
+         LogFile.i(TAG, "parsed channels=" + data.ids.size() + " programmes=" + data.programmes.size() + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+         Path.move(source, file);
+         LogFile.i(TAG, "cached file=" + file.getName() + " size=" + file.length());
++        writeIndex(file, data);
+         return data;
+     }
+ 
++    // 0047: 缓存索引文件（与 xml 同目录，文件名是 xml 文件名 + ".idx"）
++    private static File indexFile(File xml) {
++        return new File(xml.getParentFile(), xml.getName() + ".idx");
++    }
++
++    private static final int INDEX_MAGIC = 0x45504749;
++    private static final int INDEX_VERSION = 1;
++
++    /**
++     * 0047: 把解析好的 XmlData 写成紧凑二进制索引。下次当天缓存命中直接读它，跳过 7MB XML 的重解析。
++     * 写入失败只记录日志（不影响本次已解析好的结果），下次命中会回退解析 XML 并补写索引。
++     */
++    private static void writeIndex(File xml, XmlData data) {
++        File idx = indexFile(xml);
++        File tmp = null;
++        DataOutputStream out = null;
++        try {
++            tmp = File.createTempFile("epg-", ".idx", Path.epg());
++            out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 32768));
++            out.writeInt(INDEX_MAGIC);
++            out.writeInt(INDEX_VERSION);
++            int channelDefs = 0;
++            for (List<Tv.Channel> list : data.channels.values()) channelDefs += list.size();
++            out.writeInt(channelDefs);
++            for (List<Tv.Channel> list : data.channels.values()) {
++                for (Tv.Channel channel : list) {
++                    out.writeUTF(channel.getId());
++                    out.writeUTF(channel.getSrc());
++                    List<Tv.DisplayName> names = channel.getDisplayName();
++                    out.writeInt(names.size());
++                    for (Tv.DisplayName name : names) out.writeUTF(name.getText());
++                }
++            }
++            int programmeDefs = 0;
++            for (List<Tv.Programme> list : data.programmes.values()) programmeDefs += list.size();
++            out.writeInt(programmeDefs);
++            for (List<Tv.Programme> list : data.programmes.values()) {
++                for (Tv.Programme programme : list) {
++                    out.writeUTF(programme.getChannel());
++                    out.writeUTF(programme.getStart());
++                    out.writeUTF(programme.getStop());
++                    out.writeUTF(programme.getTitle());
++                }
++            }
++            out.flush();
++            out.close();
++            out = null;
++            if (!tmp.renameTo(idx)) {
++                Path.copy(tmp, idx);
++                Path.clear(tmp);
++            }
++            tmp = null;
++            LogFile.i(TAG, "index written file=" + idx.getName() + " size=" + idx.length());
++        } catch (Throwable e) {
++            LogFile.w(TAG, "index write failed msg=" + e.getMessage());
++            if (tmp != null) Path.clear(tmp);
++        } finally {
++            if (out != null) try {
++                out.close();
++            } catch (IOException ignored) {
++            }
++        }
++    }
++
++    /**
++     * 0047: 读取 .idx 紧凑索引。任何损坏/过期（比 xml 旧）都返回 null，由调用方回退解析 XML。
++     */
++    private static XmlData readIndex(File xml) {
++        File idx = indexFile(xml);
++        if (idx == null || !idx.exists() || idx.length() <= 0 || idx.lastModified() < xml.lastModified()) return null;
++        DataInputStream in = null;
++        try {
++            in = new DataInputStream(new BufferedInputStream(new FileInputStream(idx), 32768));
++            if (in.readInt() != INDEX_MAGIC || in.readInt() != INDEX_VERSION) return null;
++            XmlData data = new XmlData();
++            int channelDefs = in.readInt();
++            if (channelDefs < 0 || channelDefs > 100000) return null;
++            for (int i = 0; i < channelDefs; i++) {
++                Tv.Channel channel = new Tv.Channel();
++                channel.setId(in.readUTF());
++                String src = in.readUTF();
++                if (!src.isEmpty()) channel.setSrc(src);
++                int names = in.readInt();
++                if (names < 0 || names > 10000) return null;
++                for (int k = 0; k < names; k++) channel.addDisplayName(in.readUTF());
++                data.addChannel(channel);
++            }
++            int programmeDefs = in.readInt();
++            if (programmeDefs < 0 || programmeDefs > 10000000) return null;
++            for (int i = 0; i < programmeDefs; i++) {
++                Tv.Programme programme = new Tv.Programme();
++                programme.setChannel(in.readUTF());
++                programme.setStart(in.readUTF());
++                programme.setStop(in.readUTF());
++                programme.addTitle(in.readUTF());
++                data.addProgramme(programme);
++            }
++            data.finish();
++            return data;
++        } catch (Throwable e) {
++            LogFile.w(TAG, "index read failed file=" + idx.getName() + " msg=" + e.getMessage());
++            return null;
++        } finally {
++            if (in != null) try {
++                in.close();
++            } catch (IOException ignored) {
++            }
++        }
++    }
++
+     private static void delayBeforeDownload() throws InterruptedIOException {
+         try {
+             Thread.sleep(DOWNLOAD_DELAY);
+@@ -418,9 +543,9 @@ public class EpgParser {
+     }
+ 
+     private static XmlData parseXmlData(File file) throws Exception {
+-        BufferedInputStream input = new BufferedInputStream(new FileInputStream(file));
++        BufferedInputStream input = new BufferedInputStream(new FileInputStream(file), 32768);
+         try {
+-            return parseXmlData(NodeBuilder.read(input));
++            return parseXmlData(input);
+         } finally {
+             try {
+                 input.close();
+@@ -429,9 +554,123 @@ public class EpgParser {
+         }
+     }
+ 
+-    private static XmlData parseXmlData(InputNode root) throws Exception {
+-        if (root == null || !"tv".equals(root.getName())) throw new IOException("Invalid XMLTV root");
+-        return new XmlData(new Persister().read(Tv.class, root, false));
++    private static XmlData parseXmlData(InputStream input) throws Exception {
++        XmlPullParser parser = newParser();
++        parser.setInput(input, null);
++        return parseXmlData(parser);
++    }
++
++    private static XmlData parseXmlData(Reader reader) throws Exception {
++        XmlPullParser parser = newParser();
++        parser.setInput(reader);
++        return parseXmlData(parser);
++    }
++
++    private static XmlPullParser newParser() throws Exception {
++        XmlPullParser parser = XmlPullParserFactory.newInstance().newPullParser();
++        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
++        return parser;
++    }
++
++    /**
++     * 0047: 流式遍历 XMLTV 根 <tv>，只读 <channel>（id / icon src / display-name）和
++     * <programme>（start / stop / channel / title），其它元素（desc / category 等）直接跳过。
++     * 结果与 simple-xml 映射到 Tv 完全一致，但不再为每个节点做反射和注解解析。
++     */
++    private static XmlData parseXmlData(XmlPullParser parser) throws Exception {
++        XmlData data = new XmlData();
++        int event = parser.getEventType();
++        boolean root = false;
++        int count = 0;
++        while (event != XmlPullParser.END_DOCUMENT) {
++            if (event == XmlPullParser.START_TAG) {
++                String tag = parser.getName();
++                if (!root) {
++                    if (!"tv".equals(tag)) throw new IOException("Invalid XMLTV root");
++                    root = true;
++                } else if (parser.getDepth() == 2) {
++                    if ("channel".equals(tag)) readChannel(parser, data);
++                    else if ("programme".equals(tag)) readProgramme(parser, data);
++                }
++            }
++            event = parser.next();
++            if ((++count & 4095) == 0) checkInterrupted();
++        }
++        if (!root) throw new IOException("Invalid XMLTV root");
++        data.finish();
++        return data;
++    }
++
++    private static void readChannel(XmlPullParser parser, XmlData data) throws Exception {
++        Tv.Channel channel = new Tv.Channel();
++        channel.setId(parser.getAttributeValue(null, "id"));
++        int depth = parser.getDepth();
++        while (true) {
++            int event = parser.next();
++            if (event == XmlPullParser.END_DOCUMENT) break;
++            if (event == XmlPullParser.END_TAG && parser.getDepth() == depth) break;
++            if (event == XmlPullParser.START_TAG) {
++                String tag = parser.getName();
++                int childDepth = parser.getDepth();
++                if ("display-name".equals(tag)) {
++                    channel.addDisplayName(readText(parser, childDepth));
++                } else if ("icon".equals(tag)) {
++                    String src = parser.getAttributeValue(null, "src");
++                    if (src != null) channel.setSrc(src);
++                    skipElement(parser, childDepth);
++                } else {
++                    skipElement(parser, childDepth);
++                }
++            }
++        }
++        data.addChannel(channel);
++    }
++
++    private static void readProgramme(XmlPullParser parser, XmlData data) throws Exception {
++        Tv.Programme programme = new Tv.Programme();
++        programme.setStart(parser.getAttributeValue(null, "start"));
++        programme.setStop(parser.getAttributeValue(null, "stop"));
++        programme.setChannel(parser.getAttributeValue(null, "channel"));
++        int depth = parser.getDepth();
++        while (true) {
++            int event = parser.next();
++            if (event == XmlPullParser.END_DOCUMENT) break;
++            if (event == XmlPullParser.END_TAG && parser.getDepth() == depth) break;
++            if (event == XmlPullParser.START_TAG) {
++                String tag = parser.getName();
++                int childDepth = parser.getDepth();
++                if ("title".equals(tag)) {
++                    programme.addTitle(readText(parser, childDepth));
++                } else {
++                    skipElement(parser, childDepth);
++                }
++            }
++        }
++        data.addProgramme(programme);
++    }
++
++    private static String readText(XmlPullParser parser, int depth) throws Exception {
++        StringBuilder sb = null;
++        while (true) {
++            int event = parser.next();
++            if (event == XmlPullParser.END_DOCUMENT) break;
++            if (event == XmlPullParser.END_TAG && parser.getDepth() == depth) break;
++            if ((event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) && parser.getDepth() == depth) {
++                String text = parser.getText();
++                if (text == null) continue;
++                if (sb == null) sb = new StringBuilder(text);
++                else sb.append(text);
++            }
++        }
++        return sb == null ? "" : sb.toString();
++    }
++
++    private static void skipElement(XmlPullParser parser, int depth) throws Exception {
++        while (true) {
++            int event = parser.next();
++            if (event == XmlPullParser.END_DOCUMENT) return;
++            if (event == XmlPullParser.END_TAG && parser.getDepth() == depth) return;
++        }
+     }
+ 
+     private static Map<String, List<Channel>> prepareLiveChannels(Live live) {
+@@ -587,10 +826,33 @@ public class EpgParser {
+         }
+     }
+ 
++    /**
++     * 0047: 时间格式化/解析用的 SimpleDateFormat 按「pattern + 时区 + lenient」在线程内复用。
++     * 原实现每解析一条节目要 new 4 个 SimpleDateFormat（38327 条节目就是 15 万个），
++     * 在 4.4 电视上单这一项就要占几十秒；它本身不是线程安全的，所以按线程各存一份。
++     */
++    private static final ThreadLocal<Map<String, SimpleDateFormat>> FORMATS = new ThreadLocal<Map<String, SimpleDateFormat>>() {
++        @Override
++        protected Map<String, SimpleDateFormat> initialValue() {
++            return new HashMap<>();
++        }
++    };
++
++    private static SimpleDateFormat timeFormat(String pattern, TimeZone zone, boolean lenient) {
++        String key = pattern + "|" + (zone == null ? "default" : zone.getID()) + "|" + (lenient ? "1" : "0");
++        Map<String, SimpleDateFormat> map = FORMATS.get();
++        SimpleDateFormat format = map.get(key);
++        if (format == null) {
++            format = new SimpleDateFormat(pattern, Locale.ROOT);
++            format.setLenient(lenient);
++            if (zone != null) format.setTimeZone(zone);
++            map.put(key, format);
++        }
++        return format;
++    }
++
+     private static String formatTime(long millis, String pattern, TimeZone zone) {
+-        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ROOT);
+-        if (zone != null) format.setTimeZone(zone);
+-        return format.format(new Date(millis));
++        return timeFormat(pattern, zone, true).format(new Date(millis));
+     }
+ 
+     /**
+@@ -605,15 +867,9 @@ public class EpgParser {
+             if (!matcher.matches()) return null;
+             String time = matcher.group(1);
+             String full = time + "0101000000".substring(time.length() - 4);
+-            SimpleDateFormat format = new SimpleDateFormat("yyyyMMddHHmmss", Locale.ROOT);
+-            format.setLenient(false);
+             String offset = matcher.group(2);
+-            if (offset == null) {
+-                format.setTimeZone(zone);
+-                return format.parse(full);
+-            }
+-            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+-            Date date = format.parse(full);
++            if (offset == null) return timeFormat("yyyyMMddHHmmss", zone, false).parse(full);
++            Date date = timeFormat("yyyyMMddHHmmss", UTC_ZONE, false).parse(full);
+             return new Date(date.getTime() - offsetMillis(offset));
+         } catch (Exception e) {
+             return null;
+@@ -635,25 +891,27 @@ public class EpgParser {
+         final Map<String, List<Tv.Programme>> programmes = new LinkedHashMap<>();
+         final Set<String> ids = new LinkedHashSet<>();
+ 
+-        XmlData(Tv tv) {
+-            for (Tv.Channel channel : tv.getChannel()) {
+-                String id = channel.getId();
+-                List<Tv.Channel> list = channels.get(id);
+-                if (list == null) {
+-                    list = new ArrayList<>();
+-                    channels.put(id, list);
+-                }
+-                list.add(channel);
+-            }
+-            for (Tv.Programme programme : tv.getProgramme()) {
+-                String id = programme.getChannel();
+-                List<Tv.Programme> list = programmes.get(id);
+-                if (list == null) {
+-                    list = new ArrayList<>();
+-                    programmes.put(id, list);
+-                }
+-                list.add(programme);
++        void addChannel(Tv.Channel channel) {
++            String id = channel.getId();
++            List<Tv.Channel> list = channels.get(id);
++            if (list == null) {
++                list = new ArrayList<>();
++                channels.put(id, list);
+             }
++            list.add(channel);
++        }
++
++        void addProgramme(Tv.Programme programme) {
++            String id = programme.getChannel();
++            List<Tv.Programme> list = programmes.get(id);
++            if (list == null) {
++                list = new ArrayList<>();
++                programmes.put(id, list);
++            }
++            list.add(programme);
++        }
++
++        void finish() {
+             ids.addAll(channels.keySet());
+             ids.addAll(programmes.keySet());
+         }
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Tv.java b/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
+index fef2240..c14dbca 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Tv.java
+@@ -36,6 +36,16 @@ public class Tv {
+         return programme == null ? Collections.emptyList() : programme;
+     }
+ 
++    public void addChannel(Channel item) {
++        if (channel == null) channel = new ArrayList<>();
++        channel.add(item);
++    }
++
++    public void addProgramme(Programme item) {
++        if (programme == null) programme = new ArrayList<>();
++        programme.add(item);
++    }
++
+     @Root(name = "channel")
+     public static class Channel {
+ 
+@@ -52,6 +62,10 @@ public class Tv {
+             return TextUtils.isEmpty(id) ? "" : id;
+         }
+ 
++        public void setId(String id) {
++            this.id = id;
++        }
++
+         private Icon getIcon() {
+             return icon == null ? new Icon() : icon;
+         }
+@@ -60,10 +74,22 @@ public class Tv {
+             return displayName == null ? new ArrayList<>() : displayName;
+         }
+ 
++        public void addDisplayName(String text) {
++            if (displayName == null) displayName = new ArrayList<>();
++            DisplayName item = new DisplayName();
++            item.setText(text);
++            displayName.add(item);
++        }
++
+         public String getSrc() {
+             return getIcon().getSrc();
+         }
+ 
++        public void setSrc(String src) {
++            if (icon == null) icon = new Icon();
++            icon.setSrc(src);
++        }
++
+         public boolean hasSrc() {
+             return !getIcon().getSrc().isEmpty();
+         }
+@@ -88,14 +114,26 @@ public class Tv {
+             return TextUtils.isEmpty(start) ? "" : start;
+         }
+ 
++        public void setStart(String start) {
++            this.start = start;
++        }
++
+         public String getStop() {
+             return TextUtils.isEmpty(stop) ? "" : stop;
+         }
+ 
++        public void setStop(String stop) {
++            this.stop = stop;
++        }
++
+         public String getChannel() {
+             return TextUtils.isEmpty(channel) ? "" : channel;
+         }
+ 
++        public void setChannel(String channel) {
++            this.channel = channel;
++        }
++
+         public String getTitle() {
+             if (title == null) return "";
+             for (Title item : title) {
+@@ -105,6 +143,13 @@ public class Tv {
+             }
+             return "";
+         }
++
++        public void addTitle(String text) {
++            if (title == null) title = new ArrayList<>();
++            Title item = new Title();
++            item.setText(text);
++            title.add(item);
++        }
+     }
+ 
+     @Root(name = "title", strict = false)
+@@ -116,6 +161,10 @@ public class Tv {
+         public String getText() {
+             return TextUtils.isEmpty(text) ? "" : text;
+         }
++
++        public void setText(String text) {
++            this.text = text;
++        }
+     }
+ 
+     @Root(name = "icon")
+@@ -127,6 +176,10 @@ public class Tv {
+         public String getSrc() {
+             return TextUtils.isEmpty(src) ? "" : src;
+         }
++
++        public void setSrc(String src) {
++            this.src = src;
++        }
+     }
+ 
+     @Root(name = "display-name")
+@@ -138,5 +191,9 @@ public class Tv {
+         public String getText() {
+             return TextUtils.isEmpty(text) ? "" : text;
+         }
++
++        public void setText(String text) {
++            this.text = text;
++        }
+     }
+ }
+-- 
+2.55.0.windows.3
+

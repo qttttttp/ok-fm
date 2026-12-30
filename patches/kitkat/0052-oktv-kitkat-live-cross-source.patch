@@ -1,0 +1,494 @@
+From bde83b7b2186f7fd915c289432a2c2776c9c396d Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 15:39:21 +0800
+Subject: [PATCH] kitkat patch 0052: cross-source live line fallback when all
+ lines of current channel fail
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  36 ++++
+ .../java/com/fongmi/android/tv/Setting.java   |   9 +
+ .../android/tv/api/config/LiveCross.java      | 174 ++++++++++++++++++
+ .../com/fongmi/android/tv/bean/Channel.java   |  47 ++++-
+ app/src/main/res/values/strings.xml           |   2 +
+ .../android/tv/ui/activity/LiveActivity.java  |  37 ++++
+ 6 files changed, 303 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index c9a0d2d..8d2471f 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -29,6 +29,7 @@ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveCross;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+@@ -101,6 +102,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     private int toggleCount;
+     private int errorCount;
+     private int count;
++    private boolean crossing;
+ 
+     public static void start(Context context) {
+         if (!LiveConfig.isEmpty()) context.startActivity(new Intent(context, LiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("empty", false));
+@@ -189,6 +191,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mBinding.control.invert.setOnClickListener(view -> onInvert());
+         mBinding.control.across.setOnClickListener(view -> onAcross());
+         mBinding.control.change.setOnClickListener(view -> onChange());
++        mBinding.control.change.setOnLongClickListener(view -> onCrossSource());
+         mBinding.control.player.setOnClickListener(view -> onPlayer());
+         mBinding.control.decode.setOnClickListener(view -> onDecode());
+         mBinding.control.player.setOnLongClickListener(view -> onChoose());
+@@ -444,6 +447,13 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mBinding.control.change.setActivated(Setting.isChange());
+     }
+ 
++    /** 0052: 长按「换源」切换是否允许换源失败时从其他直播源补入同名频道线路 */
++    private boolean onCrossSource() {
++        Setting.putCrossSource(!Setting.isCrossSource());
++        Notify.show(ResUtil.getString(Setting.isCrossSource() ? R.string.live_cross_on : R.string.live_cross_off));
++        return true;
++    }
++
+     private boolean onChoose() {
+         if (mPlayers.isEmpty()) return false;
+         mPlayers.choose(this, mBinding.widget.title.getText());
+@@ -898,12 +908,38 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         if (!Setting.isChange()) return;
+         if (!mChannel.isLast()) {
+             nextLine(true);
++        } else if (crossing) {
++            // 0052: 跨源补线进行中，忽略旧播放器残留的失败事件
++            return;
++        } else if (mChannel.getCrossSource() == null && Setting.isCrossSource()) {
++            // 0052: 当前源（如直播1）线路全部换源失败 → 后台从其他直播源（直播2…）补入同名频道线路继续换源
++            crossSource();
+         } else if (isGone(mBinding.recycler)) {
+             mChannel.setLine(0);
+             nextChannel();
+         }
+     }
+ 
++    /** 0052: 跨直播源补线；补入后继续用新线路换源，补不到才走原来的自动换台/跨类逻辑 */
++    private void crossSource() {
++        final Channel current = mChannel;
++        final int oldSize = current.getUrls().size();
++        crossing = true;
++        LiveCross.appendAsync(current, added -> {
++            crossing = false;
++            if (current != mChannel) return;
++            if (added > 0) {
++                current.setLine(oldSize);
++                setInfo();
++                showProgress();
++                fetch();
++            } else if (isGone(mBinding.recycler)) {
++                current.setLine(0);
++                nextChannel();
++            }
++        });
++    }
++
+     private void prevChannel() {
+         if (mGroup == null) return;
+         int position = mGroup.getPosition() - 1;
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index d7c97ab..df96718 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -256,6 +256,15 @@ public class Setting {
+         Prefers.put("change", change);
+     }
+ 
++    /** 0052: 换源全部失败时是否允许从其他直播源补入同名频道的线路（默认开，长按「换源」切换） */
++    public static boolean isCrossSource() {
++        return Prefers.getBoolean("cross_source", true);
++    }
++
++    public static void putCrossSource(boolean cross) {
++        Prefers.put("cross_source", cross);
++    }
++
+ 
+     public static boolean isPlayWithOthers() {
+         return Prefers.getBoolean("play_with_others", false);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+new file mode 100644
+index 0000000..8d0f316
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+@@ -0,0 +1,174 @@
++package com.fongmi.android.tv.api.config;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.api.LiveParser;
++import com.fongmi.android.tv.bean.Channel;
++import com.fongmi.android.tv.bean.Group;
++import com.fongmi.android.tv.bean.Live;
++import com.github.catvod.utils.LogFile;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * 0052: 直播换源失败时的「跨直播源补线」。
++ * 当当前源（如直播1）的某个频道（如中央1台）自己的线路全部换源失败后，
++ * 从其他直播源（直播2、直播3…）里找同名频道，把它们尚未尝试的线路追加到当前频道换源列表末尾，
++ * 继续自动换源；直播源本身与频道列表结构保持不变（当前源仍是直播1，选中的仍是直播1的中央1台）。
++ * 追加的线路记录所属源频道（Channel.cross），播放时使用该线路自己的请求头 / 格式 / DRM。
++ */
++public class LiveCross {
++
++    private static final String TAG = "LiveCross";
++
++    private static final Pattern QUALITY = Pattern.compile("(高清|超清|蓝光|标清|原画|流畅|极速|高码|高清源|hd|fhd|uhd|sd|4k|8k|h265|h264|hevc|avc)");
++    private static final Pattern BRACKET = Pattern.compile("[\\(\\[（【].*?[\\)\\]）】]");
++    private static final Pattern CCTV = Pattern.compile("(?:cctv|中央电视台|中央|央视)[-]?(?:频道|台)?([0-9]{1,2}|[一二三四五六七八九十]{1,3})?(\\+?)");
++    private static final Pattern CN_NUM = Pattern.compile("(?:中央|央视|中央电视台)[-]?([一二三四五六七八九十]{1,3})套");
++
++    public interface Callback {
++        void onDone(int added);
++    }
++
++    /** 异步：从其他直播源给 target 追加同名频道线路；回调在主线程 */
++    public static void appendAsync(Channel target, Callback callback) {
++        if (target == null) {
++            if (callback != null) callback.onDone(0);
++            return;
++        }
++        App.execute(() -> {
++            int added = 0;
++            try {
++                added = append(target);
++            } catch (Throwable e) {
++                LogFile.e(TAG, "append error target=" + target.getName(), e);
++            }
++            final int count = added;
++            if (callback != null) App.post(() -> callback.onDone(count));
++        });
++    }
++
++    /** 同步：扫描其他直播源的同名频道并追加线路（需在后台线程调用，可能触发其他源下载解析） */
++    public static int append(Channel target) {
++        LiveConfig config = LiveConfig.get();
++        Live home = config.getHome();
++        String key = matchKey(target);
++        if (key.isEmpty()) return 0;
++        int added = 0;
++        Live lastLive = null;
++        for (Live live : new ArrayList<>(config.getLives())) {
++            if (live == null || live == home || live.getName().equals(home.getName())) continue;
++            if (live.getGroups().isEmpty()) load(live);
++            for (Group group : new ArrayList<>(live.getGroups())) {
++                if (group.isKeep() || group.isHidden() || group.isEmpty()) continue;
++                for (Channel channel : new ArrayList<>(group.getChannel())) {
++                    if (!sameChannel(target, channel, key)) continue;
++                    for (String url : new ArrayList<>(channel.getUrls())) {
++                        if (target.addCrossUrl(url, channel)) {
++                            added++;
++                            lastLive = live;
++                        }
++                    }
++                }
++            }
++        }
++        try {
++            if (!home.isEmpty()) home.recent();
++        } catch (Throwable ignored) {
++        }
++        if (added > 0) {
++            LogFile.i(TAG, "append ok target=" + target.getName() + " key=" + key + " added=" + added
++                    + " totalLines=" + target.getUrls().size() + " from=" + (lastLive == null ? "" : lastLive.getName()));
++        } else {
++            LogFile.i(TAG, "append none target=" + target.getName() + " key=" + key + " lines=" + target.getUrls().size());
++        }
++        return added;
++    }
++
++    private static void load(Live live) {
++        try {
++            if (live.getUrl().isEmpty()) return;
++            LiveParser.start(live.recent());
++        } catch (Throwable e) {
++            LogFile.e(TAG, "load live error name=" + live.getName(), e);
++        }
++    }
++
++    private static boolean sameChannel(Channel target, Channel item, String key) {
++        if (target == item) return false;
++        if (!matchKey(item).equals(key)) return false;
++        return true;
++    }
++
++    /** 归一化后的匹配键：优先按频道名（中央1台 / CCTV-1综合 / CCTV1 都归一为 cctv1） */
++    public static String matchKey(Channel channel) {
++        if (channel == null) return "";
++        String name = normalize(channel.getName());
++        if (!name.isEmpty()) return name;
++        String tvg = normalize(channel.getTvgName());
++        if (!tvg.isEmpty()) return tvg;
++        String id = normalize(channel.getTvgId());
++        if (!id.isEmpty()) return id;
++        return channel.getNumber();
++    }
++
++    /** 频道名归一化：全角转半角、去空白与分隔符、去清晰度后缀；CCTV/中央/央视 + 数字归一为 cctvN */
++    public static String normalize(String raw) {
++        if (raw == null) return "";
++        String s = raw.trim().toLowerCase(Locale.ROOT);
++        StringBuilder sb = new StringBuilder(s.length());
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c == '\u3000') sb.append(' ');
++            else if (c >= '\uFF01' && c <= '\uFF5E') sb.append((char) (c - 0xFEE0));
++            else sb.append(c);
++        }
++        s = sb.toString();
++        s = s.toLowerCase(Locale.ROOT);
++        s = BRACKET.matcher(s).replaceAll("");
++        s = s.replaceAll("[\\s\\-_·•、，,/:：\\|]+", "");
++        // CCTV / 中央 / 央视 + 数字：归为 cctvN（支持 5+ / 五加号 / 五台 / 五套）
++        Matcher m = CCTV.matcher(s);
++        if (m.find()) {
++            String num = m.group(1);
++            String plus = m.group(2);
++            int n = parseNum(num);
++            if (n <= 0) {
++                Matcher cn = CN_NUM.matcher(s);
++                if (cn.find()) n = parseNum(cn.group(1));
++            }
++            if (n > 0) return "cctv" + n + (TextUtils.isEmpty(plus) ? "" : "+");
++        }
++        s = QUALITY.matcher(s).replaceAll("");
++        s = s.replaceAll("(频道|台|在线|备用|直播|转播|测试)$", "");
++        s = s.replaceAll("(综合|体育|新闻|财经|综艺|电影|电视剧|纪录|科教|戏曲|少儿|音乐|国防军事|军事|农业|社会与法|西语|法语|阿拉伯语|俄语|中视|国际)$", "");
++        return s;
++    }
++
++    private static int parseNum(String text) {
++        if (TextUtils.isEmpty(text)) return 0;
++        if (text.matches("\\d+")) {
++            try {
++                return Integer.parseInt(text);
++            } catch (Exception e) {
++                return 0;
++            }
++        }
++        String digits = "零一二三四五六七八九";
++        if (text.length() == 1) {
++            int i = digits.indexOf(text.charAt(0));
++            return i < 0 ? 0 : i;
++        }
++        int ten = text.indexOf('十');
++        if (ten < 0) return 0;
++        int tens = ten == 0 ? 1 : digits.indexOf(text.charAt(ten - 1));
++        int ones = ten == text.length() - 1 ? 0 : digits.indexOf(text.charAt(ten + 1));
++        if (tens < 0 || ones < 0) return 0;
++        return tens * 10 + ones;
++    }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index 52368c0..4419713 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -19,6 +19,7 @@ import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.Date;
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+@@ -67,6 +68,34 @@ public class Channel {
+     private Epg data;
+     private List<Epg> dataList;
+     private int line;
++    // 0052: 跨直播源追加的线路 -> 该线路所属的源频道（临时字段，Gson 不序列化）
++    private transient Map<String, Channel> cross;
++
++    private static String lineBase(String url) {
++        return TextUtils.isEmpty(url) ? "" : url.split("\\$")[0];
++    }
++
++    /** 0052: 记录跨直播源追加的线路来源，用于取该线路自己的请求头/格式/DRM */
++    private void putCross(String url, Channel source) {
++        if (cross == null) cross = new HashMap<>();
++        cross.put(lineBase(url), source);
++    }
++
++    /** 0052: 当前线路来自其他直播源时返回其源频道（播放时据此换用该源的请求头/格式），否则返回 null */
++    public Channel getCrossSource() {
++        return cross == null || cross.isEmpty() ? null : cross.get(lineBase(getCurrent()));
++    }
++
++    /** 0052: 追加一条来自其他直播源同名频道的线路；相同地址（忽略 $ 后缀）已存在时不重复追加 */
++    public boolean addCrossUrl(String url, Channel source) {
++        if (TextUtils.isEmpty(url) || source == null || source == this) return false;
++        String base = lineBase(url);
++        if (base.isEmpty()) return false;
++        for (String exist : getUrls()) if (base.equals(lineBase(exist))) return false;
++        getUrls().add(url);
++        putCross(url, source);
++        return true;
++    }
+ 
+     public static Channel objectFrom(JsonElement element) {
+         return App.gson().fromJson(element, Channel.class);
+@@ -170,6 +199,9 @@ public class Channel {
+     }
+ 
+     public String getFormat() {
++        // 0052: 跨源线路优先使用它自己源频道的格式（如 m3u8/mpd）
++        Channel src = getCrossSource();
++        if (src != null && src != this && !TextUtils.isEmpty(src.format)) return src.format;
+         return format;
+     }
+ 
+@@ -226,6 +258,9 @@ public class Channel {
+     }
+ 
+     public Drm getDrm() {
++        // 0052: 跨源线路优先使用它自己源频道的 DRM 信息
++        Channel src = getCrossSource();
++        if (src != null && src != this && src.drm != null) return src.drm;
+         return drm;
+     }
+ 
+@@ -439,6 +474,14 @@ public class Channel {
+     }
+ 
+     public Map<String, String> getHeaders() {
++        // 0052: 跨源线路叠加它自己源频道的请求头（ua/origin/referer/header），避免借用当前源的头导致 403
++        Map<String, String> headers = ownHeaders();
++        Channel src = getCrossSource();
++        if (src != null && src != this) headers.putAll(src.ownHeaders());
++        return headers;
++    }
++
++    private Map<String, String> ownHeaders() {
+         Map<String, String> headers = Json.toMap(getHeader());
+         if (!getUa().isEmpty()) headers.put(HttpHeaders.USER_AGENT, getUa());
+         if (!getOrigin().isEmpty()) headers.put(HttpHeaders.ORIGIN, getOrigin());
+@@ -455,14 +498,14 @@ public class Channel {
+         setHeader(item.getHeader());
+         setNumber(item.getNumber());
+         setOrigin(item.getOrigin());
+-        setFormat(item.getFormat());
++        setFormat(item.format);
+         setParse(item.getParse());
+         setClick(item.getClick());
+         setLogo(item.getLogo());
+         setName(item.getName());
+         setUrls(item.getUrls());
+         setDataList(item.getDataList());
+-        setDrm(item.getDrm());
++        setDrm(item.drm);
+         setEpg(item.getEpg());
+         setUa(item.getUa());
+         return this;
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 8cd510e..224f7a6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -456,4 +456,6 @@
+     <string name="live_subscribe_cleared">已取消直播(订阅)</string>
+     <string name="live_subscribe_invalid">订阅地址须以 http:// 或 https:// 开头</string>
+     <string name="live_subscribe_ok">已更新「直播(订阅)」，共 %d 个分组</string>
++    <string name="live_cross_on">跨源换源：开（换源失败后从其他直播源补入同一频道的线路）</string>
++    <string name="live_cross_off">跨源换源：关</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index e87b5c5..e692bb1 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -29,6 +29,7 @@ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveCross;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+@@ -113,6 +114,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     private int toggleCount;
+     private int errorCount;
+     private int passCount;
++    private boolean crossing;
+     private PiP mPiP;
+ 
+     public static void start(Context context) {
+@@ -213,6 +215,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mBinding.control.action.invert.setOnClickListener(view -> onInvert());
+         mBinding.control.action.across.setOnClickListener(view -> onAcross());
+         mBinding.control.action.change.setOnClickListener(view -> onChange());
++        mBinding.control.action.change.setOnLongClickListener(view -> onCrossSource());
+         mBinding.control.action.player.setOnClickListener(view -> onPlayer());
+         mBinding.control.action.decode.setOnClickListener(view -> onDecode());
+         mBinding.control.action.text.setOnLongClickListener(view -> onTextLong());
+@@ -468,6 +471,14 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mBinding.control.action.change.setActivated(Setting.isChange());
+     }
+ 
++    /** 0052: 长按「换源」切换是否允许换源失败时从其他直播源补入同名频道线路 */
++    private boolean onCrossSource() {
++        Setting.putCrossSource(!Setting.isCrossSource());
++        Notify.show(ResUtil.getString(Setting.isCrossSource() ? R.string.live_cross_on : R.string.live_cross_off));
++        setR1Callback();
++        return true;
++    }
++
+     private void onPlayer() {
+         PlayerDialog.create().select(mPlayers.getPlayer()).title(mBinding.control.title.getText().toString()).show(this);
+         hideControl();
+@@ -948,12 +959,38 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         if (!Setting.isChange()) return;
+         if (!mChannel.isLast()) {
+             nextLine(true);
++        } else if (crossing) {
++            // 0052: 跨源补线进行中，忽略旧播放器残留的失败事件
++            return;
++        } else if (mChannel.getCrossSource() == null && Setting.isCrossSource()) {
++            // 0052: 当前源（如直播1）线路全部换源失败 → 后台从其他直播源（直播2…）补入同名频道线路继续换源
++            crossSource();
+         } else if (isGone(mBinding.recycler)) {
+             mChannel.setLine(0);
+             nextChannel();
+         }
+     }
+ 
++    /** 0052: 跨直播源补线；补入后继续用新线路换源，补不到才走原来的自动换台/跨类逻辑 */
++    private void crossSource() {
++        final Channel current = mChannel;
++        final int oldSize = current.getUrls().size();
++        crossing = true;
++        LiveCross.appendAsync(current, added -> {
++            crossing = false;
++            if (current != mChannel) return;
++            if (added > 0) {
++                current.setLine(oldSize);
++                setInfo();
++                showProgress();
++                fetch();
++            } else if (isGone(mBinding.recycler)) {
++                current.setLine(0);
++                nextChannel();
++            }
++        });
++    }
++
+     private boolean prevGroup() {
+         int position = mGroupAdapter.getPosition() - 1;
+         if (position < 0) position = mGroupAdapter.getItemCount() - 1;
+-- 
+2.55.0.windows.3
+

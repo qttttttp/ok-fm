@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 五十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 五十一个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -67,9 +67,10 @@
 | `0049-oktv-kitkat-live-import-source.patch` | 13（新增 1 修改 12） | 直播接口末尾追加「直播(导入)」源作为原有直播源的补充：LiveConfig 解析完接口 lives 后由 LiveImport.append 追加或原地更新同名 Live，路径指向 `/sdcard/tvbox/live_import.txt`；直播源弹窗底部新增「导入 txt / m3u8」按钮，选文件后导入并立即由 LiveParser 按内容自动识别 m3u8 / txt 解析分组，自动选中「直播(导入)」源；电视端 + 手机端均支持 |
 | `0050-oktv-kitkat-live-import-url-m3u.patch` | 8（修改 8） | 直播导入增强（电视端 + 手机端）：`LiveImport.importUrl` 后台用 OkHttp 下载 http/https 的 txt / m3u / m3u8 并写入 `/sdcard/tvbox/live_import.txt`；直播源弹窗新增「网络导入 URL」按钮与地址输入弹窗（支持 0046 广播注入），本地导入按钮同时显式支持 `.m3u` MIME；`LiveParser` 兼容无 `#EXTM3U` 头（仅有 `#EXTINF`）与相对/本地路径行。导入成功后自动选中「直播(导入)」源 |
 | `0051-oktv-kitkat-live-subscribe.patch` | 8（新增 1 修改 7） | 直播接口末尾在「直播(导入)」后追加「直播(订阅)」源：新增 `LiveSubscribe` 保存网络订阅地址（`live_subscribe_url`）与缓存 `/sdcard/tvbox/live_subscribe.txt`，弹窗「订阅网络地址」设置/清空地址，每次打开直播页后台自动重新下载并更新列表（下载失败保留上次缓存）；电视端 + 手机端均支持 |
+| `0052-oktv-kitkat-live-cross-source.patch` | 6（新增 1 修改 5） | 直播换源失败后跨源补线：当前源（如直播1）某频道线路全部换源失败时，新增 `LiveCross` 在后台扫描其他直播源（直播2…）同名频道（中央/央视/CCTV + 数字归一匹配，如「中央1台」「CCTV-1综合」都归一为 `cctv1`），把未尝试过的线路追加到当前频道换源列表末尾继续自动换源；追加线路使用其源频道自己的请求头/格式/DRM，当前直播源与频道列表不变（仍是直播1）；长按「换源」可开关（`cross_source`，默认开）；电视端 + 手机端均支持 |
 
 
-五十个补丁按 0001 → 0002 → … → 0051 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+五十一个补丁按 0001 → 0002 → … → 0052 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1188,6 +1189,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0050 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：42 executed / 487 up-to-date，13m40s）；签名产物 `leanback` 31,181,401 B / `leanbackPy` 43,008,018 B / `mobile` 43,048,548 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`classes.dex` 命中 `LiveImport` / `importUrl`；`resources.arsc` 两端均含 `id/importBtn`、`id/importUrlBtn` 与 `string/live_import_button|failed|ok|url_button|url_empty|url_hint|url_title`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`501d12fe…` / `9751b9dc…` / `8c56d60e…`）|
 | 0051 补丁对 0050 快照 `git apply` | `_ok/patchgen8` 提交 `b407829` 生成，19045 B、8 个 `diff --git`（新增 1 文件、修改 7 文件）；在 0050 干净快照（`wf0050apply`）上 `git apply --check` / `git apply` 零 reject、无 `.rej`，工作流 0001…0051 结构校验 `check0051.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
 | 0051 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：42 executed / 487 up-to-date，12m56s）；签名产物 `leanback` 31,185,497 B / `leanbackPy` 43,012,114 B / `mobile` 43,052,644 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`classes.dex` 命中 `LiveSubscribe` / `syncAsync`；`resources.arsc` 两端均含 `string/live_subscribe_saved|cleared|invalid|ok`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`b828e1e1…` / `c0adcd96…` / `4fc07367…`）|
+| 0052 补丁对 0051 快照 `git apply` | `_ok/patchgen8` 提交 `bde83b7` 生成，22691 B、6 个 `diff --git`（新增 1 文件、修改 5 文件）；在 0051 干净快照（`wf0051apply`）上 `git apply --check` / `git apply` 零 reject、无 `.rej`，工作流 0001…0052 结构校验 `check0052.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
+| 0052 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：41 executed / 488 up-to-date，13m38s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,056,740 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`classes.dex` 命中 `LiveCross` / `addCrossUrl` / `getCrossSource`；`resources.arsc` 两端均含 `string/live_cross_on|off`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`98e8b8aa…` / `9a0ea991…` / `dd371813…`）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1419,7 +1422,18 @@ E/JarDiag: np lookup SignGate.boot -> null
 - **缓存与容错**：订阅内容缓存到 `/sdcard/tvbox/live_subscribe.txt`（UTF-8，去 BOM），进程重启先 `LiveSubscribe.reload` 从缓存恢复分组再后台刷新；先用临时 `Live` 试解析，仅在下载成功且解析出频道时才写缓存与替换内存分组，网络异常/空响应保留上次列表不覆盖；日志 `LiveSubscribe: setUrl/append/reload/sync ok/sync empty response/sync no channel/sync skip stale/sync error`。
 - **与 0049/0050 的关系**：本地导入仍使用「直播(导入)」与 `/sdcard/tvbox/live_import.txt`，`LiveImport.importUrl` 保留兼容，界面上的「网络导入 URL」按钮已升级为「订阅网络地址」；两种源与接口原有「直播1 / 直播2」互不干扰，不写回直播接口配置。
 
-## 五十七、Android 4.4 上的已知边界
+## 五十七、0052：直播换源失败跨源补线——其他直播源同名频道线路加入自动换源，当前直播源列表不变（6 个文件，新增 1 修改 5）
+
+需求：直播1 的中央1台自己的线路全部换源失败时，把直播2、直播3 等其他直播源里的中央台线路也加入自动换源队列继续尝试，而当前仍是直播1 的列表、选中的仍是直播1 的中央1台。
+
+- **触发时机**：两端 `LiveActivity.startFlow()` 在「自动换源（换源按钮）开启、当前频道已到最后一条线路」时，若当前线路不是跨源线路且未在补线中，调用 `LiveCross.appendAsync(mChannel, ...)` 后台扫描其他直播源；补到线路后从原线路数下标继续 `fetch()` 自动换源，补不到才回到原有逻辑（频道栏隐藏时 `setLine(0)` + `nextChannel()`，跨类开启会跨分组）。用户手动切台/切源时补线回调发现 `current != mChannel` 直接丢弃，不误切。
+- **同名频道匹配**：`LiveCross.normalize()` 做全角转半角、去空白与分隔符、去清晰度/括号后缀，并把「中央/央视/CCTV + 数字」归一为 `cctvN`（支持中文数字 一…十二、`5+`/`五套`），如「中央1台」「CCTV-1综合」「CCTV1高清」都匹配为 `cctv1`；匹配键优先频道名，其次 `tvgName` / `tvgId` / 频道号。扫描时跳过当前直播源本身、跳过「收藏」与隐藏分组；其他直播源若尚未解析过会先 `LiveParser.start(live.recent())` 拉取，结束后恢复当前源的 recent。
+- **线路追加与独立请求头**：`Channel` 新增仅内存的 `addCrossUrl()` / `getCrossSource()`（字段 `cross` 为 `transient`，Gson 不序列化）：把其他源同名频道尚未出现过的线路追加到当前频道 `urls` 末尾（按 `$` 前的地址去重），并记录「线路 -> 源频道」；`getHeaders()` / `getFormat()` / `getDrm()` 在该线路被选中时叠加源频道自己的请求头、格式与 DRM，避免借用当前源的 UA/Referer 导致 403。
+- **当前直播源不变**：`LiveCross` 只扩展当前频道对象的内存线路列表，不修改直播源列表、分组与频道名称/顺序，也不写回配置或缓存；直播源仍是直播1，界面/列表/EPG 仍对应直播1 的中央1台，重进或刷新接口后附加线路自动清空不残留。
+- **开关**：新增设置键 `cross_source`（`Setting.isCrossSource()` / `putCrossSource()`，默认开）；长按直播控制条的「换源」按钮切换跨源换源，并提示「跨源换源：开（换源失败后从其他直播源补入同一频道的线路）」/「跨源换源：关」。
+- **日志**：`LiveCross: append ok target=... key=... added=... totalLines=... from=...`、`append none ...`、`load live error name=...`、`append error target=...`（后台补线失败不影响原有换源/自动换台）。
+
+## 五十八、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1459,3 +1473,4 @@ E/JarDiag: np lookup SignGate.boot -> null
 36. **直播(导入) 源（0049）**：`LiveConfig` 解析完直播接口后会在列表末尾固定追加「直播(导入)」源，内容取自 `/sdcard/tvbox/live_import.txt`；在直播源弹窗点「导入 txt / m3u8」选文件即可替换导入内容并自动选中。若导入后列表为空或提示读取失败，先看日志 `LiveImport: readUri failed` / `import ok ... groups=`；重复导入会替换（不追加）现有导入内容，避免 m3u8 与 txt 混拼导致解析错乱；导入源不会改动接口里原有的「直播1 / 直播2」源，也不会写回直播接口配置。
 37. **直播导入网络 URL 与本地 m3u（0050）**：直播源弹窗点「网络导入 URL」填入 http/https 链接即可下载并导入，点「本地导入 txt / m3u / m3u8」可选 `.m3u` 文件；两种入口都会替换（不追加）`/sdcard/tvbox/live_import.txt` 的内容并自动选中「直播(导入)」。网络导入失败先看日志 `LiveImport: importUrl start/empty/invalid url=` 与 `OkHttp: string failed`，本地导入失败看 `LiveImport: readUri failed`；网络链接必须是直接返回文本（txt / m3u / m3u8）的地址，不能是网页或需要登录的页面。若 `.m3u` 中节目行是相对路径，播放需依赖该文件所在目录或改用绝对 URL。
 38. **直播(订阅) 自动更新（0051）**：直播源弹窗点「订阅网络地址」填入 http/https 的 txt / m3u / m3u8 地址即可保存订阅，列表末尾新增「直播(订阅)」源；每次打开直播页都会在后台重新下载并更新该源列表，当前正在播放频道时不会打断播放。留空地址可取消订阅并清空缓存。订阅地址保存在 `live_subscribe_url`，内容缓存 `/sdcard/tvbox/live_subscribe.txt`；若列表未更新，先看日志 `LiveSubscribe: sync ok / sync empty response / sync no channel / sync error`（以及 `OkHttp: string failed`），订阅链接须直接返回文本、不能是需登录的网页；下载失败时会保留上一次成功缓存而不是清空。
+39. **直播换源跨源补线（0052）**：直播1 的某频道（如中央1台）自身线路全部换源失败后，会在后台扫描其他直播源（直播2…）的同名频道，把未尝试过的线路追加到当前频道换源列表末尾继续自动换源；当前直播源仍是直播1、频道列表与选中项不变，也不写回配置或缓存；附加线路使用其源频道自己的请求头/格式/DRM。同名匹配按归一化频道名（如「中央1台」「CCTV-1综合」→ `cctv1`），因此其他源里命名差异较大或没有同频道的不会命中；其他直播源需先下载解析（首次失败时可能多等几秒），若列表未出现跨源线路先看日志 `LiveCross: append ok / append none / load live error / append error`。长按直播控制条的「换源」按钮可开关该功能（`cross_source`，默认开）。

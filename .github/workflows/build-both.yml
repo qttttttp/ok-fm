@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 50 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 51 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -670,6 +670,18 @@ jobs:
               grep -q 'LiveSubscribe.syncAsync' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0051 $f 直播页未自动刷新订阅"; exit 1; }
               grep -q 'LiveSubscribe.setUrl' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0051 $f LiveDialog 未保存订阅地址"; exit 1; }
           done
+          # 0052: 直播换源失败时从其他直播源补入同名频道线路（跨源换源），当前直播源列表不变
+          test -f app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java || { echo "!! 0052 缺少 LiveCross"; exit 1; }
+          grep -q 'appendAsync' app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java || { echo "!! 0052 缺少异步补线方法"; exit 1; }
+          grep -q 'cctv' app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java || { echo "!! 0052 缺少 CCTV 名称归一化"; exit 1; }
+          grep -q 'addCrossUrl' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0052 Channel 缺少跨源线路追加方法"; exit 1; }
+          grep -q 'getCrossSource' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0052 Channel 缺少跨源线路来源"; exit 1; }
+          grep -q 'cross_source' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0052 缺少跨源换源开关存储键"; exit 1; }
+          grep -q 'live_cross_on' app/src/main/res/values/strings.xml || { echo "!! 0052 缺少跨源换源提示字符串"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'LiveCross.appendAsync' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0052 $f 直播页未接入跨源补线"; exit 1; }
+              grep -q 'onCrossSource' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0052 $f 直播页缺少跨源换源开关"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1097,7 +1109,8 @@ jobs:
           - 0049：直播接口末尾新增「直播(导入)」源，作为原有「直播1 / 直播2」等源的补充（电视端 + 手机端）：`LiveConfig` 解析完接口 `lives`（JSON 或纯文本）后由 `LiveImport.append` 在列表末尾追加或原地更新同名 Live，路径指向 `/sdcard/tvbox/live_import.txt`，`LiveParser` 按文件内容自动识别 m3u8（`#EXTM3U` / `#EXTINF`）或 txt（`#genre#`）格式；直播源选择弹窗 `LiveDialog` 底部新增「导入 txt / m3u8」按钮，选文件后由宿主 `onActivityResult` 转发，`LiveImport.readUri` 兼容 file/content/DocumentsContract，导入后写入文件、立即解析分组并自动选中「直播(导入)」源；日志 `LiveImport: append/import ok/reload/readUri`
           - 0050：直播导入增强（电视端 + 手机端）——「直播(导入)」源除本地 txt / m3u8 外新增「网络导入 URL」按钮，输入 http/https 的 txt / m3u / m3u8 地址后由 `LiveImport.importUrl` 后台经 `OkHttp.string` 下载并写入 `/sdcard/tvbox/live_import.txt`、即时解析并自动选中该源（URL 输入框支持 0046 广播注入）；本地导入按钮通过 `FileChooser.showLiveSource()` 显式列出 `.m3u` MIME（`application/vnd.apple.mpegurl` / `audio/x-mpegurl` 等）；`LiveParser.text` 兼容无 `#EXTM3U` 头（仅有 `#EXTINF`）与相对/本地路径行的 `.m3u`；日志 `LiveImport: importUrl start/empty/invalid url=...`、`readUri ok ... len=`、`import ok ... groups=`。
           - 0051：新增「直播(订阅)」源（电视端 + 手机端）——直播源弹窗的「订阅网络地址」按钮保存 http/https 的 txt / m3u / m3u8 订阅地址到 `live_subscribe_url`（留空取消订阅，输入框支持 0046 广播注入），`LiveSubscribe` 在「直播(导入)」之后追加同名 Live，缓存 `/sdcard/tvbox/live_subscribe.txt`；两端 `LiveActivity` 每次进入直播页后台调用 `syncAsync` 重新下载并更新订阅列表，下载失败保留上次缓存不覆盖，已在播放时不打断当前频道，重复请求按地址去重并丢弃过期结果；日志 `LiveSubscribe: setUrl/append/reload/sync ok/sync empty response/sync no channel/sync skip stale/sync error`。
-          - 本仓库 `patches/kitkat/0001…0051` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0052：直播换源失败跨源补线（电视端 + 手机端）——当前源（如直播1）某频道自身线路全部换源失败后，`LiveCross.appendAsync` 后台扫描其他直播源（直播2…）同名频道（`normalize()` 把「中央1台」「CCTV-1综合」「CCTV1高清」等归一为 `cctv1`，支持中文数字与 `5+`；匹配键优先频道名，其次 `tvgName`/`tvgId`/频道号），把未尝试过的线路经 `Channel.addCrossUrl` 追加到当前频道 `urls` 末尾并从原线路数下标继续自动换源；追加线路通过 `transient cross` 记录源频道，`getHeaders()/getFormat()/getDrm()` 叠加其源频道自己的请求头/格式/DRM；当前直播源与频道列表、名称、选中项不变，不写回配置或缓存；长按「换源」切换 `cross_source`（默认开），提示 `live_cross_on/off`；日志 `LiveCross: append ok / append none / load live error / append error`。
+          - 本仓库 `patches/kitkat/0001…0052` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

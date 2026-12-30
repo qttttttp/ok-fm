@@ -1,0 +1,419 @@
+From 780beb9de2b0d4688f8c896cf8111da23eedbf6e Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 11:52:23 +0800
+Subject: [PATCH] kitkat patch 0050: live import support network URL and local
+ m3u files
+
+---
+ .../android/tv/ui/dialog/LiveDialog.java      | 36 +++++++++++++++-
+ app/src/leanback/res/layout/dialog_live.xml   | 42 ++++++++++++++-----
+ .../com/fongmi/android/tv/api/LiveParser.java |  8 ++--
+ .../android/tv/api/config/LiveImport.java     | 35 ++++++++++++++--
+ .../fongmi/android/tv/utils/FileChooser.java  |  6 +++
+ app/src/main/res/values/strings.xml           |  8 +++-
+ .../android/tv/ui/dialog/LiveDialog.java      | 39 ++++++++++++++++-
+ app/src/mobile/res/layout/dialog_live.xml     | 42 ++++++++++++++-----
+ 8 files changed, 184 insertions(+), 32 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 19c7dfe..ae53a50 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -2,9 +2,12 @@ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
+ import android.content.Intent;
++import android.text.InputType;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.WindowManager;
++import android.widget.EditText;
++import android.widget.FrameLayout;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ 
+@@ -19,6 +22,7 @@ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ public class LiveDialog implements LiveAdapter.OnClickListener {
+@@ -50,11 +54,41 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         setRecyclerView();
+         setDialog();
+         binding.importBtn.setOnClickListener(this::onImport);
++        binding.importUrlBtn.setOnClickListener(this::onImportUrl);
+     }
+ 
+     private void onImport(View view) {
+         dialog.dismiss();
+-        FileChooser.from(activity).show();
++        FileChooser.from(activity).showLiveSource();
++    }
++
++    /** 0050: 网络导入 txt / m3u / m3u8 链接，下载后导入「直播(导入)」源并自动选中 */
++    private void onImportUrl(View view) {
++        dialog.dismiss();
++        EditText input = new EditText(activity);
++        input.setSingleLine(true);
++        input.setHint(R.string.live_import_url_hint);
++        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
++        int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
++        FrameLayout box = new FrameLayout(activity);
++        box.setPadding(pad, pad / 2, pad, pad / 2);
++        box.addView(input, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
++        AlertDialog urlDialog = new MaterialAlertDialogBuilder(activity)
++                .setTitle(R.string.live_import_url_title)
++                .setView(box)
++                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
++                    String url = input.getText().toString().trim();
++                    if (url.isEmpty()) {
++                        Notify.show(R.string.live_import_url_empty);
++                        return;
++                    }
++                    LiveImport.importUrl(url, () -> callback.setLive(LiveImport.append(LiveConfig.get())));
++                })
++                .setNegativeButton(R.string.dialog_negative, null)
++                .create();
++        urlDialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入 URL 输入框
++        if (urlDialog.getWindow() != null) TextInput.watch(urlDialog.getWindow().getDecorView());
+     }
+ 
+     /** 转发宿主 Activity 的文件选择结果，导入到「直播(导入)」源并自动选中 */
+diff --git a/app/src/leanback/res/layout/dialog_live.xml b/app/src/leanback/res/layout/dialog_live.xml
+index 2ed0b63..1a58282 100644
+--- a/app/src/leanback/res/layout/dialog_live.xml
++++ b/app/src/leanback/res/layout/dialog_live.xml
+@@ -16,18 +16,40 @@
+         tools:itemCount="5"
+         tools:listitem="@layout/adapter_live" />
+ 
+-    <!-- 0049: 导入本地 txt / m3u8 到「直播(导入)」源 -->
+-    <TextView
+-        android:id="@+id/importBtn"
++    <!-- 0049/0050: 导入本地 txt / m3u / m3u8 或网络 URL 到「直播(导入)」源 -->
++    <LinearLayout
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+         android:layout_marginTop="12dp"
+-        android:background="@drawable/selector_item"
+-        android:focusable="true"
+-        android:gravity="center"
+-        android:padding="12dp"
+-        android:text="@string/live_import_button"
+-        android:textColor="@color/white"
+-        android:textSize="16sp" />
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/importBtn"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:background="@drawable/selector_item"
++            android:focusable="true"
++            android:gravity="center"
++            android:padding="12dp"
++            android:text="@string/live_import_button"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/importUrlBtn"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:layout_weight="1"
++            android:background="@drawable/selector_item"
++            android:focusable="true"
++            android:gravity="center"
++            android:padding="12dp"
++            android:text="@string/live_import_url_button"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++    </LinearLayout>
+ 
+ </LinearLayout>
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java b/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
+index a331b09..bb84881 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/LiveParser.java
+@@ -54,7 +54,8 @@ public class LiveParser {
+         int number = 0;
+         if (live.getGroups().size() > 0) return;
+         text = text.replace("\r\n", "\n").replace("\r", "");
+-        if (text.contains("#EXTM3U")) m3u(live, text);
++        // 0050: 兼容不带 #EXTM3U 头的 .m3u 文件（仅有 #EXTINF 行）
++        if (text.contains("#EXTM3U") || text.contains("#EXTINF")) m3u(live, text);
+         else txt(live, text);
+         for (Group group : live.getGroups()) {
+             for (Channel channel : group.getChannel()) {
+@@ -108,8 +109,9 @@ public class LiveParser {
+                 unknown.setSource(extract(line, CATCHUP_SOURCE));
+                 unknown.setReplace(extract(line, CATCHUP_REPLACE));
+                 channel.setCatchup(Catchup.decide(unknown, catchup));
+-            } else if (!line.startsWith("#") && line.contains("://")) {
+-                String[] parts = line.split("\\|", 2);
++            } else if (!line.startsWith("#") && !line.trim().isEmpty()) {
++                // 0050: 兼容 .m3u 中仅写相对路径或本地文件路径的节目行
++                String[] parts = line.trim().split("\\|", 2);
+                 if (parts.length > 1) setting.headers(parts[1]);
+                 channel.getUrls().add(parts[0]);
+                 setting.copy(channel).clear();
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
+index 62858bd..88695e4 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
+@@ -2,6 +2,7 @@ package com.fongmi.android.tv.api.config;
+ 
+ import android.content.Context;
+ import android.net.Uri;
++import android.text.TextUtils;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+@@ -9,6 +10,7 @@ import com.fongmi.android.tv.api.LiveParser;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
++import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ 
+@@ -16,8 +18,9 @@ import java.io.File;
+ import java.io.InputStream;
+ 
+ /**
+- * 0049: 直播接口末尾追加一个固定名称「直播(导入)」的源，内容来自用户导入的本地 txt / m3u8 文件。
+- * 文件保存在 /sdcard/tvbox/live_import.txt，LiveParser 按文件内容自动识别 m3u8 或 txt 格式；
++ * 0049: 直播接口末尾追加一个固定名称「直播(导入)」的源，内容来自用户导入的本地 txt / m3u / m3u8 文件。
++ * 0050: 支持从网络 URL 下载 txt / m3u / m3u8 导入，并显式支持本地 .m3u 文件。
++ * 文件保存在 /sdcard/tvbox/live_import.txt，LiveParser 按文件内容自动识别 m3u / m3u8 或 txt 格式；
+  * 它与接口里原有的「直播1」「直播2」并列，作为补充源出现在直播源列表最后，可像普通源一样选中播放。
+  */
+ public class LiveImport {
+@@ -65,6 +68,7 @@ public class LiveImport {
+     public static int importText(String text, boolean append) {
+         if (text == null) return 0;
+         text = text.trim();
++        if (text.startsWith("\uFEFF")) text = text.substring(1).trim();
+         if (text.isEmpty()) return 0;
+         File file = getFile();
+         try {
+@@ -84,14 +88,16 @@ public class LiveImport {
+         return live.getGroups().size();
+     }
+ 
+-    /** 从系统文件选择器返回的 Uri 读取文本（兼容 file / content / DocumentsContract） */
++    /** 从系统文件选择器返回的 Uri 读取文本（兼容 file / content / DocumentsContract，含 .m3u） */
+     public static String readUri(Context context, Uri uri) {
+         if (context == null || uri == null) return "";
+         InputStream is = null;
+         try {
+             is = context.getContentResolver().openInputStream(uri);
+             if (is == null) return "";
+-            return Path.read(is);
++            String text = Path.read(is);
++            LogFile.i(TAG, "readUri ok uri=" + uri + " len=" + text.length());
++            return text;
+         } catch (Throwable e) {
+             LogFile.e(TAG, "readUri failed uri=" + uri, e);
+             return "";
+@@ -100,6 +106,27 @@ public class LiveImport {
+         }
+     }
+ 
++    /** 0050: 从网络 URL 下载 txt / m3u / m3u8 并导入；后台下载，成功后在主线程回调 */
++    public static void importUrl(String url, Runnable onSuccess) {
++        if (url == null || !url.trim().startsWith("http")) {
++            LogFile.e(TAG, "importUrl invalid url=" + url);
++            App.post(() -> Notify.show(R.string.live_import_failed));
++            return;
++        }
++        final String target = url.trim();
++        LogFile.i(TAG, "importUrl start url=" + target);
++        App.execute(() -> {
++            String text = OkHttp.string(target);
++            if (TextUtils.isEmpty(text)) {
++                LogFile.e(TAG, "importUrl empty url=" + target);
++                App.post(() -> Notify.show(R.string.live_import_failed));
++                return;
++            }
++            int groups = importText(text, false);
++            if (groups > 0 && onSuccess != null) App.post(onSuccess);
++        });
++    }
++
+     public static void clear() {
+         File file = getFile();
+         if (file.exists()) Path.clear(file);
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+index 432bd78..fac1c94 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+@@ -101,6 +101,12 @@ public class FileChooser {
+         show("*/*", mimeTypes, null, REQUEST_PICK_FILE);
+     }
+ 
++    // 0050: 直播导入支持 txt / m3u / m3u8，显式列出 m3u 常见 MIME 并保留 */* 兜底
++    public void showLiveSource() {
++        show("*/*", new String[]{"text/plain", "application/vnd.apple.mpegurl", "audio/x-mpegurl",
++                "audio/mpegurl", "application/x-mpegURL", "*/*"}, null, REQUEST_PICK_FILE);
++    }
++
+     public void show(Uri uri, String mimeType) {
+         show(mimeType, new String[]{"*/*"}, uri, REQUEST_PICK_FILE);
+     }
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 44499ec..6869df7 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -445,7 +445,11 @@
+     <string name="portal_site_missing_hint">固定源 %s 不在当前接口中，已回退默认首页</string>
+     <string name="portal_site_fixed">此页面固定使用指定源，不可切换</string>
+     <!-- 0049: 直播(导入) 源 -->
+-    <string name="live_import_button">导入 txt / m3u8</string>
++    <string name="live_import_button">本地导入 txt / m3u / m3u8</string>
++    <string name="live_import_url_button">网络导入 URL</string>
++    <string name="live_import_url_title">网络导入直播源</string>
++    <string name="live_import_url_hint">http:// 或 https:// 开头的 txt / m3u / m3u8 地址</string>
++    <string name="live_import_url_empty">请输入直播源地址</string>
+     <string name="live_import_ok">已导入「直播(导入)」，共 %d 个分组</string>
+-    <string name="live_import_failed">读取导入文件失败</string>
++    <string name="live_import_failed">读取导入源失败</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index e2e5dc2..2c43d72 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -2,8 +2,11 @@ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
+ import android.content.Intent;
++import android.text.InputType;
+ import android.view.LayoutInflater;
+ import android.view.View;
++import android.widget.EditText;
++import android.widget.FrameLayout;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ import androidx.fragment.app.Fragment;
+@@ -18,6 +21,7 @@ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ public class LiveDialog implements LiveAdapter.OnClickListener {
+@@ -66,12 +70,43 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         setRecyclerView();
+         setDialog();
+         binding.importBtn.setOnClickListener(this::onImport);
++        binding.importUrlBtn.setOnClickListener(this::onImportUrl);
+     }
+ 
+     private void onImport(View view) {
+         dialog.dismiss();
+-        if (fragment != null) FileChooser.from(fragment).show();
+-        else FileChooser.from(activity).show();
++        if (fragment != null) FileChooser.from(fragment).showLiveSource();
++        else FileChooser.from(activity).showLiveSource();
++    }
++
++    /** 0050: 网络导入 txt / m3u / m3u8 链接，下载后导入「直播(导入)」源并自动选中 */
++    private void onImportUrl(View view) {
++        dialog.dismiss();
++        Activity host = fragment != null ? fragment.getActivity() : activity;
++        EditText input = new EditText(host);
++        input.setSingleLine(true);
++        input.setHint(R.string.live_import_url_hint);
++        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
++        int pad = (int) (20 * host.getResources().getDisplayMetrics().density);
++        FrameLayout box = new FrameLayout(host);
++        box.setPadding(pad, pad / 2, pad, pad / 2);
++        box.addView(input, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
++        AlertDialog urlDialog = new MaterialAlertDialogBuilder(host)
++                .setTitle(R.string.live_import_url_title)
++                .setView(box)
++                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
++                    String url = input.getText().toString().trim();
++                    if (url.isEmpty()) {
++                        Notify.show(R.string.live_import_url_empty);
++                        return;
++                    }
++                    LiveImport.importUrl(url, () -> callback.setLive(LiveImport.append(LiveConfig.get())));
++                })
++                .setNegativeButton(R.string.dialog_negative, null)
++                .create();
++        urlDialog.show();
++        // 0046: 弹窗窗口登记后，外部广播文本可直接注入 URL 输入框
++        if (urlDialog.getWindow() != null) TextInput.watch(urlDialog.getWindow().getDecorView());
+     }
+ 
+     /** 转发宿主 Activity / Fragment 的文件选择结果，导入到「直播(导入)」源并自动选中 */
+diff --git a/app/src/mobile/res/layout/dialog_live.xml b/app/src/mobile/res/layout/dialog_live.xml
+index c5b715d..3648ba8 100644
+--- a/app/src/mobile/res/layout/dialog_live.xml
++++ b/app/src/mobile/res/layout/dialog_live.xml
+@@ -13,18 +13,40 @@
+         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+         app:maxHeight="264dp" />
+ 
+-    <!-- 0049: 导入本地 txt / m3u8 到「直播(导入)」源 -->
+-    <TextView
+-        android:id="@+id/importBtn"
++    <!-- 0049/0050: 导入本地 txt / m3u / m3u8 或网络 URL 到「直播(导入)」源 -->
++    <LinearLayout
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+         android:layout_marginTop="12dp"
+-        android:background="@drawable/shape_item"
+-        android:focusable="true"
+-        android:gravity="center"
+-        android:padding="12dp"
+-        android:text="@string/live_import_button"
+-        android:textColor="@color/white"
+-        android:textSize="16sp" />
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/importBtn"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:background="@drawable/shape_item"
++            android:focusable="true"
++            android:gravity="center"
++            android:padding="12dp"
++            android:text="@string/live_import_button"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++        <TextView
++            android:id="@+id/importUrlBtn"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:layout_weight="1"
++            android:background="@drawable/shape_item"
++            android:focusable="true"
++            android:gravity="center"
++            android:padding="12dp"
++            android:text="@string/live_import_url_button"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
++    </LinearLayout>
+ 
+ </LinearLayout>
+\ No newline at end of file
+-- 
+2.55.0.windows.3
+

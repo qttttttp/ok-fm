@@ -1,0 +1,259 @@
+From afe38a7d12448dc6d692e4da245e66fd9d621f99 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 16:02:00 +0800
+Subject: [PATCH] kitkat patch 0053: keep subscription live list in sync with
+ background refresh so clicking channels plays the right stream
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  | 58 ++++++++++++++++--
+ .../android/tv/api/config/LiveSubscribe.java  | 40 +++++++++----
+ .../android/tv/ui/activity/LiveActivity.java  | 59 +++++++++++++++++--
+ 3 files changed, 137 insertions(+), 20 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 8d2471f..a847864 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -103,6 +103,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     private int errorCount;
+     private int count;
+     private boolean crossing;
++    private boolean silentRefresh;
+ 
+     public static void start(Context context) {
+         if (!LiveConfig.isEmpty()) context.startActivity(new Intent(context, LiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("empty", false));
+@@ -259,7 +260,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mViewModel.live.observe(this, live -> {
+             mViewModel.getXml(live);
+             hideProgress();
+-            setGroup(live);
++            boolean silent = silentRefresh;
++            silentRefresh = false;
++            // 0053: 订阅源后台刷新完成时若正在播放，只重建列表并保留当前播放，不重新起播
++            if (silent && !mPlayers.isEmpty() && live != null && LiveSubscribe.NAME.equals(live.getName())) refreshGroup(live);
++            else setGroup(live);
+             setWidth(live);
+         });
+     }
+@@ -280,10 +285,10 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     private void onSubscribeUpdated() {
+         if (!LiveSubscribe.NAME.equals(getHome().getName())) return;
+-        if (mPlayers.isEmpty()) {
+-            mBinding.control.home.setText(getHome().getName());
+-            mViewModel.getLive(getHome());
+-        }
++        mBinding.control.home.setText(getHome().getName());
++        // 0053: 无论是否在播放都重建列表，避免继续显示旧订阅内容（点击旧列表会播到过期地址/别的频道）
++        silentRefresh = !mPlayers.isEmpty();
++        mViewModel.getLive(getHome());
+     }
+ 
+     private Callback getCallback() {
+@@ -317,6 +322,49 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         setPosition(LiveConfig.get().find(items));
+     }
+ 
++    /** 0053: 正在播放时订阅列表已更新——重建分组/频道适配器并把当前频道绑定到新对象上（按名称+当前线路），不触发重新播放 */
++    private void refreshGroup(Live live) {
++        List<Group> items = new ArrayList<>();
++        for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
++        String groupName = mGroup == null ? "" : mGroup.getName();
++        String channelName = mChannel == null ? "" : mChannel.getName();
++        String currentUrl = mChannel == null ? "" : mChannel.getCurrent();
++        mGroupAdapter.setItems(items, null);
++        Group group = null;
++        for (Group item : items) if (item.getName().equals(groupName)) { group = item; break; }
++        if (group == null && !items.isEmpty()) group = items.get(0);
++        if (group == null) return;
++        mGroup = group;
++        Channel bound = null;
++        int position = 0;
++        List<Channel> channels = group.getChannel();
++        for (int i = 0; i < channels.size(); i++) {
++            Channel item = channels.get(i);
++            if (!item.getName().equals(channelName)) continue;
++            bound = item;
++            position = i;
++            if (!currentUrl.isEmpty() && item.getUrls().contains(currentUrl)) item.setLine(currentUrl);
++            break;
++        }
++        if (bound == null && mChannel != null && !channels.isEmpty()) {
++            bound = channels.get(0);
++            position = 0;
++        }
++        if (bound != null) {
++            bound.group(group);
++            group.setPosition(position);
++            for (Channel item : channels) item.setSelected(bound);
++            mChannel = bound;
++        } else {
++            group.setPosition(Math.max(group.getPosition(), 0));
++        }
++        mChannelAdapter.setItems(channels, null);
++        int groupIndex = mGroupAdapter.indexOf(group);
++        if (groupIndex >= 0) mBinding.group.setSelectedPosition(groupIndex);
++        mBinding.channel.setSelectedPosition(group.getPosition());
++        setInfo();
++    }
++
+     private void setWidth(Live live) {
+         int padding = ResUtil.dp2px(48);
+         if (live.getWidth() == 0) for (Group item : live.getGroups()) live.setWidth(Math.max(live.getWidth(), ResUtil.getTextWidth(item.getName(), 16)));
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+index 587fe70..a0a9e9f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+@@ -93,6 +93,7 @@ public class LiveSubscribe {
+             runningUrl = url;
+         }
+         App.execute(() -> {
++            boolean handedOff = false;
+             try {
+                 String text = OkHttp.string(url);
+                 if (TextUtils.isEmpty(text)) {
+@@ -114,21 +115,40 @@ public class LiveSubscribe {
+                     return;
+                 }
+                 Path.write(getFile(), text.getBytes("UTF-8"));
+-                Live live = append(LiveConfig.get());
+-                live.getGroups().clear();
+-                LiveParser.text(live, text);
+-                LogFile.i(TAG, "sync ok url=" + url + " groups=" + live.getGroups().size() + " len=" + text.length());
+-                if (notify) App.post(() -> Notify.show(ResUtil.getString(R.string.live_subscribe_ok, live.getGroups().size())));
+-                if (onUpdated != null) App.post(onUpdated);
++                final int groups = temp.getGroups().size();
++                final int length = text.length();
++                // 0053: 下载/解析在后台完成，替换「直播(订阅)」分组与回调通知统一放到主线程，
++                // 避免后台直接 clear/重建 live.groups 导致页面列表与真实分组不一致（点击列表播错台）
++                handedOff = true;
++                App.post(() -> {
++                    try {
++                        if (!url.equals(getUrl())) {
++                            LogFile.i(TAG, "sync skip stale apply url=" + url);
++                            return;
++                        }
++                        Live live = append(LiveConfig.get());
++                        live.getGroups().clear();
++                        live.getGroups().addAll(temp.getGroups());
++                        LogFile.i(TAG, "sync ok url=" + url + " groups=" + groups + " len=" + length);
++                        if (notify) Notify.show(ResUtil.getString(R.string.live_subscribe_ok, groups));
++                        if (onUpdated != null) onUpdated.run();
++                    } finally {
++                        finish();
++                    }
++                });
+             } catch (Throwable e) {
+                 LogFile.e(TAG, "sync error url=" + url, e);
+                 if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
+             } finally {
+-                synchronized (LOCK) {
+-                    running = false;
+-                    runningUrl = null;
+-                }
++                if (!handedOff) finish();
+             }
+         });
+     }
++
++    private static void finish() {
++        synchronized (LOCK) {
++            running = false;
++            runningUrl = null;
++        }
++    }
+ }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index e692bb1..9a27cbd 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -115,6 +115,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     private int errorCount;
+     private int passCount;
+     private boolean crossing;
++    private boolean silentRefresh;
+     private PiP mPiP;
+ 
+     public static void start(Context context) {
+@@ -279,7 +280,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mViewModel.live.observe(this, live -> {
+             mViewModel.getXml(live);
+             hideProgress();
+-            setGroup(live);
++            boolean silent = silentRefresh;
++            silentRefresh = false;
++            // 0053: 订阅源后台刷新完成时若正在播放，只重建列表并保留当前播放，不重新起播
++            if (silent && !mPlayers.isEmpty() && live != null && LiveSubscribe.NAME.equals(live.getName())) refreshGroup(live);
++            else setGroup(live);
+             setWidth(live);
+         });
+     }
+@@ -300,10 +305,10 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     private void onSubscribeUpdated() {
+         if (!LiveSubscribe.NAME.equals(getHome().getName())) return;
+-        if (mPlayers.isEmpty()) {
+-            mBinding.control.action.home.setText(getHome().getName());
+-            mViewModel.getLive(getHome());
+-        }
++        mBinding.control.action.home.setText(getHome().getName());
++        // 0053: 无论是否在播放都重建列表，避免继续显示旧订阅内容（点击旧列表会播到过期地址/别的频道）
++        silentRefresh = !mPlayers.isEmpty();
++        mViewModel.getLive(getHome());
+     }
+ 
+     private Callback getCallback() {
+@@ -337,6 +342,50 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         setPosition(LiveConfig.get().find(items));
+     }
+ 
++    /** 0053: 正在播放时订阅列表已更新——重建分组/频道适配器并把当前频道绑定到新对象上（按名称+当前线路），不触发重新播放 */
++    private void refreshGroup(Live live) {
++        List<Group> items = new ArrayList<>();
++        for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
++        String groupName = mGroup == null ? "" : mGroup.getName();
++        String channelName = mChannel == null ? "" : mChannel.getName();
++        String currentUrl = mChannel == null ? "" : mChannel.getCurrent();
++        mGroupAdapter.addAll(items);
++        Group group = null;
++        for (Group item : items) if (item.getName().equals(groupName)) { group = item; break; }
++        if (group == null && !items.isEmpty()) group = items.get(0);
++        if (group == null) return;
++        mGroup = group;
++        Channel bound = null;
++        int position = 0;
++        List<Channel> channels = group.getChannel();
++        for (int i = 0; i < channels.size(); i++) {
++            Channel item = channels.get(i);
++            if (!item.getName().equals(channelName)) continue;
++            bound = item;
++            position = i;
++            if (!currentUrl.isEmpty() && item.getUrls().contains(currentUrl)) item.setLine(currentUrl);
++            break;
++        }
++        if (bound == null && mChannel != null && !channels.isEmpty()) {
++            bound = channels.get(0);
++            position = 0;
++        }
++        if (bound != null) {
++            bound.group(group);
++            group.setPosition(position);
++            for (Channel item : channels) item.setSelected(bound);
++            mChannel = bound;
++        } else {
++            group.setPosition(Math.max(group.getPosition(), 0));
++        }
++        mChannelAdapter.addAll(channels);
++        mGroupAdapter.setSelected(Math.max(mGroupAdapter.indexOf(group), 0));
++        mChannelAdapter.setSelected(group.getPosition());
++        mBinding.group.scrollToPosition(mGroupAdapter.getPosition());
++        mBinding.channel.scrollToPosition(group.getPosition());
++        setInfo();
++    }
++
+     private void setWidth(Live live) {
+         int padding = ResUtil.dp2px(48);
+         if (live.getWidth() == 0) for (Group item : live.getGroups()) live.setWidth(Math.max(live.getWidth(), ResUtil.getTextWidth(item.getName(), 14)));
+-- 
+2.55.0.windows.3
+

@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 49 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 50 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -660,6 +660,16 @@ jobs:
               grep -q 'onImportUrl' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0050 $f LiveDialog 缺少网络导入入口"; exit 1; }
               grep -q 'showLiveSource' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0050 $f LiveDialog 未接本地 m3u 选择"; exit 1; }
           done
+          # 0051: 新增「直播(订阅)」源，保存网络地址后每次打开直播时后台自动更新列表
+          grep -q '直播(订阅)' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0051 缺少直播(订阅)源名称"; exit 1; }
+          grep -q 'live_subscribe_url' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0051 缺少订阅地址存储键"; exit 1; }
+          grep -q 'syncAsync' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0051 缺少后台同步方法"; exit 1; }
+          grep -q 'LiveSubscribe.reload(LiveSubscribe.append' app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java || { echo "!! 0051 LiveConfig 未追加订阅源"; exit 1; }
+          grep -q 'live_subscribe_ok' app/src/main/res/values/strings.xml || { echo "!! 0051 缺少订阅更新提示字符串"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'LiveSubscribe.syncAsync' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0051 $f 直播页未自动刷新订阅"; exit 1; }
+              grep -q 'LiveSubscribe.setUrl' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0051 $f LiveDialog 未保存订阅地址"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1086,7 +1096,8 @@ jobs:
           - 0048：新增两个外部可直接打开的固定源点播页（电视端 + 手机端各一份）：`MusicActivity`（听歌页）与 `ShortDramaActivity`（短剧页），均继承各自端的点播首页（leanback `HomeActivity` / mobile `MainActivity`），复用点播同一个接口（`VodConfig`）与完整点播 UI（推荐、分类、筛选、详情、播放），不额外配置接口地址；在「设置 → 自定义」新增「听歌页源」「短剧页源」两个选项，从点播接口 `sites` 列表里分别选择固定源并保存到本地 `Prefers`（`portal_music_site` / `portal_drama_site`）；页面打开且接口配置加载完成后，`PortalSite.apply` 用 `VodConfig.get().setHomeTemp(site)` 内存级临时切换首页站点（不写回接口配置，退出页面时 `HomeActivity`/`MainActivity` 的 `onDestroy` 会清空配置自动恢复默认首页），随后照常加载该源首页；页面内禁止切换站点以免误改默认首页；外部按 `com.fongmi.android.tv.music` / `com.fongmi.android.tv.drama`（或 `${applicationId}.music` / `.drama`）启动即可直达，与 0046 的 `com.fongmi.android.tv.text` 命名风格一致；未设置或所选源不在当前接口时回退默认首页并记日志 `PortalSite: apply miss`
           - 0049：直播接口末尾新增「直播(导入)」源，作为原有「直播1 / 直播2」等源的补充（电视端 + 手机端）：`LiveConfig` 解析完接口 `lives`（JSON 或纯文本）后由 `LiveImport.append` 在列表末尾追加或原地更新同名 Live，路径指向 `/sdcard/tvbox/live_import.txt`，`LiveParser` 按文件内容自动识别 m3u8（`#EXTM3U` / `#EXTINF`）或 txt（`#genre#`）格式；直播源选择弹窗 `LiveDialog` 底部新增「导入 txt / m3u8」按钮，选文件后由宿主 `onActivityResult` 转发，`LiveImport.readUri` 兼容 file/content/DocumentsContract，导入后写入文件、立即解析分组并自动选中「直播(导入)」源；日志 `LiveImport: append/import ok/reload/readUri`
           - 0050：直播导入增强（电视端 + 手机端）——「直播(导入)」源除本地 txt / m3u8 外新增「网络导入 URL」按钮，输入 http/https 的 txt / m3u / m3u8 地址后由 `LiveImport.importUrl` 后台经 `OkHttp.string` 下载并写入 `/sdcard/tvbox/live_import.txt`、即时解析并自动选中该源（URL 输入框支持 0046 广播注入）；本地导入按钮通过 `FileChooser.showLiveSource()` 显式列出 `.m3u` MIME（`application/vnd.apple.mpegurl` / `audio/x-mpegurl` 等）；`LiveParser.text` 兼容无 `#EXTM3U` 头（仅有 `#EXTINF`）与相对/本地路径行的 `.m3u`；日志 `LiveImport: importUrl start/empty/invalid url=...`、`readUri ok ... len=`、`import ok ... groups=`。
-          - 本仓库 `patches/kitkat/0001…0050` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0051：新增「直播(订阅)」源（电视端 + 手机端）——直播源弹窗的「订阅网络地址」按钮保存 http/https 的 txt / m3u / m3u8 订阅地址到 `live_subscribe_url`（留空取消订阅，输入框支持 0046 广播注入），`LiveSubscribe` 在「直播(导入)」之后追加同名 Live，缓存 `/sdcard/tvbox/live_subscribe.txt`；两端 `LiveActivity` 每次进入直播页后台调用 `syncAsync` 重新下载并更新订阅列表，下载失败保留上次缓存不覆盖，已在播放时不打断当前频道，重复请求按地址去重并丢弃过期结果；日志 `LiveSubscribe: setUrl/append/reload/sync ok/sync empty response/sync no channel/sync skip stale/sync error`。
+          - 本仓库 `patches/kitkat/0001…0051` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

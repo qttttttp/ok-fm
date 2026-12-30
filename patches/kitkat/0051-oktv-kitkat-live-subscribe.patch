@@ -1,0 +1,405 @@
+From b40782980b31a1389d0754cfa576bd23ad283cfd Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 12:49:10 +0800
+Subject: [PATCH] kitkat patch 0051: add live subscribed source with auto
+ background refresh on live page open
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  16 +++
+ .../android/tv/ui/dialog/LiveDialog.java      |  17 ++-
+ .../java/com/fongmi/android/tv/Setting.java   |   9 ++
+ .../android/tv/api/config/LiveConfig.java     |   2 +
+ .../android/tv/api/config/LiveSubscribe.java  | 134 ++++++++++++++++++
+ app/src/main/res/values/strings.xml           |  10 +-
+ .../android/tv/ui/activity/LiveActivity.java  |  16 +++
+ .../android/tv/ui/dialog/LiveDialog.java      |  17 ++-
+ 8 files changed, 210 insertions(+), 11 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 31af38f..c9a0d2d 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -29,6 +29,7 @@ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+ import com.fongmi.android.tv.bean.EpgData;
+@@ -264,14 +265,29 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         if (isEmpty()) {
+             LiveConfig.get().init().load(getCallback());
+         } else {
++            checkSubscribe();
+             getLive();
+         }
+     }
+ 
++    /** 0051: 每次打开直播页后台自动更新「直播(订阅)」列表 */
++    private void checkSubscribe() {
++        LiveSubscribe.syncAsync(false, this::onSubscribeUpdated);
++    }
++
++    private void onSubscribeUpdated() {
++        if (!LiveSubscribe.NAME.equals(getHome().getName())) return;
++        if (mPlayers.isEmpty()) {
++            mBinding.control.home.setText(getHome().getName());
++            mViewModel.getLive(getHome());
++        }
++    }
++
+     private Callback getCallback() {
+         return new Callback() {
+             @Override
+             public void success() {
++                checkSubscribe();
+                 getLive();
+             }
+ 
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index ae53a50..fae1af9 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -14,6 +14,7 @@ import androidx.appcompat.app.AlertDialog;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveImport;
++import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.databinding.DialogLiveBinding;
+ import com.fongmi.android.tv.impl.LiveCallback;
+@@ -62,11 +63,12 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         FileChooser.from(activity).showLiveSource();
+     }
+ 
+-    /** 0050: 网络导入 txt / m3u / m3u8 链接，下载后导入「直播(导入)」源并自动选中 */
++    /** 0051: 设置「直播(订阅)」网络地址；留空取消订阅，保存后后台更新并自动选中 */
+     private void onImportUrl(View view) {
+         dialog.dismiss();
+         EditText input = new EditText(activity);
+         input.setSingleLine(true);
++        input.setText(LiveSubscribe.getUrl());
+         input.setHint(R.string.live_import_url_hint);
+         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+         int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
+@@ -78,11 +80,18 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+                 .setView(box)
+                 .setPositiveButton(R.string.dialog_positive, (d, which) -> {
+                     String url = input.getText().toString().trim();
+-                    if (url.isEmpty()) {
+-                        Notify.show(R.string.live_import_url_empty);
++                    if (!url.isEmpty() && !url.startsWith("http")) {
++                        Notify.show(R.string.live_subscribe_invalid);
+                         return;
+                     }
+-                    LiveImport.importUrl(url, () -> callback.setLive(LiveImport.append(LiveConfig.get())));
++                    LiveSubscribe.setUrl(url);
++                    if (url.isEmpty()) {
++                        LiveSubscribe.clear();
++                        Notify.show(R.string.live_subscribe_cleared);
++                    } else {
++                        Notify.show(R.string.live_subscribe_saved);
++                        LiveSubscribe.syncAsync(true, () -> callback.setLive(LiveSubscribe.append(LiveConfig.get())));
++                    }
+                 })
+                 .setNegativeButton(R.string.dialog_negative, null)
+                 .create();
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index c4ee0ef..d7c97ab 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -63,6 +63,15 @@ public class Setting {
+         Prefers.put("ua", ua);
+     }
+ 
++    // 0051: 直播(订阅)的网络地址
++    public static String getLiveSubscribe() {
++        return Prefers.getString("live_subscribe_url");
++    }
++
++    public static void putLiveSubscribe(String url) {
++        Prefers.put("live_subscribe_url", url);
++    }
++
+     public static int getWall() {
+         return Prefers.getInt("wall", 1);
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+index 20ec115..3d693c2 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+@@ -138,6 +138,7 @@ public class LiveConfig {
+         lives.add(live);
+         setHome(live, true);
+         LiveImport.reload(LiveImport.append(this));
++        LiveSubscribe.reload(LiveSubscribe.append(this));
+         App.post(callback::success);
+     }
+ 
+@@ -192,6 +193,7 @@ public class LiveConfig {
+             lives.add(live.sync());
+         }
+         LiveImport.reload(LiveImport.append(this));
++        LiveSubscribe.reload(LiveSubscribe.append(this));
+         for (Live live : lives) {
+             if (live.getName().equals(config.getHome())) {
+                 setHome(live, true);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+new file mode 100644
+index 0000000..587fe70
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+@@ -0,0 +1,134 @@
++package com.fongmi.android.tv.api.config;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.api.LiveParser;
++import com.fongmi.android.tv.bean.Live;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.github.catvod.net.OkHttp;
++import com.github.catvod.utils.LogFile;
++import com.github.catvod.utils.Path;
++
++import java.io.File;
++
++/**
++ * 0051: 直播接口末尾在「直播(导入)」之后追加「直播(订阅)」源。
++ * 用户保存一个网络订阅地址（http/https 的 txt / m3u / m3u8），每次打开直播页时后台重新下载并更新列表，
++ * 内容缓存到 /sdcard/tvbox/live_subscribe.txt，重启后先读缓存再后台刷新；下载失败时保留上次缓存不覆盖。
++ */
++public class LiveSubscribe {
++
++    public static final String NAME = "直播(订阅)";
++
++    private static final String TAG = "LiveSubscribe";
++    private static final Object LOCK = new Object();
++    private static boolean running;
++    private static String runningUrl;
++
++    public static File getFile() {
++        return Path.root("tvbox", "live_subscribe.txt");
++    }
++
++    public static String getUrl() {
++        return Setting.getLiveSubscribe();
++    }
++
++    public static void setUrl(String url) {
++        Setting.putLiveSubscribe(url == null ? "" : url.trim());
++        LogFile.i(TAG, "setUrl url=" + getUrl());
++    }
++
++    /** 把「直播(订阅)」追加到直播源列表末尾（在「直播(导入)」之后）；已存在则原地更新路径 */
++    public static Live append(LiveConfig config) {
++        String url = "file:/" + getFile().getAbsolutePath();
++        Live live = null;
++        for (Live item : config.getLives()) {
++            if (NAME.equals(item.getName())) {
++                live = item;
++                break;
++            }
++        }
++        if (live == null) {
++            live = new Live(NAME, url);
++            config.getLives().add(live);
++            LogFile.i(TAG, "append name=" + NAME + " url=" + url + " total=" + config.getLives().size());
++        } else {
++            live.setUrl(url);
++        }
++        return live;
++    }
++
++    /** 从本地缓存恢复订阅分组 */
++    public static void reload(Live live) {
++        if (live == null) return;
++        live.getGroups().clear();
++        File file = getFile();
++        if (!file.exists() || file.length() == 0) return;
++        String text = Path.read(file);
++        if (text.isEmpty()) return;
++        LiveParser.text(live, text);
++        LogFile.i(TAG, "reload groups=" + live.getGroups().size() + " len=" + text.length());
++    }
++
++    /** 取消订阅：清空地址、缓存与内存分组 */
++    public static void clear() {
++        setUrl("");
++        File file = getFile();
++        if (file.exists()) Path.clear(file);
++        for (Live live : LiveConfig.get().getLives()) if (NAME.equals(live.getName())) live.getGroups().clear();
++        LogFile.i(TAG, "cleared");
++    }
++
++    /** 后台下载订阅地址并更新「直播(订阅)」列表；notify=true 时提示解析分组数 */
++    public static void syncAsync(boolean notify, Runnable onUpdated) {
++        final String url = getUrl();
++        if (TextUtils.isEmpty(url) || !url.startsWith("http")) return;
++        synchronized (LOCK) {
++            if (running && url.equals(runningUrl)) return;
++            running = true;
++            runningUrl = url;
++        }
++        App.execute(() -> {
++            try {
++                String text = OkHttp.string(url);
++                if (TextUtils.isEmpty(text)) {
++                    LogFile.e(TAG, "sync empty response url=" + url);
++                    if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
++                    return;
++                }
++                if (text.startsWith("\uFEFF")) text = text.substring(1).trim();
++                Live temp = new Live(NAME, url);
++                LiveParser.text(temp, text);
++                if (temp.getGroups().isEmpty()) {
++                    LogFile.e(TAG, "sync no channel url=" + url + " len=" + text.length());
++                    if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
++                    return;
++                }
++                // 订阅地址在下载期间被修改或取消时丢弃本次旧结果，避免覆盖新订阅
++                if (!url.equals(getUrl())) {
++                    LogFile.i(TAG, "sync skip stale url=" + url);
++                    return;
++                }
++                Path.write(getFile(), text.getBytes("UTF-8"));
++                Live live = append(LiveConfig.get());
++                live.getGroups().clear();
++                LiveParser.text(live, text);
++                LogFile.i(TAG, "sync ok url=" + url + " groups=" + live.getGroups().size() + " len=" + text.length());
++                if (notify) App.post(() -> Notify.show(ResUtil.getString(R.string.live_subscribe_ok, live.getGroups().size())));
++                if (onUpdated != null) App.post(onUpdated);
++            } catch (Throwable e) {
++                LogFile.e(TAG, "sync error url=" + url, e);
++                if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
++            } finally {
++                synchronized (LOCK) {
++                    running = false;
++                    runningUrl = null;
++                }
++            }
++        });
++    }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 6869df7..8cd510e 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -446,10 +446,14 @@
+     <string name="portal_site_fixed">此页面固定使用指定源，不可切换</string>
+     <!-- 0049: 直播(导入) 源 -->
+     <string name="live_import_button">本地导入 txt / m3u / m3u8</string>
+-    <string name="live_import_url_button">网络导入 URL</string>
+-    <string name="live_import_url_title">网络导入直播源</string>
+-    <string name="live_import_url_hint">http:// 或 https:// 开头的 txt / m3u / m3u8 地址</string>
++    <string name="live_import_url_button">订阅网络地址</string>
++    <string name="live_import_url_title">直播(订阅) 网络地址</string>
++    <string name="live_import_url_hint">http:// 或 https:// 开头的 txt / m3u / m3u8 订阅地址（留空取消订阅）</string>
+     <string name="live_import_url_empty">请输入直播源地址</string>
+     <string name="live_import_ok">已导入「直播(导入)」，共 %d 个分组</string>
+     <string name="live_import_failed">读取导入源失败</string>
++    <string name="live_subscribe_saved">已保存订阅地址，后台更新列表</string>
++    <string name="live_subscribe_cleared">已取消直播(订阅)</string>
++    <string name="live_subscribe_invalid">订阅地址须以 http:// 或 https:// 开头</string>
++    <string name="live_subscribe_ok">已更新「直播(订阅)」，共 %d 个分组</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index de943d6..e87b5c5 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -29,6 +29,7 @@ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+ import com.fongmi.android.tv.bean.EpgData;
+@@ -284,14 +285,29 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         if (isEmpty()) {
+             LiveConfig.get().init().load(getCallback());
+         } else {
++            checkSubscribe();
+             getLive();
+         }
+     }
+ 
++    /** 0051: 每次打开直播页后台自动更新「直播(订阅)」列表 */
++    private void checkSubscribe() {
++        LiveSubscribe.syncAsync(false, this::onSubscribeUpdated);
++    }
++
++    private void onSubscribeUpdated() {
++        if (!LiveSubscribe.NAME.equals(getHome().getName())) return;
++        if (mPlayers.isEmpty()) {
++            mBinding.control.action.home.setText(getHome().getName());
++            mViewModel.getLive(getHome());
++        }
++    }
++
+     private Callback getCallback() {
+         return new Callback() {
+             @Override
+             public void success() {
++                checkSubscribe();
+                 getLive();
+             }
+ 
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 2c43d72..0c99452 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -14,6 +14,7 @@ import androidx.fragment.app.Fragment;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveImport;
++import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.databinding.DialogLiveBinding;
+ import com.fongmi.android.tv.impl.LiveCallback;
+@@ -79,12 +80,13 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         else FileChooser.from(activity).showLiveSource();
+     }
+ 
+-    /** 0050: 网络导入 txt / m3u / m3u8 链接，下载后导入「直播(导入)」源并自动选中 */
++    /** 0051: 设置「直播(订阅)」网络地址；留空取消订阅，保存后后台更新并自动选中 */
+     private void onImportUrl(View view) {
+         dialog.dismiss();
+         Activity host = fragment != null ? fragment.getActivity() : activity;
+         EditText input = new EditText(host);
+         input.setSingleLine(true);
++        input.setText(LiveSubscribe.getUrl());
+         input.setHint(R.string.live_import_url_hint);
+         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+         int pad = (int) (20 * host.getResources().getDisplayMetrics().density);
+@@ -96,11 +98,18 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+                 .setView(box)
+                 .setPositiveButton(R.string.dialog_positive, (d, which) -> {
+                     String url = input.getText().toString().trim();
+-                    if (url.isEmpty()) {
+-                        Notify.show(R.string.live_import_url_empty);
++                    if (!url.isEmpty() && !url.startsWith("http")) {
++                        Notify.show(R.string.live_subscribe_invalid);
+                         return;
+                     }
+-                    LiveImport.importUrl(url, () -> callback.setLive(LiveImport.append(LiveConfig.get())));
++                    LiveSubscribe.setUrl(url);
++                    if (url.isEmpty()) {
++                        LiveSubscribe.clear();
++                        Notify.show(R.string.live_subscribe_cleared);
++                    } else {
++                        Notify.show(R.string.live_subscribe_saved);
++                        LiveSubscribe.syncAsync(true, () -> callback.setLive(LiveSubscribe.append(LiveConfig.get())));
++                    }
+                 })
+                 .setNegativeButton(R.string.dialog_negative, null)
+                 .create();
+-- 
+2.55.0.windows.3
+

@@ -1,0 +1,702 @@
+From 1c4ee780f6fc05563df5ac4670309d2d9a8f37d3 Mon Sep 17 00:00:00 2001
+From: patchgen <patchgen@local>
+Date: Wed, 30 Dec 2026 21:33:37 +0800
+Subject: [PATCH] kitkat patch 0057: live connection blacklist (block current
+ line and skip it when playing/switching/cross-source)
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  54 ++++++-
+ .../leanback/res/layout/view_control_live.xml |  17 +-
+ .../java/com/fongmi/android/tv/Setting.java   |   9 ++
+ .../android/tv/api/config/LiveBlacklist.java  | 151 ++++++++++++++++++
+ .../android/tv/api/config/LiveCross.java      |   2 +
+ .../com/fongmi/android/tv/bean/Channel.java   |  61 ++++++-
+ app/src/main/res/values-zh-rCN/strings.xml    |  15 ++
+ app/src/main/res/values-zh-rTW/strings.xml    |  15 ++
+ app/src/main/res/values/strings.xml           |  15 ++
+ .../android/tv/ui/activity/LiveActivity.java  |  53 +++++-
+ .../res/layout/view_control_live_action.xml   |   7 +
+ 11 files changed, 381 insertions(+), 18 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index a931ef7..7c93133 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -28,6 +28,7 @@ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.api.config.LiveBlacklist;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveCross;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+@@ -194,6 +195,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mBinding.control.across.setOnClickListener(view -> onAcross());
+         mBinding.control.change.setOnClickListener(view -> onChange());
+         mBinding.control.change.setOnLongClickListener(view -> onCrossSource());
++        mBinding.control.blacklist.setOnClickListener(view -> onBlacklist());
++        mBinding.control.blacklist.setOnLongClickListener(view -> onBlacklistLong());
+         mBinding.control.player.setOnClickListener(view -> onPlayer());
+         mBinding.control.decode.setOnClickListener(view -> onDecode());
+         mBinding.control.player.setOnLongClickListener(view -> onChoose());
+@@ -398,6 +401,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         } else {
+             group.setPosition(Math.max(group.getPosition(), 0));
+         }
++        // 0057: 新列表绑定的当前线路若已被拉黑，切到未拉黑线路并重新起播
++        if (bound != null && bound.isBlocked() && bound.skipBlocked()) changed = true;
+         mChannelAdapter.setItems(channels, null);
+         int groupIndex = mGroupAdapter.indexOf(group);
+         if (groupIndex >= 0) mBinding.group.setSelectedPosition(groupIndex);
+@@ -544,6 +549,25 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         return true;
+     }
+ 
++    /** 0057: 把当前正在播放的线路加入黑名单，并自动跳到当前频道下一条未拉黑的线路 */
++    private void onBlacklist() {
++        if (mChannel == null || mChannel.getCurrent().isEmpty()) {
++            Notify.show(R.string.live_blacklist_none);
++            return;
++        }
++        boolean added = LiveBlacklist.add(mChannel.getCurrent());
++        Notify.show(added ? R.string.live_blacklist_added : R.string.live_blacklist_exists);
++        setInfo();
++        fetch();
++    }
++
++    /** 0057: 长按「拉黑」打开黑名单管理（查看当前源命中的线路、清空或逐条移除） */
++    private boolean onBlacklistLong() {
++        LiveBlacklist.showManage(this);
++        hideControl();
++        return true;
++    }
++
+     private boolean onChoose() {
+         if (mPlayers.isEmpty()) return false;
+         mPlayers.choose(this, mBinding.widget.title.getText());
+@@ -815,6 +839,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     private void fetch() {
+         if (mChannel == null) return;
++        // 0057: 播放前跳过黑名单线路；假如当前线路被拉黑，自动改用当前频道下一条未拉黑的线路
++        String before = mChannel.getCurrent();
++        if (!mChannel.skipBlocked()) {
++            // 当前频道所有线路都在黑名单中：不播放并提示，长按「拉黑」可移除/清空黑名单
++            mPlayers.clear();
++            mPlayers.stop();
++            showError(ResUtil.getString(R.string.live_blacklist_all));
++            return;
++        }
++        if (!before.equals(mChannel.getCurrent())) setInfo();
+         LiveConfig.get().setKeep(mChannel);
+         mViewModel.getUrl(mChannel);
+         mPlayers.clear();
+@@ -999,6 +1033,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     private void startFlow() {
+         if (!Setting.isChange()) return;
++        // 0057: isLast() 已跳过黑名单线路判断（后面没有可用线路即视为最后一条，直接走跨源补线/换台）
+         if (!mChannel.isLast()) {
+             nextLine(true);
+         } else if (crossing) {
+@@ -1008,6 +1043,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+             // 0052: 当前源（如直播1）线路全部换源失败 → 后台从其他直播源（直播2…）补入同名频道线路继续换源
+             crossSource();
+         } else if (isGone(mBinding.recycler)) {
++            // 0057: 回到第一条未被拉黑的线路（全部被拉黑时 setLine(0) 后由 fetch() 拦截提示）
+             mChannel.setLine(0);
+             nextChannel();
+         }
+@@ -1022,10 +1058,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+             crossing = false;
+             if (current != mChannel) return;
+             if (added > 0) {
++                // 0057: 从 oldSize 起按黑名单跳过不可用线路
+                 current.setLine(oldSize);
+-                setInfo();
+-                showProgress();
+-                fetch();
++                if (current.skipBlocked()) {
++                    setInfo();
++                    showProgress();
++                    fetch();
++                } else if (isGone(mBinding.recycler)) {
++                    current.setLine(0);
++                    nextChannel();
++                }
+             } else if (isGone(mBinding.recycler)) {
+                 current.setLine(0);
+                 nextChannel();
+@@ -1060,14 +1102,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     private void prevLine() {
+         if (mChannel == null || mChannel.isOnly()) return;
+-        mChannel.prevLine();
++        // 0057: 跳过黑名单线路
++        if (!mChannel.prevLine()) return;
+         showInfo();
+         fetch();
+     }
+ 
+     private void nextLine(boolean show) {
+         if (mChannel == null || mChannel.isOnly()) return;
+-        mChannel.nextLine();
++        // 0057: 跳过黑名单线路
++        if (!mChannel.nextLine()) return;
+         if (show) showInfo();
+         else setInfo();
+         fetch();
+diff --git a/app/src/leanback/res/layout/view_control_live.xml b/app/src/leanback/res/layout/view_control_live.xml
+index 1532201..9a66a37 100644
+--- a/app/src/leanback/res/layout/view_control_live.xml
++++ b/app/src/leanback/res/layout/view_control_live.xml
+@@ -24,7 +24,7 @@
+             android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:nextFocusLeft="@id/change"
++            android:nextFocusLeft="@id/blacklist"
+             android:textColor="@color/white"
+             android:textSize="14sp"
+             tools:text="EXO" />
+@@ -156,13 +156,26 @@
+             android:id="@+id/change"
+             android:layout_width="wrap_content"
+             android:layout_height="wrap_content"
++            android:layout_marginEnd="12dp"
+             android:background="@drawable/selector_text"
+             android:focusable="true"
+-            android:nextFocusRight="@id/player"
++            android:nextFocusRight="@id/blacklist"
+             android:text="@string/play_change"
+             android:textColor="@color/text"
+             android:textSize="14sp" />
+ 
++        <!-- 0057: 拉黑当前线路（点击拉黑并跳到下一条可用线路；长按打开黑名单管理） -->
++        <TextView
++            android:id="@+id/blacklist"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:background="@drawable/selector_text"
++            android:focusable="true"
++            android:nextFocusRight="@id/player"
++            android:text="@string/play_blacklist"
++            android:textColor="@color/text"
++            android:textSize="14sp" />
++
+     </LinearLayout>
+ 
+     <com.fongmi.android.tv.ui.custom.CustomSeekView
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index df96718..e34377d 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -72,6 +72,15 @@ public class Setting {
+         Prefers.put("live_subscribe_url", url);
+     }
+ 
++    // 0057: 直播连接黑名单（每行一条线路地址，\n 分隔）
++    public static String getLiveBlacklist() {
++        return Prefers.getString("live_blacklist");
++    }
++
++    public static void putLiveBlacklist(String list) {
++        Prefers.put("live_blacklist", list);
++    }
++
+     public static int getWall() {
+         return Prefers.getInt("wall", 1);
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java
+new file mode 100644
+index 0000000..5c7f21e
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java
+@@ -0,0 +1,151 @@
++package com.fongmi.android.tv.api.config;
++
++import android.content.Context;
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.bean.Channel;
++import com.fongmi.android.tv.bean.Group;
++import com.fongmi.android.tv.bean.Live;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.github.catvod.utils.LogFile;
++import com.google.android.material.dialog.MaterialAlertDialogBuilder;
++
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++
++/**
++ * 0057: 直播连接黑名单。
++ * 在直播界面把当前正在播放的线路地址加入黑名单后，以后播放直播时该连接会被直接跳过
++ * （选频道/切频道的起始线路、手动或自动换源、跨源补线、切回该频道都会跳过黑名单地址），
++ * 持久化在 SharedPreferences 的 live_blacklist 键中，重启后仍然生效。
++ */
++public class LiveBlacklist {
++
++    private static final String TAG = "LiveBlacklist";
++
++    /** 线路地址归一化：去掉 $ 名称后缀与首尾空白（与 Channel.getCurrent()/lineBase 比较方式保持一致） */
++    public static String base(String url) {
++        if (url == null) return "";
++        url = url.trim();
++        int index = url.indexOf('$');
++        return index >= 0 ? url.substring(0, index).trim() : url;
++    }
++
++    public static synchronized List<String> getAll() {
++        String text = Setting.getLiveBlacklist();
++        List<String> list = new ArrayList<>();
++        if (TextUtils.isEmpty(text)) return list;
++        for (String item : text.split("\n")) {
++            String base = base(item);
++            if (!base.isEmpty() && !list.contains(base)) list.add(base);
++        }
++        return list;
++    }
++
++    public static synchronized boolean contains(String url) {
++        String base = base(url);
++        if (base.isEmpty()) return false;
++        return getAll().contains(base);
++    }
++
++    /** 加入黑名单；已存在返回 false */
++    public static synchronized boolean add(String url) {
++        String base = base(url);
++        if (base.isEmpty()) return false;
++        List<String> list = getAll();
++        if (list.contains(base)) return false;
++        list.add(base);
++        save(list);
++        LogFile.i(TAG, "add url=" + base + " total=" + list.size());
++        return true;
++    }
++
++    public static synchronized boolean remove(String url) {
++        String base = base(url);
++        List<String> list = getAll();
++        if (!list.remove(base)) return false;
++        save(list);
++        LogFile.i(TAG, "remove url=" + base + " total=" + list.size());
++        return true;
++    }
++
++    public static synchronized void clear() {
++        save(new ArrayList<>());
++        LogFile.i(TAG, "clear");
++    }
++
++    public static synchronized int count() {
++        return getAll().size();
++    }
++
++    private static void save(List<String> list) {
++        Setting.putLiveBlacklist(TextUtils.join("\n", list));
++    }
++
++    /** 收集当前直播源所有分组里被黑名单命中的线路地址（给清理对话框展示与按序号移除用） */
++    public static List<String> collectUsed() {
++        Set<String> black = new HashSet<>(getAll());
++        List<String> used = new ArrayList<>();
++        if (black.isEmpty()) return used;
++        Live live = LiveConfig.get().getHome();
++        if (live == null) return used;
++        for (Group group : live.getGroups()) {
++            if (group.isKeep()) continue;
++            for (Channel channel : group.getChannel()) {
++                for (String url : channel.getUrls()) {
++                    String base = base(url);
++                    if (black.contains(base) && !used.contains(base)) used.add(base);
++                }
++            }
++        }
++        return used;
++    }
++
++    /** 黑名单管理对话框：列出当前源命中的线路（带序号），支持清空或逐条移除 */
++    public static void showManage(Context context) {
++        List<String> used = collectUsed();
++        int total = count();
++        String message;
++        if (total == 0) {
++            message = ResUtil.getString(R.string.live_blacklist_empty);
++        } else if (used.isEmpty()) {
++            message = ResUtil.getString(R.string.live_blacklist_count_none, total);
++        } else {
++            StringBuilder sb = new StringBuilder(ResUtil.getString(R.string.live_blacklist_count, total));
++            for (int i = 0; i < used.size(); i++) sb.append("\n").append(i + 1).append(". ").append(used.get(i));
++            message = sb.toString();
++        }
++        new MaterialAlertDialogBuilder(context)
++                .setTitle(R.string.live_blacklist_title)
++                .setMessage(message)
++                .setPositiveButton(R.string.live_blacklist_clear, (d, w) -> {
++                    clear();
++                    Notify.show(R.string.live_blacklist_cleared);
++                })
++                .setNeutralButton(R.string.live_blacklist_remove, (d, w) -> showRemove(context, used))
++                .setNegativeButton(R.string.dialog_negative, null)
++                .show();
++    }
++
++    private static void showRemove(Context context, List<String> used) {
++        if (used.isEmpty()) {
++            Notify.show(R.string.live_blacklist_empty);
++            return;
++        }
++        CharSequence[] items = new CharSequence[used.size()];
++        for (int i = 0; i < used.size(); i++) items[i] = used.get(i);
++        new MaterialAlertDialogBuilder(context)
++                .setTitle(R.string.live_blacklist_remove)
++                .setItems(items, (d, which) -> {
++                    String url = used.get(which);
++                    remove(url);
++                    Notify.show(ResUtil.getString(R.string.live_blacklist_removed, url));
++                })
++                .show();
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+index 8d0f316..7d67686 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+@@ -69,6 +69,8 @@ public class LiveCross {
+                 for (Channel channel : new ArrayList<>(group.getChannel())) {
+                     if (!sameChannel(target, channel, key)) continue;
+                     for (String url : new ArrayList<>(channel.getUrls())) {
++                        // 0057: 已被加入黑名单的连接不再追加到换源队列
++                        if (LiveBlacklist.contains(url)) continue;
+                         if (target.addCrossUrl(url, channel)) {
+                             added++;
+                             lastLive = live;
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index 4419713..fce05ca 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -6,6 +6,7 @@ import android.widget.ImageView;
+ 
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.api.config.LiveBlacklist;
+ import com.fongmi.android.tv.utils.ImgUtil;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.github.catvod.utils.Json;
+@@ -414,12 +415,51 @@ public class Channel {
+         getUrls().addAll(new ArrayList<>(Arrays.asList(urls)));
+     }
+ 
+-    public void nextLine() {
+-        setLine(getLine() < getUrls().size() - 1 ? getLine() + 1 : 0);
++    /** 0057: 当前线路地址是否已加入直播黑名单 */
++    public boolean isBlocked() {
++        return LiveBlacklist.contains(getCurrent());
+     }
+ 
+-    public void prevLine() {
+-        setLine(getLine() > 0 ? getLine() - 1 : getUrls().size() - 1);
++    /** 0057: 当前线路在黑名单时向后（循环）切到第一条未被拉黑的线路；当前线路可用或每条都被拉黑返回 false */
++    public boolean skipBlocked() {
++        if (!isBlocked()) return true;
++        int size = getUrls().size();
++        for (int step = 1; step < size; step++) {
++            int index = (getLine() + step) % size;
++            if (!LiveBlacklist.contains(getUrls().get(index))) {
++                setLine(index);
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /** 0057: 换到下一个未被禁用的线路（循环，跳过黑名单地址）；没有其它可用线路时返回 false 且不改线路 */
++    public boolean nextLine() {
++        int size = getUrls().size();
++        if (size <= 1) return false;
++        for (int step = 1; step < size; step++) {
++            int index = (getLine() + step) % size;
++            if (!LiveBlacklist.contains(getUrls().get(index))) {
++                setLine(index);
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /** 0057: 换到上一个未被禁用的线路（循环，跳过黑名单地址）；没有其它可用线路时返回 false 且不改线路 */
++    public boolean prevLine() {
++        int size = getUrls().size();
++        if (size <= 1) return false;
++        for (int step = 1; step < size; step++) {
++            int index = (getLine() - step + size) % size;
++            if (!LiveBlacklist.contains(getUrls().get(index))) {
++                setLine(index);
++                return true;
++            }
++        }
++        return false;
+     }
+ 
+     public String getCurrent() {
+@@ -427,11 +467,20 @@ public class Channel {
+     }
+ 
+     public boolean isOnly() {
+-        return getUrls().size() == 1;
++        // 0057: 除黑名单线路外可切换的线路不超过一条时按单线路处理（隐藏线路按钮/不再换源）
++        int size = getUrls().size();
++        if (size <= 1) return true;
++        int playable = 0;
++        for (String url : getUrls()) if (!LiveBlacklist.contains(url)) playable++;
++        return playable <= 1;
+     }
+ 
+     public boolean isLast() {
+-        return getUrls().isEmpty() || getLine() == getUrls().size() - 1;
++        // 0057: 后面没有未被拉黑的线路时也算最后一条，自动换源直接走跨源补线/换台
++        int size = getUrls().size();
++        if (size == 0) return true;
++        for (int i = getLine() + 1; i < size; i++) if (!LiveBlacklist.contains(getUrls().get(i))) return false;
++        return true;
+     }
+ 
+     public boolean hasCatchup() {
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index e980cee..5d9416b 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -46,6 +46,7 @@
+     <string name="play_display">屏显</string>
+     <string name="play_speed">倍速</string>
+     <string name="play_change">换源</string>
++    <string name="play_blacklist">拉黑</string>
+     <string name="play_forward">→</string>
+     <string name="play_backward">←</string>
+     <string name="play_invert">反转</string>
+@@ -426,4 +427,18 @@
+     <string name="ai_subtitle_need_sub">请先选择字幕</string>
+     <string name="ai_ocr_failed">字幕识别失败：%s</string>
+     <string name="ai_ocr_no_video">当前没有正在播放的视频</string>
++    <string name="live_blacklist_title">直播连接黑名单</string>
++    <string name="live_blacklist_added">已拉黑当前线路</string>
++    <string name="live_blacklist_exists">当前线路已在黑名单中</string>
++    <string name="live_blacklist_none">当前没有可拉黑的线路</string>
++    <string name="live_blacklist_all">当前频道所有线路都已在黑名单中</string>
++    <string name="live_blacklist_skip">已跳过黑名单线路</string>
++    <string name="live_blacklist_empty">黑名单为空</string>
++    <string name="live_blacklist_count">黑名单共 %d 条：</string>
++    <string name="live_blacklist_count_none">黑名单共 %d 条（当前直播源未命中）</string>
++    <string name="live_blacklist_clear">清空</string>
++    <string name="live_blacklist_cleared">已清空黑名单</string>
++    <string name="live_blacklist_remove">移除</string>
++    <string name="live_blacklist_removed">已移除：%s</string>
++    <string name="live_blacklist_hint">长按可管理黑名单</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 6c2f21b..89046b4 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -46,6 +46,7 @@
+     <string name="play_display">屏顯</string>
+     <string name="play_speed">倍速</string>
+     <string name="play_change">換源</string>
++    <string name="play_blacklist">封鎖</string>
+     <string name="play_forward">→</string>
+     <string name="play_backward">←</string>
+     <string name="play_invert">反轉</string>
+@@ -225,6 +226,20 @@
+     <string name="all">全部</string>
+     <string name="times">倍</string>
+     <string name="lines">行</string>
++    <string name="live_blacklist_title">直播連線黑名單</string>
++    <string name="live_blacklist_added">已封鎖目前線路</string>
++    <string name="live_blacklist_exists">目前線路已在黑名單中</string>
++    <string name="live_blacklist_none">目前沒有可封鎖的線路</string>
++    <string name="live_blacklist_all">目前頻道所有線路都已在黑名單中</string>
++    <string name="live_blacklist_skip">已跳過黑名單線路</string>
++    <string name="live_blacklist_empty">黑名單為空</string>
++    <string name="live_blacklist_count">黑名單共 %d 條：</string>
++    <string name="live_blacklist_count_none">黑名單共 %d 條（目前直播源未命中）</string>
++    <string name="live_blacklist_clear">清空</string>
++    <string name="live_blacklist_cleared">已清空黑名單</string>
++    <string name="live_blacklist_remove">移除</string>
++    <string name="live_blacklist_removed">已移除：%s</string>
++    <string name="live_blacklist_hint">長按可管理黑名單</string>
+ 
+     <string-array name="select_backup">
+         <item>自動</item>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index ad35c66..170d1fc 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -46,6 +46,7 @@
+     <string name="play_display">Display</string>
+     <string name="play_speed">Speed</string>
+     <string name="play_change">Change</string>
++    <string name="play_blacklist">Block</string>
+     <string name="play_forward">→</string>
+     <string name="play_backward">←</string>
+     <string name="play_invert">Invert</string>
+@@ -459,4 +460,18 @@
+     <string name="live_subscribe_stale">订阅刷新失败，已使用上次缓存的列表</string>
+     <string name="live_cross_on">跨源换源：开（换源失败后从其他直播源补入同一频道的线路）</string>
+     <string name="live_cross_off">跨源换源：关</string>
++    <string name="live_blacklist_title">直播连接黑名单</string>
++    <string name="live_blacklist_added">已拉黑当前线路</string>
++    <string name="live_blacklist_exists">当前线路已在黑名单中</string>
++    <string name="live_blacklist_none">当前没有可拉黑的线路</string>
++    <string name="live_blacklist_all">当前频道所有线路都已在黑名单中</string>
++    <string name="live_blacklist_skip">已跳过黑名单线路</string>
++    <string name="live_blacklist_empty">黑名单为空</string>
++    <string name="live_blacklist_count">黑名单共 %d 条：</string>
++    <string name="live_blacklist_count_none">黑名单共 %d 条（当前直播源未命中）</string>
++    <string name="live_blacklist_clear">清空</string>
++    <string name="live_blacklist_cleared">已清空黑名单</string>
++    <string name="live_blacklist_remove">移除</string>
++    <string name="live_blacklist_removed">已移除：%s</string>
++    <string name="live_blacklist_hint">长按可管理黑名单</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 319b8fa..c4515f3 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -28,6 +28,7 @@ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.Constant;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.api.config.LiveBlacklist;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveCross;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+@@ -218,6 +219,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mBinding.control.action.across.setOnClickListener(view -> onAcross());
+         mBinding.control.action.change.setOnClickListener(view -> onChange());
+         mBinding.control.action.change.setOnLongClickListener(view -> onCrossSource());
++        mBinding.control.action.blacklist.setOnClickListener(view -> onBlacklist());
++        mBinding.control.action.blacklist.setOnLongClickListener(view -> onBlacklistLong());
+         mBinding.control.action.player.setOnClickListener(view -> onPlayer());
+         mBinding.control.action.decode.setOnClickListener(view -> onDecode());
+         mBinding.control.action.text.setOnLongClickListener(view -> onTextLong());
+@@ -418,6 +421,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         } else {
+             group.setPosition(Math.max(group.getPosition(), 0));
+         }
++        // 0057: 新列表绑定的当前线路若已被拉黑，切到未拉黑线路并重新起播
++        if (bound != null && bound.isBlocked() && bound.skipBlocked()) changed = true;
+         mChannelAdapter.addAll(channels);
+         mGroupAdapter.setSelected(Math.max(mGroupAdapter.indexOf(group), 0));
+         mChannelAdapter.setSelected(group.getPosition());
+@@ -570,6 +575,26 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         return true;
+     }
+ 
++    /** 0057: 把当前正在播放的线路加入黑名单，并自动跳到当前频道下一条未拉黑的线路 */
++    private void onBlacklist() {
++        setR1Callback();
++        if (mChannel == null || mChannel.getCurrent().isEmpty()) {
++            Notify.show(R.string.live_blacklist_none);
++            return;
++        }
++        boolean added = LiveBlacklist.add(mChannel.getCurrent());
++        Notify.show(added ? R.string.live_blacklist_added : R.string.live_blacklist_exists);
++        setInfo();
++        fetch();
++    }
++
++    /** 0057: 长按「拉黑」打开黑名单管理（查看当前源命中的线路、清空或逐条移除） */
++    private boolean onBlacklistLong() {
++        LiveBlacklist.showManage(this);
++        hideControl();
++        return true;
++    }
++
+     private void onPlayer() {
+         PlayerDialog.create().select(mPlayers.getPlayer()).title(mBinding.control.title.getText().toString()).show(this);
+         hideControl();
+@@ -849,6 +874,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     private void fetch() {
+         if (mChannel == null) return;
++        // 0057: 播放前跳过黑名单线路；假如当前线路被拉黑，自动改用当前频道下一条未拉黑的线路
++        String before = mChannel.getCurrent();
++        if (!mChannel.skipBlocked()) {
++            // 当前频道所有线路都在黑名单中：不播放并提示，长按「拉黑」可移除/清空黑名单
++            mPlayers.clear();
++            mPlayers.stop();
++            showError(ResUtil.getString(R.string.live_blacklist_all));
++            return;
++        }
++        if (!before.equals(mChannel.getCurrent())) setInfo();
+         LiveConfig.get().setKeep(mChannel);
+         mViewModel.getUrl(mChannel);
+         mPlayers.clear();
+@@ -1074,10 +1109,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+             crossing = false;
+             if (current != mChannel) return;
+             if (added > 0) {
++                // 0057: 从旧线路数之后按黑名单跳过不可用线路
+                 current.setLine(oldSize);
+-                setInfo();
+-                showProgress();
+-                fetch();
++                if (current.skipBlocked()) {
++                    setInfo();
++                    showProgress();
++                    fetch();
++                } else if (isGone(mBinding.recycler)) {
++                    current.setLine(0);
++                    nextChannel();
++                }
+             } else if (isGone(mBinding.recycler)) {
+                 current.setLine(0);
+                 nextChannel();
+@@ -1137,14 +1178,16 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     private void prevLine() {
+         if (mChannel == null || mChannel.isOnly()) return;
+-        mChannel.prevLine();
++        // 0057: 跳过黑名单线路
++        if (!mChannel.prevLine()) return;
+         showInfo();
+         fetch();
+     }
+ 
+     private void nextLine(boolean show) {
+         if (mChannel == null || mChannel.isOnly()) return;
+-        mChannel.nextLine();
++        // 0057: 跳过黑名单线路
++        if (!mChannel.nextLine()) return;
+         if (show) showInfo();
+         else setInfo();
+         fetch();
+diff --git a/app/src/mobile/res/layout/view_control_live_action.xml b/app/src/mobile/res/layout/view_control_live_action.xml
+index 4935e26..019a075 100644
+--- a/app/src/mobile/res/layout/view_control_live_action.xml
++++ b/app/src/mobile/res/layout/view_control_live_action.xml
+@@ -92,5 +92,12 @@
+             android:text="@string/play_change"
+             android:textColor="@color/text" />
+ 
++        <!-- 0057: 拉黑当前线路（点击拉黑并跳到下一条可用线路；长按打开黑名单管理） -->
++        <TextView
++            android:id="@+id/blacklist"
++            style="@style/Control.Action"
++            android:text="@string/play_blacklist"
++            android:textColor="@color/text" />
++
+     </LinearLayout>
+ </HorizontalScrollView>
+\ No newline at end of file
+-- 
+2.55.0.windows.3
+

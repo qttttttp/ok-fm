@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 55 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 56 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -717,6 +717,30 @@ jobs:
           grep -q 'skip meta group=' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 LiveSubscribe 缺少伪分组日志"; exit 1; }
           grep -q 'Live temp = parse(url, text);' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 同步解析未过滤伪分组"; exit 1; }
           grep -q 'addAll(parse(live.getUrl(), text).getGroups())' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 缓存恢复未过滤伪分组"; exit 1; }
+          # 0057: 直播连接黑名单（拉黑当前线路，播放/换源/跨源补线跳过黑名单地址）
+          grep -q 'class LiveBlacklist' app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java || { echo "!! 0057 缺少 LiveBlacklist"; exit 1; }
+          grep -q 'public static synchronized boolean add(String url)' app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java || { echo "!! 0057 黑名单缺少 add"; exit 1; }
+          grep -q 'public static synchronized boolean remove(String url)' app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java || { echo "!! 0057 黑名单缺少 remove"; exit 1; }
+          grep -q 'public static void showManage(Context context)' app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java || { echo "!! 0057 黑名单缺少管理对话框"; exit 1; }
+          grep -q 'getLiveBlacklist' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0057 Setting 缺少黑名单读取"; exit 1; }
+          grep -q 'putLiveBlacklist' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0057 Setting 缺少黑名单写入"; exit 1; }
+          grep -q 'public boolean skipBlocked()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0057 Channel 缺少跳过黑名单方法"; exit 1; }
+          grep -q 'public boolean nextLine()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0057 Channel.nextLine 未改为跳过黑名单"; exit 1; }
+          grep -q 'public boolean prevLine()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0057 Channel.prevLine 未改为跳过黑名单"; exit 1; }
+          grep -q 'LiveBlacklist.contains(url)' app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java || { echo "!! 0057 跨源补线未跳过黑名单"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'onBlacklist()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0057 $f 直播页缺少拉黑当前线路"; exit 1; }
+              grep -q 'onBlacklistLong()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0057 $f 直播页缺少黑名单管理入口"; exit 1; }
+              grep -q 'mChannel.skipBlocked()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0057 $f 播放前未跳过黑名单"; exit 1; }
+              grep -q 'if (!mChannel.nextLine()) return;' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0057 $f 换源未跳过黑名单"; exit 1; }
+              grep -q 'if (!mChannel.prevLine()) return;' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0057 $f 反向换源未跳过黑名单"; exit 1; }
+          done
+          grep -q 'android:id="@+id/blacklist"' app/src/leanback/res/layout/view_control_live.xml || { echo "!! 0057 电视端控制栏缺少拉黑按钮"; exit 1; }
+          grep -q 'android:id="@+id/blacklist"' app/src/mobile/res/layout/view_control_live_action.xml || { echo "!! 0057 手机端控制栏缺少拉黑按钮"; exit 1; }
+          for r in values values-zh-rCN values-zh-rTW; do
+              grep -q 'name="play_blacklist"' app/src/main/res/$r/strings.xml || { echo "!! 0057 $r 缺少拉黑按钮文字"; exit 1; }
+              grep -q 'name="live_blacklist_all"' app/src/main/res/$r/strings.xml || { echo "!! 0057 $r 缺少全部拉黑提示"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1149,7 +1173,8 @@ jobs:
           - 0054：订阅源刷新出结果后再展示/起播（电视端 + 手机端）——进入/切回「直播(订阅)」先 `showProgress()` 等一次 `LiveSubscribe.syncAsync` 结果：成功用新分组展示并起播，失败才回退旧缓存并提示 `live_subscribe_stale`；`syncAsync` 增加 `successListeners`/`failureListeners` 排队（同步中重复调用不再丢回调）与 `isFresh()` 避免刚同步完又重复下载；`refreshGroup` 在旧线路已不在新列表时 `fetch()` 用新线路重新起播；修复进入订阅源后点击列表仍播旧缓存地址（广告台/别的台）、切换其他源再切回才正常的问题。
           - 0055：直播源选择弹窗底部「本地导入 / 订阅网址」按钮在部分直播源下不可见修复——`CustomRecyclerView.getNewSpec()` 不再直接比较 MeasureSpec 原始 int，改为按 mode/size 判断并新增 `setMaxHeight()`；两端 `LiveDialog.setRecyclerView()` 按屏幕高度动态限制列表最大高度（`min(dp(296)/dp(264), max(dp(96), 屏幕高 - dp(240)))`），列表内部滚动、底部按钮始终可见。
           - 0056：订阅源剔除「🕘️更新时间」元数据伪分组——`LiveSubscribe.parse()` 统一解析并用 `isMetaGroup()` 过滤名字含更新时间/updatetime 或整组频道名都是时间戳的分组，网络同步（`Live temp = parse(url, text)`）与缓存恢复（`addAll(parse(...).getGroups())`）两处都生效；避免假频道排在第一位被默认选中。
-          - 本仓库 `patches/kitkat/0001…0056` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0057：直播连接黑名单——两端直播控制栏「换源」后新增「拉黑」按钮：点击 `LiveBlacklist.add(mChannel.getCurrent())` 把当前线路加入黑名单并跳到下一条未拉黑线路，长按打开 `LiveBlacklist.showManage()` 管理（列出当前源命中的线路，可清空/逐条移除）；`Channel.isBlocked()/skipBlocked()` + `nextLine()/prevLine()` 跳过黑名单，`isOnly()/isLast()` 按未拉黑线路计算，`LiveActivity.fetch()` 播放前跳过（全部被拉黑时错误提示且不播放），跨源补线 `LiveCross` 不追加黑名单地址；持久化在 `live_blacklist`。
+          - 本仓库 `patches/kitkat/0001…0057` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

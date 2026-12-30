@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 五十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 五十六个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -72,9 +72,10 @@
 | `0054-oktv-kitkat-live-subscribe-fresh-before-play.patch` | 4（修改 4） | 订阅源（直播(订阅)）进入/切回时先等本次网络刷新出结果再展示列表并起播，不再拿旧缓存线路起播（旧缓存地址失效/易主会播成广告台/别的台）；刷新失败才回退缓存并提示 `live_subscribe_stale`；同步等待方排队回调（`onUpdated`/`onFailed`）；播放中列表刷新后若当前频道线路已变化则 `fetch()` 用新线路重新起播；电视端 + 手机端均支持 |
 | `0055-oktv-kitkat-live-dialog-buttons-visible.patch` | 3（修改 3） | 修复部分直播源下直播源选择弹窗只有「直播(导入) / 直播(订阅)」而看不到底部「本地导入 / 订阅网络地址」按钮：`CustomRecyclerView.getNewSpec()` 直接比较两个 MeasureSpec 原始 int（AT_MOST 高位为符号位，比较恒为 false）导致 `maxHeight` 不生效，改为按 `MeasureSpec.getMode/getSize` 判断并新增 `setMaxHeight()`；两端 `LiveDialog.setRecyclerView()` 按屏幕高度动态限制列表高度（取 dp(296)/dp(264) 与「屏幕高度 - dp(240)」的较小值，最少 dp(96)） |
 | `0056-oktv-kitkat-live-subscribe-meta-group.patch` | 1（修改 1） | 订阅源（`guovin/iptv-api` 的 `ipv4.txt` 等聚合源）剔除「🕘️更新时间」元数据伪分组：该分组排在第一位，组内只有一行 `2026-10-12 11:25:50,http://...cctv1hd.m3u8`，默认选中/从别的直播源切回订阅源时会落到这个假频道（内容恰好是 cctv1），列表里也多出一个无意义分组；`LiveSubscribe` 新增 `parse()` 统一解析并在网络同步与缓存恢复两处过滤 `isMetaGroup()` 判定的伪分组 |
+| `0057-oktv-kitkat-live-blacklist.patch` | 11（新增 1，修改 10） | 直播连接黑名单：在直播控制栏新增「拉黑」按钮，点击把当前正在播放的线路地址加入黑名单并立即跳到当前频道下一条未拉黑线路；长按打开黑名单管理（列出当前源命中的线路，可清空或逐条移除）；持久化在 `live_blacklist`；播放/选频道/手动与自动换源/跨源补线/订阅刷新重绑都会跳过黑名单地址，当前频道全部被拉黑时提示而不播放 |
 
 
-五十五个补丁按 0001 → 0002 → … → 0056 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十、六十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+五十六个补丁按 0001 → 0002 → … → 0057 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十、六十一、六十二节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1201,6 +1202,7 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0054 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：41 executed / 488 up-to-date，12m43s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `LiveSubscribe.isFresh(long)`、`LiveActivity.refreshSubscribeThenLoad()`、`failureListeners` 及对应 lambda（新代码已编入）；`resources.arsc` 两端均含 `string/live_subscribe_stale` 等 `live_subscribe_*`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`0d0f7697…` / `2fcd5ff9…` / `6bf77275…`）|
 | 0055 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，13m3s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `CustomRecyclerView.setMaxHeight(int)` 与 `getNewSpec`（新代码已编入）；resources 含 `live_cross_*` / `live_subscribe_*`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`57b60e06…` / `097ceb99…` / `940c0bb0…`）|
 | 0056 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，12m36s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,020,306 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `LiveSubscribe.isMetaGroup(Group)`、`LiveSubscribe.parse(String,String)`、`TIME_CHANNEL` 及对应 lambda（新代码已编入）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`e6624f31…` / `153eb972…` / `a7a7ff8e…`）|
+| 0057 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：42 executed / 487 up-to-date，13m23s）；签名产物 `leanback` 31,197,785 B / `leanbackPy` 43,028,498 B / `mobile` 43,069,028 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`aapt2 dump resources` 两端均含 `live_blacklist_title` 与 `play_blacklist`；R8 `mapping.txt` 三端均含 `LiveBlacklist` 类（`showManage`/`getLiveBlacklist`/`onBlacklist`/`prevLine` 及对应 lambda，`isBlocked`/`skipBlocked`/`nextLine` 已被内联混淆）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`b1ba048a…` / `0cdfe6ae…` / `9e6478ff…`）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1495,7 +1497,27 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 - **效果**：分组列表不再出现「🕘️更新时间」和名为 `2026-10-12 11:25:50` 的假频道；默认选中 `{1, 0}` 落到第一个真实分组（这里是「📺央视频道」）的第一个频道。空分组（如 `🎥咪咕直播`）仍由 `LiveViewModel.verify()` 照旧清理。
 - **说明（源数据本身）**：该聚合源是公开直播流聚合，`ipv4.txt` 定时重生成，IP:端口会被回收改播广告/别的台；若某条线路本身能播但内容是广告，应用无法识别（只有连接失败/超时才触发自动换源）。遇到时可按「换源」切到该频道的下一条线路，或临时用其它直播源。
 
-## 六十二、Android 4.4 上的已知边界
+## 六十二、0057：直播连接黑名单（11 个文件，新增 1、修改 10）
+
+需求：直播界面添加一个功能，把当前正在播放的连接加入黑名单，以后播放直播时直接跳过这个连接。
+
+- **界面入口**：两端直播控制栏在「换源」后新增「拉黑」按钮（`play_blacklist`：拉黑 / 封鎖 / Block）。
+  - 电视端 `view_control_live.xml` 新增 `blacklist` 按钮，`player.nextFocusLeft` 与 `change.nextFocusRight` 改为指向 `blacklist`，保证遥控器左右焦点闭环；
+  - 手机端 `view_control_live_action.xml` 新增 `blacklist` 按钮（`style="@style/Control.Action"`，随横向滚动条展示）；
+  - 点击（`onBlacklist()`）：把 `mChannel.getCurrent()` 加入黑名单（`LiveBlacklist.add()`），提示「已拉黑当前线路 / 当前线路已在黑名单中」并刷新信息；随后 `fetch()` 自动跳过黑名单切到下一条可用线路起播；如果当前频道所有线路都已被拉黑，`showError(live_blacklist_all)` 提示「当前频道所有线路都已在黑名单中」并停止播放（不会再去请求被拉黑的地址）；
+  - 长按（`onBlacklistLong()`）：打开 `LiveBlacklist.showManage(this)` 管理对话框——显示黑名单条数与当前直播源命中的线路（带序号），「清空」清空全部，「移除」后弹出命中线路列表单选移除，「取消」关闭。
+- **持久化**：`Setting.getLiveBlacklist()/putLiveBlacklist()` 读写 `SharedPreferences` 键 `live_blacklist`，每行一条地址；`LiveBlacklist.base(url)` 去掉 `$` 名称后缀与首尾空白后比较（与 `Channel`/`Source` 取 `getCurrent().split("\\$")[0]` 的用法一致）；加/删/清空都写 `LogFile`（`LiveBlacklist: add/remove/clear`）。`Prefers.backup/restore` 会一并导出/恢复该键。
+- **播放链路跳过**（核心在 `Channel`，所有路径统一生效）：
+  - `Channel.isBlocked()` / `skipBlocked()`：当前线路被拉黑时向后循环切到第一条未被拉黑的线路，全部被拉黑返回 `false`；
+  - `Channel.nextLine()/prevLine()` 改为循环跳过黑名单地址，返回 `boolean`（没有其它可用线路时返回 `false` 且不改线路）；
+  - `Channel.isOnly()` 在「除黑名单外可切换线路 ≤ 1 条」时视为单线路（隐藏线路按钮、`nextLine/prevLine` 不动作）；
+  - `Channel.isLast()` 把「后面只剩黑名单线路」也视为最后一条 → 自动换源 `startFlow()` 不 wasted 重试黑名单地址，直接走跨源补线/换台；
+  - 两端 `LiveActivity.fetch()` 在发请求前调用 `mChannel.skipBlocked()`：当前线路被拉黑就自动换到可用线路并 `setInfo()`；全部被拉黑则清空播放器并显示 `live_blacklist_all` 提示后 `return`（不触发 `mViewModel.getUrl`）；`setKeep` 记录的是切换后的可用线路；
+  - 两端 `nextLine()/prevLine()` 按返回值决定是否 `fetch()`；`crossSource()` 补线后从旧线路数位置 `skipBlocked()`；`refreshGroup()` 在订阅列表重建时若绑定的当前线路已被拉黑，标记 `changed` 并切到可用线路后重新起播；
+  - `LiveCross.append()` 扫描其它直播源同名频道时跳过已拉黑的地址，不再把黑名单连接追加进换源队列（`LiveCross` 只统计并追加未拉黑线路）。
+- **新增/修改文件**：新增 `app/src/main/java/com/fongmi/android/tv/api/config/LiveBlacklist.java`；修改 `Setting.java`、`Channel.java`、`LiveCross.java`、三份 `strings.xml`（`play_blacklist` 与 `live_blacklist_*` 共 15 条，`values-zh-rTW` 插在 `string-array` 之前）、`leanback/res/layout/view_control_live.xml`、`mobile/res/layout/view_control_live_action.xml`、两端 `LiveActivity.java`。
+
+## 六十三、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1540,3 +1562,4 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 41. **订阅源进入先刷新（0054）**：进入/切回「直播(订阅)」现在会先等一次网络刷新出结果（页面显示进度）再展示列表并起播，因此进入订阅源会比之前慢一次下载耗时；刷新失败时会提示「订阅刷新失败，已使用上次缓存的列表」并回退旧缓存，此时旧线路仍可能已失效/被改播别的台，建议检查网络后重新进入订阅源或切换到别的直播源再切回。若仍怀疑列表不是最新，可在直播页点「换源」或重进直播页触发刷新，日志看 `LiveSubscribe: sync ok ... groups=...` / `sync skip stale ...`。
 42. **直播源弹窗底部按钮（0055）**：直播源选择弹窗的列表高度现在同时受 `app:maxHeight` 与按屏幕高度计算的上限约束（`屏幕高度 - 240dp`），直播源很多、横屏或小屏时列表内部滚动，底部「本地导入」「订阅网址」按钮始终可见；旧版若仍看不到按钮，可先用遥控器/手指在列表区域上下滑动确认是否能滚到底，或升级到 0055 之后的版本。
 43. **订阅源「更新时间」伪分组（0056）**：`guovin/iptv-api` 等聚合源开头的「🕘️更新时间」分组（内含时间戳假频道）在同步与缓存恢复时都会被剔除，不会再出现在列表里，也不会再成为默认选中的频道；如果以后遇到类似的元数据分组（名字含「更新时间/updatetime」或整组频道名都是日期时间），也会被一并过滤。订阅源本身线路质量（部分 IP 被回收后播广告/别的台）仍需在源站侧解决，应用只能在线路连接失败时自动换源，不能识别「能播但内容不对」的流。
+44. **直播连接黑名单（0057）**：黑名单只按「线路地址（去掉 `$` 名称后的 URL）」匹配，不区分直播源：同一个地址在直播1、直播2、订阅源里都会被跳过；想恢复某条线路可长按控制栏「拉黑」按钮打开管理对话框逐条移除或清空。当前频道所有线路都被拉黑时不会播放并提示「当前频道所有线路都已在黑名单中」；黑名单记录的地址不会再被自动换源、跨源补线或离线缓存恢复后的重绑选中（离线列表仍会显示，只是起播时跳过）。

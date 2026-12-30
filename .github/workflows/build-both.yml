@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 52 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 55 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -690,6 +690,33 @@ jobs:
               grep -q 'refreshGroup(live)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0053 $f 直播页缺少列表静默重建"; exit 1; }
               grep -q 'private void refreshGroup(Live live)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0053 $f 直播页缺少 refreshGroup"; exit 1; }
           done
+          # 0054: 进入/切回订阅源先等本次刷新结果再展示并起播，旧缓存线路不直接起播；刷新失败回退缓存并提示
+          grep -q 'isFresh(long withinMs)' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0054 LiveSubscribe 缺少新鲜度判断"; exit 1; }
+          grep -q 'failureListeners' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0054 LiveSubscribe 缺少失败回调队列"; exit 1; }
+          grep -q 'private static void finish(boolean success' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0054 LiveSubscribe 缺少统一收尾回调"; exit 1; }
+          grep -q 'live_subscribe_stale' app/src/main/res/values/strings.xml || { echo "!! 0054 缺少订阅刷新失败提示字符串"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'refreshSubscribeThenLoad' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0054 $f 直播页缺少订阅刷新后加载"; exit 1; }
+              grep -q 'isSubscribe()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0054 $f 直播页缺少订阅源判断"; exit 1; }
+              grep -q 'if (changed) fetch();' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0054 $f 直播页刷新后线路变化未重新起播"; exit 1; }
+          done
+          # 0055: 修复 CustomRecyclerView maxHeight 不生效 + 直播弹窗按屏幕高度限制列表高度，保证底部「导入/订阅网址」按钮可见
+          grep -q 'public void setMaxHeight(int maxHeight)' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java || { echo "!! 0055 CustomRecyclerView 缺少动态设置最大高度"; exit 1; }
+          grep -q 'MeasureSpec.getMode(heightMeasureSpec)' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java || { echo "!! 0055 CustomRecyclerView maxHeight 测量未按真实模式判断"; exit 1; }
+          grep -q 'size > maxHeight' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java || { echo "!! 0055 CustomRecyclerView maxHeight 比较逻辑缺失"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'binding.recycler.setMaxHeight(max)' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0055 $f 直播弹窗未限制列表高度"; exit 1; }
+              grep -q 'ResUtil.getScreenHeight() - ResUtil.dp2px(240)' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0055 $f 直播弹窗未按屏幕高度兜底"; exit 1; }
+              grep -q 'importUrlBtn' app/src/$f/res/layout/dialog_live.xml || { echo "!! 0055 $f 直播弹窗缺少订阅网址按钮"; exit 1; }
+              grep -q 'importBtn' app/src/$f/res/layout/dialog_live.xml || { echo "!! 0055 $f 直播弹窗缺少本地导入按钮"; exit 1; }
+          done
+          # 0056: 订阅源剔除「更新时间」等元数据伪分组，避免默认选中假频道/多出无意义分组
+          grep -q 'isMetaGroup(Group group)' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 LiveSubscribe 缺少伪分组判断"; exit 1; }
+          grep -q 'TIME_CHANNEL' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 LiveSubscribe 缺少时间戳频道匹配"; exit 1; }
+          grep -q 'private static Live parse(String url, String text)' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 LiveSubscribe 缺少统一解析入口"; exit 1; }
+          grep -q 'skip meta group=' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 LiveSubscribe 缺少伪分组日志"; exit 1; }
+          grep -q 'Live temp = parse(url, text);' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 同步解析未过滤伪分组"; exit 1; }
+          grep -q 'addAll(parse(live.getUrl(), text).getGroups())' app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java || { echo "!! 0056 缓存恢复未过滤伪分组"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1119,7 +1146,10 @@ jobs:
           - 0051：新增「直播(订阅)」源（电视端 + 手机端）——直播源弹窗的「订阅网络地址」按钮保存 http/https 的 txt / m3u / m3u8 订阅地址到 `live_subscribe_url`（留空取消订阅，输入框支持 0046 广播注入），`LiveSubscribe` 在「直播(导入)」之后追加同名 Live，缓存 `/sdcard/tvbox/live_subscribe.txt`；两端 `LiveActivity` 每次进入直播页后台调用 `syncAsync` 重新下载并更新订阅列表，下载失败保留上次缓存不覆盖，已在播放时不打断当前频道，重复请求按地址去重并丢弃过期结果；日志 `LiveSubscribe: setUrl/append/reload/sync ok/sync empty response/sync no channel/sync skip stale/sync error`。
           - 0052：直播换源失败跨源补线（电视端 + 手机端）——当前源（如直播1）某频道自身线路全部换源失败后，`LiveCross.appendAsync` 后台扫描其他直播源（直播2…）同名频道（`normalize()` 把「中央1台」「CCTV-1综合」「CCTV1高清」等归一为 `cctv1`，支持中文数字与 `5+`；匹配键优先频道名，其次 `tvgName`/`tvgId`/频道号），把未尝试过的线路经 `Channel.addCrossUrl` 追加到当前频道 `urls` 末尾并从原线路数下标继续自动换源；追加线路通过 `transient cross` 记录源频道，`getHeaders()/getFormat()/getDrm()` 叠加其源频道自己的请求头/格式/DRM；当前直播源与频道列表、名称、选中项不变，不写回配置或缓存；长按「换源」切换 `cross_source`（默认开），提示 `live_cross_on/off`；日志 `LiveCross: append ok / append none / load live error / append error`。
           - 0053：修复订阅源后台刷新后列表与内容不一致（电视端 + 手机端）——`LiveSubscribe.syncAsync` 改为后台下载写缓存、主线程替换「直播(订阅)」分组（应用前复查地址未变 `sync skip stale apply`，`finish()` 释放 running）；`onSubscribeUpdated` 不再只在 `mPlayers.isEmpty()` 时刷新；播放中通过 `refreshGroup(live)` 重建分组/频道适配器，按当前分组名 + 频道名 + 当前线路 URL 将 `mChannel` 绑定到新列表对象（保留线路下标、不调用 `fetch()` 不打断播放），未播放仍走原 `setGroup` 定位起播；解决首次进入订阅源点击 CCTV-1 等频道播放旧缓存地址（如广告台）、切换其他源再切回才正常的问题。
-          - 本仓库 `patches/kitkat/0001…0053` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0054：订阅源刷新出结果后再展示/起播（电视端 + 手机端）——进入/切回「直播(订阅)」先 `showProgress()` 等一次 `LiveSubscribe.syncAsync` 结果：成功用新分组展示并起播，失败才回退旧缓存并提示 `live_subscribe_stale`；`syncAsync` 增加 `successListeners`/`failureListeners` 排队（同步中重复调用不再丢回调）与 `isFresh()` 避免刚同步完又重复下载；`refreshGroup` 在旧线路已不在新列表时 `fetch()` 用新线路重新起播；修复进入订阅源后点击列表仍播旧缓存地址（广告台/别的台）、切换其他源再切回才正常的问题。
+          - 0055：直播源选择弹窗底部「本地导入 / 订阅网址」按钮在部分直播源下不可见修复——`CustomRecyclerView.getNewSpec()` 不再直接比较 MeasureSpec 原始 int，改为按 mode/size 判断并新增 `setMaxHeight()`；两端 `LiveDialog.setRecyclerView()` 按屏幕高度动态限制列表最大高度（`min(dp(296)/dp(264), max(dp(96), 屏幕高 - dp(240)))`），列表内部滚动、底部按钮始终可见。
+          - 0056：订阅源剔除「🕘️更新时间」元数据伪分组——`LiveSubscribe.parse()` 统一解析并用 `isMetaGroup()` 过滤名字含更新时间/updatetime 或整组频道名都是时间戳的分组，网络同步（`Live temp = parse(url, text)`）与缓存恢复（`addAll(parse(...).getGroups())`）两处都生效；避免假频道排在第一位被默认选中。
+          - 本仓库 `patches/kitkat/0001…0056` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

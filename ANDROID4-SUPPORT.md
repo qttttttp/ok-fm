@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 五十二个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 五十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -69,9 +69,12 @@
 | `0051-oktv-kitkat-live-subscribe.patch` | 8（新增 1 修改 7） | 直播接口末尾在「直播(导入)」后追加「直播(订阅)」源：新增 `LiveSubscribe` 保存网络订阅地址（`live_subscribe_url`）与缓存 `/sdcard/tvbox/live_subscribe.txt`，弹窗「订阅网络地址」设置/清空地址，每次打开直播页后台自动重新下载并更新列表（下载失败保留上次缓存）；电视端 + 手机端均支持 |
 | `0052-oktv-kitkat-live-cross-source.patch` | 6（新增 1 修改 5） | 直播换源失败后跨源补线：当前源（如直播1）某频道线路全部换源失败时，新增 `LiveCross` 在后台扫描其他直播源（直播2…）同名频道（中央/央视/CCTV + 数字归一匹配，如「中央1台」「CCTV-1综合」都归一为 `cctv1`），把未尝试过的线路追加到当前频道换源列表末尾继续自动换源；追加线路使用其源频道自己的请求头/格式/DRM，当前直播源与频道列表不变（仍是直播1）；长按「换源」可开关（`cross_source`，默认开）；电视端 + 手机端均支持 |
 | `0053-oktv-kitkat-live-subscribe-refresh-sync.patch` | 3（修改 3） | 修复订阅源后台刷新后列表与内容不一致（点击列表播错频道）：`LiveSubscribe` 改为下载/解析在后台、替换「直播(订阅)」分组在主线程（应用前复查地址未变）；两端 `LiveActivity` 的 `onSubscribeUpdated` 不再在播放中跳过刷新，播放中走 `refreshGroup` 静默重建分组/频道适配器，按当前分组名/频道名/线路 URL 把 `mChannel` 绑定到新对象且不重新起播；电视端 + 手机端均支持 |
+| `0054-oktv-kitkat-live-subscribe-fresh-before-play.patch` | 4（修改 4） | 订阅源（直播(订阅)）进入/切回时先等本次网络刷新出结果再展示列表并起播，不再拿旧缓存线路起播（旧缓存地址失效/易主会播成广告台/别的台）；刷新失败才回退缓存并提示 `live_subscribe_stale`；同步等待方排队回调（`onUpdated`/`onFailed`）；播放中列表刷新后若当前频道线路已变化则 `fetch()` 用新线路重新起播；电视端 + 手机端均支持 |
+| `0055-oktv-kitkat-live-dialog-buttons-visible.patch` | 3（修改 3） | 修复部分直播源下直播源选择弹窗只有「直播(导入) / 直播(订阅)」而看不到底部「本地导入 / 订阅网络地址」按钮：`CustomRecyclerView.getNewSpec()` 直接比较两个 MeasureSpec 原始 int（AT_MOST 高位为符号位，比较恒为 false）导致 `maxHeight` 不生效，改为按 `MeasureSpec.getMode/getSize` 判断并新增 `setMaxHeight()`；两端 `LiveDialog.setRecyclerView()` 按屏幕高度动态限制列表高度（取 dp(296)/dp(264) 与「屏幕高度 - dp(240)」的较小值，最少 dp(96)） |
+| `0056-oktv-kitkat-live-subscribe-meta-group.patch` | 1（修改 1） | 订阅源（`guovin/iptv-api` 的 `ipv4.txt` 等聚合源）剔除「🕘️更新时间」元数据伪分组：该分组排在第一位，组内只有一行 `2026-10-12 11:25:50,http://...cctv1hd.m3u8`，默认选中/从别的直播源切回订阅源时会落到这个假频道（内容恰好是 cctv1），列表里也多出一个无意义分组；`LiveSubscribe` 新增 `parse()` 统一解析并在网络同步与缓存恢复两处过滤 `isMetaGroup()` 判定的伪分组 |
 
 
-五十二个补丁按 0001 → 0002 → … → 0053 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+五十五个补丁按 0001 → 0002 → … → 0056 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十、六十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1194,6 +1197,10 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0052 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：41 executed / 488 up-to-date，13m38s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,056,740 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`classes.dex` 命中 `LiveCross` / `addCrossUrl` / `getCrossSource`；`resources.arsc` 两端均含 `string/live_cross_on|off`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`98e8b8aa…` / `9a0ea991…` / `dd371813…`）|
 | 0053 补丁对 0052 快照 `git apply` | `_ok/patchgen8` 提交 `afe38a7` 生成，12841 B、3 个 `diff --git`（修改 3：`LiveSubscribe.java`、电视端/手机端 `LiveActivity.java`）；在 0052 干净快照（`wf0052apply`）上 `git apply --check` / `git apply` 零 reject、无 `.rej`，工作流 0001…0053 结构校验 `check0053.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
 | 0053 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：8 executed / 521 up-to-date，5m51s；首次打包 `leanbackPy` R8 因被杀任务残留的 `usage.txt` 状态失败，重跑成功）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,056,740 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；三端 `classes*.dex` 均命中 `LiveCross` / `sync skip stale` / `LiveSubscribe`；`resources.arsc` 两端均含 `string/live_cross_on|off` 与 `live_subscribe_*`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`eb27b93e…` / `846dc863…` / `96b2d880…`）|
+| 0054 补丁对 0053 快照 `git apply` | `_ok/patchgen8` 提交 `518ac89` 生成，19394 B、4 个 `diff --git`（修改 4：`LiveSubscribe.java`、`strings.xml`、电视端/手机端 `LiveActivity.java`）；在 0053 干净快照（`wf0053apply`）上 `git apply --check` / `git apply` 零 reject、无 `.rej`，工作流 0001…0054 结构校验 `check0054.sh` 输出「结构校验通过」；YAML 解析 3 jobs 通过 |
+| 0054 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：41 executed / 488 up-to-date，12m43s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `LiveSubscribe.isFresh(long)`、`LiveActivity.refreshSubscribeThenLoad()`、`failureListeners` 及对应 lambda（新代码已编入）；`resources.arsc` 两端均含 `string/live_subscribe_stale` 等 `live_subscribe_*`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`0d0f7697…` / `2fcd5ff9…` / `6bf77275…`）|
+| 0055 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，13m3s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,016,210 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `CustomRecyclerView.setMaxHeight(int)` 与 `getNewSpec`（新代码已编入）；resources 含 `live_cross_*` / `live_subscribe_*`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`57b60e06…` / `097ceb99…` / `940c0bb0…`）|
+| 0056 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，12m36s）；签名产物 `leanback` 31,189,593 B / `leanbackPy` 43,020,306 B / `mobile` 43,060,836 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `LiveSubscribe.isMetaGroup(Group)`、`LiveSubscribe.parse(String,String)`、`TIME_CHANNEL` 及对应 lambda（新代码已编入）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`e6624f31…` / `153eb972…` / `a7a7ff8e…`）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1447,7 +1454,48 @@ E/JarDiag: np lookup SignGate.boot -> null
 - **保留行为**：订阅缓存、下载失败保留上次列表、每次打开直播页后台刷新、地址留空清除、非播放态刷新仍定位到上次频道等 0051 行为不变。
 - **文档修复**：0052 的文档脚本曾把 `GITHUB-BUILD.md` 很长的「改造范围」行重复了一遍，本次一并还原为单行并在末尾追加 `0052 / 0053`。
 
-## 五十九、Android 4.4 上的已知边界
+## 五十九、0054：订阅源刷新出结果后再展示/起播——修复点击列表仍进广告频道（4 个文件，修改 4）
+
+现象：0053 之后用 `https://guovin.github.io/iptv-api/ipv4.txt` 订阅源，进入「直播(订阅)」后马上点击列表里的 CCTV-1 仍可能播到广告台/别的台；切到「直播1」再切回订阅源，点击 CCTV-1 才正常（若等后台刷新完成再点也正常）。
+
+- **原因**：0053 只做到「后台刷新完成后静默重建列表 + 绑定 `mChannel`」，但进入直播页时仍立刻用**磁盘缓存**（`/sdcard/tvbox/live_subscribe.txt`，上次打开时下载的内容）展示列表并自动起播，同时在后台下载新的 `ipv4.txt`。该源由 guovin/iptv-api 定时重新生成，IP:端口经常被回收改播别的台甚至广告流：在后台刷新完成前的几秒里点击列表，播的就是旧缓存里的旧地址（点 CCTV-1 即播到广告台）。0053 的 `refreshGroup()` 刷新完成后按设计**不重新起播**，所以即使列表随后换成新内容，播放器仍在播旧地址；切到别的源再切回会重新 `setLive → getLive → setGroup` 用已更新的分组起播，所以正常。另外新下载成功但 `syncAsync` 在同步进行中被再次调用时，原实现 `if (running && url.equals(runningUrl)) return;` 会直接丢掉新的回调，等待方永远等不到结果。
+- **先刷新再加载**：两端 `LiveActivity` 新增 `isSubscribe()` 与 `refreshSubscribeThenLoad()`：`checkLive()`（含配置加载成功回调）和 `setLive()` 只要目标是「直播(订阅)」，先 `showProgress()` 并调用 `LiveSubscribe.syncAsync(false, onUpdated, onFailed)`，等本次网络刷新结束再 `getLive()`：成功用刚下载并已替换的新分组展示列表、自动起播也是新线路；失败（超时/网络错误/内容为空）才回退旧缓存列表并 `Notify.show(R.string.live_subscribe_stale)`（新增字符串「订阅刷新失败，已使用上次缓存的列表」）。非订阅源仍保持原来的后台静默刷新（`checkSubscribe()`）。
+- **刚同步过不重复下载**：`LiveSubscribe` 新增 `lastSuccessAt` 与 `isFresh(long withinMs)`；保存订阅地址时 `syncAsync(true, () -> callback.setLive(...))` 成功后立即 `setLive(订阅)`，3 秒内直接 `getLive()`，不会刚成功又下载一遍；`clear()` 会清零 `lastSuccessAt`。
+- **等待方排队**：`LiveSubscribe.syncAsync` 改为维护 `successListeners` / `failureListeners` 两个队列（同步进行中重复调用只登记回调不再丢失），新增重载 `syncAsync(notify, onUpdated, onFailed)`；下载、解析、写缓存仍在 `App.execute` 后台线程，替换分组与回调统一在主线程的 `apply()` → `finish(success, notify, groups)` 中执行：成功时记录 `lastSuccessAt` 并依次回调成功队列，失败（空响应/无频道/地址过期/异常）回调失败队列，`running` 在 `finish()` 统一释放。
+- **播放中刷新后的兜底**：`refreshGroup()` 保存旧频道当前线路 `currentUrl`，绑定新频道后若 `!currentUrl.equals(bound.getCurrent())`（旧线路已不在新列表里），调用 `fetch()` 用新频道对象/新线路重新起播，避免继续播放旧地址；未变化则保持不打断。
+- **日志**：`LiveSubscribe: sync ok / sync skip stale url / sync skip stale apply / sync empty response / sync no channel / sync error`；刷新失败时界面提示「订阅刷新失败，已使用上次缓存的列表」。
+- **行为与兼容**：缓存仍在下载成功时写 `/sdcard/tvbox/live_subscribe.txt`，下载失败保留上次缓存；订阅地址留空仍清除；0051/0052/0053 的订阅自动刷新、跨源补线、静默重建列表逻辑保留。进入订阅源时列表出现前会多等一次下载（通常 1 秒左右，慢网取决于 OkHttp 超时）；源站不可达时回退旧缓存并提示。
+
+## 六十、0055：直播源选择弹窗底部「本地导入 / 订阅网址」按钮不可见修复（3 个文件，修改 3）
+
+现象：在部分直播接口下打开直播源选择弹窗，列表里只看到「直播(导入)」「直播(订阅)」等直播源，底部「本地导入」「订阅网络地址」两个按钮看不到，无法导入或改订阅地址。
+
+- **原因**：两个按钮一直在布局 `dialog_live.xml` 底部，问题是上面的直播源列表（`CustomRecyclerView`，带 `app:maxHeight`）没有把高度限制住。原 `CustomRecyclerView.getNewSpec()` 写成 `if (heightMeasureSpec > newHeight) heightMeasureSpec = newHeight;`——`MeasureSpec` 是「模式左移 30 位 + 尺寸」的打包 int，`AT_MOST`（`0x80000000`）打包后是负数，和负的 `newHeight` 直接比大小结果几乎恒为 false，`maxHeight` 形同虚设；直播源一多（或横屏、小屏）列表就按全部条目高度撑开，把底部按钮行挤出弹窗/屏幕。`LiveDialog` 里 `recycler` 位于垂直 `LinearLayout` 顶部、按钮行在其下方，所以被挤掉的恰好是最后两个按钮。
+- **修复测量逻辑**：`CustomRecyclerView` 新增 `public void setMaxHeight(int maxHeight)`（赋值后 `requestLayout()`）；`getNewSpec(int heightMeasureSpec)` 改为先取 `mode = MeasureSpec.getMode(...)`、`size = MeasureSpec.getSize(...)`，`mode == UNSPECIFIED || size > maxHeight` 时返回 `MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST)`，否则保持原 spec。这样 `maxHeight` 在 `AlertDialog` / `NestedScrollView` 等任意测量条件下都能生效。
+- **按屏幕兜底**：两端 `LiveDialog.setRecyclerView()` 在 `addItemDecoration` 之后调用
+  `int max = Math.min(ResUtil.dp2px(296), Math.max(ResUtil.dp2px(96), ResUtil.getScreenHeight() - ResUtil.dp2px(240)));`
+  `binding.recycler.setMaxHeight(max);`（手机端上限为 `dp2px(264)`，并补 `import com.fongmi.android.tv.utils.ResUtil;`）。上限不再写死：屏幕越高列表越长，横屏/小屏时至少给列表留 240dp 以外的空间，最小也有 96dp 可滚动，底部按钮行始终在弹窗内可见。
+- **兼容**：其它用到 `CustomRecyclerView` 的页面（`app:maxHeight` 写死 296dp / 264dp 的 XML 属性）行为不变；只有 `maxHeight > 0` 时才参与测量，`setMaxHeight()` 允许代码动态覆盖。两个底部按钮原有逻辑不变：「本地导入」走 `onImport` 选 txt/m3u/m3u8 文件，「订阅网络地址」走 `onImportUrl` 弹出 `LiveSubscribe` 地址输入框。
+
+## 六十一、0056：订阅源剔除「更新时间」元数据伪分组（1 个文件，修改 1）
+
+现象：使用 `https://guovin.github.io/iptv-api/ipv4.txt` 作为订阅源，即使 0054 已确保用最新下载的列表，仍觉得「只有这个订阅源有问题」：点击列表里的 CCTV-1 播到广告台；而从直播1等其它源切回订阅源时，「自动播放」的却是 cctv1。分析订阅内容发现：
+
+```
+🕘️更新时间,#genre#
+2026-10-12 11:25:50,http://74.91.26.218:82/live/cctv1hd.m3u8
+
+📺央视频道,#genre#
+CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
+...
+```
+
+- **原因**：聚合源在文件开头附带一个「🕘️更新时间」分组，里面不是频道，而是一行「生成时间,示例地址」。`LiveParser.txt` 把它当成普通分组/频道解析，`verify()` 又在最前面插入收藏分组，于是非隐藏分组顺序变成「收藏 / 更新时间 / 央视频道 / …」。`LiveConfig.find(items)` 在收藏记录不属于当前源（例如刚从直播1切过来）时返回默认 `{1, 0}`，恰好落到「更新时间」分组的唯一频道——一个名字是时间戳、地址却指向 cctv1 的假频道，所以切回订阅源时「播的是 cctv1」；而用户在列表里点 CCTV-1 时用的是 CCTV-1 自己的线路列表（该聚合源部分 IP 被回收后会返回广告流或别的台，属于源数据本身，播放器无法从画面判断），两者表现不一致，看起来就像订阅源「总有毛病」。
+- **修复**：`LiveSubscribe` 新增 `TIME_CHANNEL` 正则（匹配 `YYYY-MM-DD`、`YYYY-MM-DD HH:mm` / `HH:mm:ss`、`YYYY/MM/DD` 等时间戳频道名）与 `isMetaGroup(Group)`：分组名含「更新时间 / 更新時間 / updatetime」或等于 `update`，或者分组内**所有**频道名都是时间戳的，判为元数据伪分组；`parse(String url, String text)` 统一「构造临时 Live → `LiveParser.text` → 逐组剔除伪分组并记录 `skip meta group=...` 日志」，替换原来 `syncAsync` 里直接 `LiveParser.text(temp, text)`；`reload(Live)` 恢复磁盘缓存时也改为 `live.getGroups().addAll(parse(live.getUrl(), text).getGroups())`，保证下载与缓存两条路径一致。
+- **效果**：分组列表不再出现「🕘️更新时间」和名为 `2026-10-12 11:25:50` 的假频道；默认选中 `{1, 0}` 落到第一个真实分组（这里是「📺央视频道」）的第一个频道。空分组（如 `🎥咪咕直播`）仍由 `LiveViewModel.verify()` 照旧清理。
+- **说明（源数据本身）**：该聚合源是公开直播流聚合，`ipv4.txt` 定时重生成，IP:端口会被回收改播广告/别的台；若某条线路本身能播但内容是广告，应用无法识别（只有连接失败/超时才触发自动换源）。遇到时可按「换源」切到该频道的下一条线路，或临时用其它直播源。
+
+## 六十二、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1489,3 +1537,6 @@ E/JarDiag: np lookup SignGate.boot -> null
 38. **直播(订阅) 自动更新（0051）**：直播源弹窗点「订阅网络地址」填入 http/https 的 txt / m3u / m3u8 地址即可保存订阅，列表末尾新增「直播(订阅)」源；每次打开直播页都会在后台重新下载并更新该源列表，当前正在播放频道时不会打断播放。留空地址可取消订阅并清空缓存。订阅地址保存在 `live_subscribe_url`，内容缓存 `/sdcard/tvbox/live_subscribe.txt`；若列表未更新，先看日志 `LiveSubscribe: sync ok / sync empty response / sync no channel / sync error`（以及 `OkHttp: string failed`），订阅链接须直接返回文本、不能是需登录的网页；下载失败时会保留上一次成功缓存而不是清空。
 39. **直播换源跨源补线（0052）**：直播1 的某频道（如中央1台）自身线路全部换源失败后，会在后台扫描其他直播源（直播2…）的同名频道，把未尝试过的线路追加到当前频道换源列表末尾继续自动换源；当前直播源仍是直播1、频道列表与选中项不变，也不写回配置或缓存；附加线路使用其源频道自己的请求头/格式/DRM。同名匹配按归一化频道名（如「中央1台」「CCTV-1综合」→ `cctv1`），因此其他源里命名差异较大或没有同频道的不会命中；其他直播源需先下载解析（首次失败时可能多等几秒），若列表未出现跨源线路先看日志 `LiveCross: append ok / append none / load live error / append error`。长按直播控制条的「换源」按钮可开关该功能（`cross_source`，默认开）。
 40. **订阅源点击列表播错频道（0053 已修）**：进入「直播(订阅)」后后台会自动重新下载订阅地址并重建列表；正在播放时采用静默刷新，只替换分组/频道数据并把正在播放的频道按「分组名 + 频道名 + 当前线路 URL」绑定到新列表，不重新起播。若刷新完成前就点击旧列表，仍可能点到缓存里的旧线路；判断订阅是否已更新可看日志 `LiveSubscribe: sync ok url=... groups=...` / `sync skip stale apply`，或在直播页重新点一次该频道。订阅源内容变化后旧地址可能被复用为广告流，尽量保持缓存为最新一次成功下载的内容。
+41. **订阅源进入先刷新（0054）**：进入/切回「直播(订阅)」现在会先等一次网络刷新出结果（页面显示进度）再展示列表并起播，因此进入订阅源会比之前慢一次下载耗时；刷新失败时会提示「订阅刷新失败，已使用上次缓存的列表」并回退旧缓存，此时旧线路仍可能已失效/被改播别的台，建议检查网络后重新进入订阅源或切换到别的直播源再切回。若仍怀疑列表不是最新，可在直播页点「换源」或重进直播页触发刷新，日志看 `LiveSubscribe: sync ok ... groups=...` / `sync skip stale ...`。
+42. **直播源弹窗底部按钮（0055）**：直播源选择弹窗的列表高度现在同时受 `app:maxHeight` 与按屏幕高度计算的上限约束（`屏幕高度 - 240dp`），直播源很多、横屏或小屏时列表内部滚动，底部「本地导入」「订阅网址」按钮始终可见；旧版若仍看不到按钮，可先用遥控器/手指在列表区域上下滑动确认是否能滚到底，或升级到 0055 之后的版本。
+43. **订阅源「更新时间」伪分组（0056）**：`guovin/iptv-api` 等聚合源开头的「🕘️更新时间」分组（内含时间戳假频道）在同步与缓存恢复时都会被剔除，不会再出现在列表里，也不会再成为默认选中的频道；如果以后遇到类似的元数据分组（名字含「更新时间/updatetime」或整组频道名都是日期时间），也会被一并过滤。订阅源本身线路质量（部分 IP 被回收后播广告/别的台）仍需在源站侧解决，应用只能在线路连接失败时自动换源，不能识别「能播但内容不对」的流。

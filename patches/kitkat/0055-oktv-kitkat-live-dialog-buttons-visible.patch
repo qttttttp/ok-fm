@@ -1,0 +1,78 @@
+From 03407768fc16ea3dc6b63fb4a2ebda837aa4e4c0 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 17:39:14 +0800
+Subject: [PATCH] kitkat patch 0055: fix CustomRecyclerView maxHeight
+ measurement and cap live source dialog list height so import/subscribe URL
+ buttons stay visible
+
+---
+ .../fongmi/android/tv/ui/dialog/LiveDialog.java    |  3 +++
+ .../android/tv/ui/custom/CustomRecyclerView.java   | 14 ++++++++++++--
+ .../fongmi/android/tv/ui/dialog/LiveDialog.java    |  4 ++++
+ 3 files changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index fae1af9..233371e 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -117,6 +117,9 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         binding.recycler.setHasFixedSize(true);
+         binding.recycler.setItemAnimator(null);
+         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
++        // 0055: 按屏幕高度限制列表高度，避免直播源很多时把底部「本地导入 / 订阅网络地址」按钮挤出弹窗
++        int max = Math.min(ResUtil.dp2px(296), Math.max(ResUtil.dp2px(96), ResUtil.getScreenHeight() - ResUtil.dp2px(240)));
++        binding.recycler.setMaxHeight(max);
+         binding.recycler.post(() -> binding.recycler.scrollToPosition(LiveConfig.getHomeIndex()));
+     }
+ 
+diff --git a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java
+index 5cee965..e205455 100644
+--- a/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java
++++ b/app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java
+@@ -44,9 +44,19 @@ public class CustomRecyclerView extends RecyclerView {
+         if (holder != null) holder.itemView.requestFocus();
+     }
+ 
++    // 0055: 允许代码按屏幕可用高度动态调整列表最大高度，保证弹窗底部按钮始终可见
++    public void setMaxHeight(int maxHeight) {
++        this.maxHeight = maxHeight;
++        requestLayout();
++    }
++
+     private int getNewSpec(int heightMeasureSpec) {
+-        int newHeight = MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST);
+-        if (heightMeasureSpec > newHeight) heightMeasureSpec = newHeight;
++        // 0055: 原实现直接比较两个 MeasureSpec 原始 int（AT_MOST 高位为符号位，比较恒为 false），
++        // 导致 maxHeight 在 AlertDialog/NestedScrollView 里经常不生效、长列表把底部按钮挤出屏幕
++        int mode = MeasureSpec.getMode(heightMeasureSpec);
++        int size = MeasureSpec.getSize(heightMeasureSpec);
++        int limit = MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST);
++        if (mode == MeasureSpec.UNSPECIFIED || size > maxHeight) return limit;
+         return heightMeasureSpec;
+     }
+ 
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 0c99452..3ccf83b 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -22,6 +22,7 @@ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+@@ -136,6 +137,9 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         binding.recycler.setItemAnimator(null);
+         binding.recycler.setHasFixedSize(true);
+         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
++        // 0055: 按屏幕高度限制列表高度，避免直播源很多/横屏时把底部「本地导入 / 订阅网络地址」按钮挤出弹窗
++        int max = Math.min(ResUtil.dp2px(264), Math.max(ResUtil.dp2px(96), ResUtil.getScreenHeight() - ResUtil.dp2px(240)));
++        binding.recycler.setMaxHeight(max);
+         binding.recycler.post(() -> binding.recycler.scrollToPosition(LiveConfig.getHomeIndex()));
+     }
+ 
+-- 
+2.55.0.windows.3
+

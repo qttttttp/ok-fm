@@ -1,0 +1,424 @@
+From 518ac8989c2d035c73b6dbeba03a875537a883a0 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 17:12:29 +0800
+Subject: [PATCH] kitkat patch 0054: refresh subscription list before
+ showing/playing it; fall back to cache on failure
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  51 ++++++-
+ .../android/tv/api/config/LiveSubscribe.java  | 130 ++++++++++++------
+ app/src/main/res/values/strings.xml           |   1 +
+ .../android/tv/ui/activity/LiveActivity.java  |  51 ++++++-
+ 4 files changed, 186 insertions(+), 47 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index a847864..a931ef7 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -104,6 +104,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     private int count;
+     private boolean crossing;
+     private boolean silentRefresh;
++    private boolean subscribeLoading;
+ 
+     public static void start(Context context) {
+         if (!LiveConfig.isEmpty()) context.startActivity(new Intent(context, LiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("empty", false));
+@@ -272,12 +273,47 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     private void checkLive() {
+         if (isEmpty()) {
+             LiveConfig.get().init().load(getCallback());
++        } else if (isSubscribe()) {
++            refreshSubscribeThenLoad();
+         } else {
+             checkSubscribe();
+             getLive();
+         }
+     }
+ 
++    private boolean isSubscribe() {
++        return LiveSubscribe.NAME.equals(getHome().getName());
++    }
++
++    /**
++     * 0054: 进入/切回「直播(订阅)」时先等本次网络刷新出结果再展示列表并起播：
++     * 成功用刚下载的新列表（点击哪个台就是新列表里的那个台）；下载失败才回退旧缓存并提示。
++     * 旧缓存的线路可能已被源站回收成别的台/广告，不能拿它直接起播。
++     */
++    private void refreshSubscribeThenLoad() {
++        if (!isSubscribe()) {
++            getLive();
++            return;
++        }
++        if (LiveSubscribe.isFresh(3000)) {
++            getLive();
++            return;
++        }
++        if (subscribeLoading) return;
++        subscribeLoading = true;
++        showProgress();
++        LiveSubscribe.syncAsync(false, () -> {
++            subscribeLoading = false;
++            if (isSubscribe() && !isFinishing()) getLive();
++        }, () -> {
++            subscribeLoading = false;
++            if (isSubscribe() && !isFinishing()) {
++                Notify.show(R.string.live_subscribe_stale);
++                getLive();
++            }
++        });
++    }
++
+     /** 0051: 每次打开直播页后台自动更新「直播(订阅)」列表 */
+     private void checkSubscribe() {
+         LiveSubscribe.syncAsync(false, this::onSubscribeUpdated);
+@@ -295,8 +331,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         return new Callback() {
+             @Override
+             public void success() {
+-                checkSubscribe();
+-                getLive();
++                if (isSubscribe()) refreshSubscribeThenLoad();
++                else {
++                    checkSubscribe();
++                    getLive();
++                }
+             }
+ 
+             @Override
+@@ -350,6 +389,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+             bound = channels.get(0);
+             position = 0;
+         }
++        boolean changed = bound != null && mChannel != null && !currentUrl.equals(bound.getCurrent());
+         if (bound != null) {
+             bound.group(group);
+             group.setPosition(position);
+@@ -363,6 +403,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         if (groupIndex >= 0) mBinding.group.setSelectedPosition(groupIndex);
+         mBinding.channel.setSelectedPosition(group.getPosition());
+         setInfo();
++        // 0054: 新列表里该频道当前线路已变化（旧缓存线路失效/易主）→ 用新线路重新起播，避免继续播旧地址
++        if (changed) fetch();
+     }
+ 
+     private void setWidth(Live live) {
+@@ -817,7 +859,10 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mPlayers.stop();
+         resetAdapter();
+         hideControl();
+-        getLive();
++        subscribeLoading = false;
++        // 0054: 切到订阅源同样先刷新再加载，避免直接拿内存里的旧缓存列表
++        if (LiveSubscribe.NAME.equals(item.getName())) refreshSubscribeThenLoad();
++        else getLive();
+     }
+ 
+     @Override
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+index a0a9e9f..2676579 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+@@ -14,6 +14,8 @@ import com.github.catvod.utils.LogFile;
+ import com.github.catvod.utils.Path;
+ 
+ import java.io.File;
++import java.util.ArrayList;
++import java.util.List;
+ 
+ /**
+  * 0051: 直播接口末尾在「直播(导入)」之后追加「直播(订阅)」源。
+@@ -28,6 +30,10 @@ public class LiveSubscribe {
+     private static final Object LOCK = new Object();
+     private static boolean running;
+     private static String runningUrl;
++    // 0054: 本次同步的等待方（可能在同步进行中被追加，统一在主线程回调）
++    private static final List<Runnable> successListeners = new ArrayList<>();
++    private static final List<Runnable> failureListeners = new ArrayList<>();
++    private static volatile long lastSuccessAt;
+ 
+     public static File getFile() {
+         return Path.root("tvbox", "live_subscribe.txt");
+@@ -42,6 +48,12 @@ public class LiveSubscribe {
+         LogFile.i(TAG, "setUrl url=" + getUrl());
+     }
+ 
++    /** 0054: 最近一次成功刷新距今是否在指定毫秒内（刚同步完时切回订阅源无需重复下载） */
++    public static boolean isFresh(long withinMs) {
++        long at = lastSuccessAt;
++        return at > 0 && System.currentTimeMillis() - at <= withinMs;
++    }
++
+     /** 把「直播(订阅)」追加到直播源列表末尾（在「直播(导入)」之后）；已存在则原地更新路径 */
+     public static Live append(LiveConfig config) {
+         String url = "file:/" + getFile().getAbsolutePath();
+@@ -77,6 +89,7 @@ public class LiveSubscribe {
+     /** 取消订阅：清空地址、缓存与内存分组 */
+     public static void clear() {
+         setUrl("");
++        lastSuccessAt = 0;
+         File file = getFile();
+         if (file.exists()) Path.clear(file);
+         for (Live live : LiveConfig.get().getLives()) if (NAME.equals(live.getName())) live.getGroups().clear();
+@@ -85,9 +98,22 @@ public class LiveSubscribe {
+ 
+     /** 后台下载订阅地址并更新「直播(订阅)」列表；notify=true 时提示解析分组数 */
+     public static void syncAsync(boolean notify, Runnable onUpdated) {
++        syncAsync(notify, onUpdated, null);
++    }
++
++    /**
++     * 0054: 同步进行中再次调用不会丢掉新的等待方：onUpdated/onFailed 排入队列，本次同步结束时在主线程统一回调
++     * （onUpdated 在分组替换完成后回调；onFailed 在下载失败/内容无效/地址过期时回调）。
++     */
++    public static void syncAsync(boolean notify, Runnable onUpdated, Runnable onFailed) {
+         final String url = getUrl();
+-        if (TextUtils.isEmpty(url) || !url.startsWith("http")) return;
++        if (TextUtils.isEmpty(url) || !url.startsWith("http")) {
++            if (onFailed != null) App.post(onFailed);
++            return;
++        }
+         synchronized (LOCK) {
++            if (onUpdated != null) successListeners.add(onUpdated);
++            if (onFailed != null) failureListeners.add(onFailed);
+             if (running && url.equals(runningUrl)) return;
+             running = true;
+             runningUrl = url;
+@@ -98,57 +124,79 @@ public class LiveSubscribe {
+                 String text = OkHttp.string(url);
+                 if (TextUtils.isEmpty(text)) {
+                     LogFile.e(TAG, "sync empty response url=" + url);
+-                    if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
+-                    return;
+-                }
+-                if (text.startsWith("\uFEFF")) text = text.substring(1).trim();
+-                Live temp = new Live(NAME, url);
+-                LiveParser.text(temp, text);
+-                if (temp.getGroups().isEmpty()) {
+-                    LogFile.e(TAG, "sync no channel url=" + url + " len=" + text.length());
+-                    if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
+-                    return;
+-                }
+-                // 订阅地址在下载期间被修改或取消时丢弃本次旧结果，避免覆盖新订阅
+-                if (!url.equals(getUrl())) {
+-                    LogFile.i(TAG, "sync skip stale url=" + url);
+-                    return;
+-                }
+-                Path.write(getFile(), text.getBytes("UTF-8"));
+-                final int groups = temp.getGroups().size();
+-                final int length = text.length();
+-                // 0053: 下载/解析在后台完成，替换「直播(订阅)」分组与回调通知统一放到主线程，
+-                // 避免后台直接 clear/重建 live.groups 导致页面列表与真实分组不一致（点击列表播错台）
+-                handedOff = true;
+-                App.post(() -> {
+-                    try {
+-                        if (!url.equals(getUrl())) {
+-                            LogFile.i(TAG, "sync skip stale apply url=" + url);
+-                            return;
+-                        }
+-                        Live live = append(LiveConfig.get());
+-                        live.getGroups().clear();
+-                        live.getGroups().addAll(temp.getGroups());
+-                        LogFile.i(TAG, "sync ok url=" + url + " groups=" + groups + " len=" + length);
+-                        if (notify) Notify.show(ResUtil.getString(R.string.live_subscribe_ok, groups));
+-                        if (onUpdated != null) onUpdated.run();
+-                    } finally {
+-                        finish();
++                } else {
++                    if (text.startsWith("\uFEFF")) text = text.substring(1).trim();
++                    Live temp = new Live(NAME, url);
++                    LiveParser.text(temp, text);
++                    if (temp.getGroups().isEmpty()) {
++                        LogFile.e(TAG, "sync no channel url=" + url + " len=" + text.length());
++                    } else if (!url.equals(getUrl())) {
++                        // 订阅地址在下载期间被修改或取消时丢弃本次旧结果，避免覆盖新订阅
++                        LogFile.i(TAG, "sync skip stale url=" + url);
++                    } else {
++                        Path.write(getFile(), text.getBytes("UTF-8"));
++                        final int groups = temp.getGroups().size();
++                        final int length = text.length();
++                        // 0053: 下载/解析在后台完成，替换「直播(订阅)」分组与回调通知统一放到主线程，
++                        // 避免后台直接 clear/重建 live.groups 导致页面列表与真实分组不一致（点击列表播错台）
++                        handedOff = true;
++                        App.post(() -> apply(url, temp, groups, length, notify));
+                     }
+-                });
++                }
+             } catch (Throwable e) {
+                 LogFile.e(TAG, "sync error url=" + url, e);
+-                if (notify) App.post(() -> Notify.show(R.string.live_import_failed));
+             } finally {
+-                if (!handedOff) finish();
++                if (!handedOff) App.post(() -> finish(false, notify, 0));
+             }
+         });
+     }
+ 
+-    private static void finish() {
++    private static void apply(String url, Live temp, int groups, int length, boolean notify) {
++        boolean ok = false;
++        try {
++            if (!url.equals(getUrl())) {
++                LogFile.i(TAG, "sync skip stale apply url=" + url);
++                return;
++            }
++            Live live = append(LiveConfig.get());
++            live.getGroups().clear();
++            live.getGroups().addAll(temp.getGroups());
++            LogFile.i(TAG, "sync ok url=" + url + " groups=" + groups + " len=" + length);
++            ok = true;
++        } finally {
++            finish(ok, notify, groups);
++        }
++    }
++
++    /** 0054: 结束本次同步并在主线程通知所有等待方（成功/失败二选一） */
++    private static void finish(boolean success, boolean notify, int groups) {
++        List<Runnable> ok;
++        List<Runnable> failed;
+         synchronized (LOCK) {
+             running = false;
+             runningUrl = null;
++            ok = new ArrayList<>(successListeners);
++            failed = new ArrayList<>(failureListeners);
++            successListeners.clear();
++            failureListeners.clear();
++        }
++        if (success) {
++            lastSuccessAt = System.currentTimeMillis();
++            if (notify) Notify.show(ResUtil.getString(R.string.live_subscribe_ok, groups));
++            for (Runnable callback : ok) {
++                try {
++                    callback.run();
++                } catch (Throwable ignored) {
++                }
++            }
++        } else {
++            if (notify) Notify.show(R.string.live_import_failed);
++            for (Runnable callback : failed) {
++                try {
++                    callback.run();
++                } catch (Throwable ignored) {
++                }
++            }
+         }
+     }
+ }
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 224f7a6..ad35c66 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -456,6 +456,7 @@
+     <string name="live_subscribe_cleared">已取消直播(订阅)</string>
+     <string name="live_subscribe_invalid">订阅地址须以 http:// 或 https:// 开头</string>
+     <string name="live_subscribe_ok">已更新「直播(订阅)」，共 %d 个分组</string>
++    <string name="live_subscribe_stale">订阅刷新失败，已使用上次缓存的列表</string>
+     <string name="live_cross_on">跨源换源：开（换源失败后从其他直播源补入同一频道的线路）</string>
+     <string name="live_cross_off">跨源换源：关</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 9a27cbd..319b8fa 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -116,6 +116,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     private int passCount;
+     private boolean crossing;
+     private boolean silentRefresh;
++    private boolean subscribeLoading;
+     private PiP mPiP;
+ 
+     public static void start(Context context) {
+@@ -292,12 +293,47 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     private void checkLive() {
+         if (isEmpty()) {
+             LiveConfig.get().init().load(getCallback());
++        } else if (isSubscribe()) {
++            refreshSubscribeThenLoad();
+         } else {
+             checkSubscribe();
+             getLive();
+         }
+     }
+ 
++    private boolean isSubscribe() {
++        return LiveSubscribe.NAME.equals(getHome().getName());
++    }
++
++    /**
++     * 0054: 进入/切回「直播(订阅)」时先等本次网络刷新出结果再展示列表并起播：
++     * 成功用刚下载的新列表（点击哪个台就是新列表里的那个台）；下载失败才回退旧缓存并提示。
++     * 旧缓存的线路可能已被源站回收成别的台/广告，不能拿它直接起播。
++     */
++    private void refreshSubscribeThenLoad() {
++        if (!isSubscribe()) {
++            getLive();
++            return;
++        }
++        if (LiveSubscribe.isFresh(3000)) {
++            getLive();
++            return;
++        }
++        if (subscribeLoading) return;
++        subscribeLoading = true;
++        showProgress();
++        LiveSubscribe.syncAsync(false, () -> {
++            subscribeLoading = false;
++            if (isSubscribe() && !isFinishing()) getLive();
++        }, () -> {
++            subscribeLoading = false;
++            if (isSubscribe() && !isFinishing()) {
++                Notify.show(R.string.live_subscribe_stale);
++                getLive();
++            }
++        });
++    }
++
+     /** 0051: 每次打开直播页后台自动更新「直播(订阅)」列表 */
+     private void checkSubscribe() {
+         LiveSubscribe.syncAsync(false, this::onSubscribeUpdated);
+@@ -315,8 +351,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         return new Callback() {
+             @Override
+             public void success() {
+-                checkSubscribe();
+-                getLive();
++                if (isSubscribe()) refreshSubscribeThenLoad();
++                else {
++                    checkSubscribe();
++                    getLive();
++                }
+             }
+ 
+             @Override
+@@ -370,6 +409,7 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+             bound = channels.get(0);
+             position = 0;
+         }
++        boolean changed = bound != null && mChannel != null && !currentUrl.equals(bound.getCurrent());
+         if (bound != null) {
+             bound.group(group);
+             group.setPosition(position);
+@@ -384,6 +424,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mBinding.group.scrollToPosition(mGroupAdapter.getPosition());
+         mBinding.channel.scrollToPosition(group.getPosition());
+         setInfo();
++        // 0054: 新列表里该频道当前线路已变化（旧缓存线路失效/易主）→ 用新线路重新起播，避免继续播旧地址
++        if (changed) fetch();
+     }
+ 
+     private void setWidth(Live live) {
+@@ -864,7 +906,10 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         mPlayers.stop();
+         resetAdapter();
+         hideControl();
+-        getLive();
++        subscribeLoading = false;
++        // 0054: 切到订阅源同样先刷新再加载，避免直接拿内存里的旧缓存列表
++        if (LiveSubscribe.NAME.equals(item.getName())) refreshSubscribeThenLoad();
++        else getLive();
+     }
+ 
+     @Override
+-- 
+2.55.0.windows.3
+

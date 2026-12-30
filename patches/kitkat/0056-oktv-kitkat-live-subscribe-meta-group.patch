@@ -1,0 +1,92 @@
+From 6c0947f871f177cd31e191a0ee07b8b933e42477 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 17:45:06 +0800
+Subject: [PATCH] kitkat patch 0056: strip metadata pseudo groups (update-time)
+ from subscribed live playlist
+
+---
+ .../android/tv/api/config/LiveSubscribe.java  | 39 +++++++++++++++++--
+ 1 file changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+index 2676579..cc93b36 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveSubscribe.java
+@@ -6,6 +6,8 @@ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.LiveParser;
++import com.fongmi.android.tv.bean.Channel;
++import com.fongmi.android.tv.bean.Group;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+@@ -15,7 +17,10 @@ import com.github.catvod.utils.Path;
+ 
+ import java.io.File;
+ import java.util.ArrayList;
++import java.util.Iterator;
+ import java.util.List;
++import java.util.Locale;
++import java.util.regex.Pattern;
+ 
+ /**
+  * 0051: 直播接口末尾在「直播(导入)」之后追加「直播(订阅)」源。
+@@ -74,6 +79,35 @@ public class LiveSubscribe {
+         return live;
+     }
+ 
++    // 0056: guovin/iptv-api 等聚合源会在开头附带「🕘️更新时间」伪分组（组里只有一行 "2026-10-12 11:25:50,http://...cctv1hd.m3u8"），
++    // 它不是电视频道，却会被排到第一个分组，导致默认选中/切回订阅源时落到这个假频道上（播的是 cctv1），列表里也多出一个无意义分组
++    private static final Pattern TIME_CHANNEL = Pattern.compile("^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}([ T]\\d{1,2}:\\d{2}(:\\d{2})?)?$");
++
++    private static boolean isMetaGroup(Group group) {
++        String name = group.getName().trim();
++        String lower = name.toLowerCase(Locale.ROOT).replace(" ", "");
++        if (name.contains("更新时间") || name.contains("更新時間") || lower.contains("updatetime") || lower.equals("update")) return true;
++        List<Channel> channels = group.getChannel();
++        if (channels.isEmpty()) return false;
++        for (Channel channel : channels) if (!TIME_CHANNEL.matcher(channel.getName().trim()).matches()) return false;
++        return true;
++    }
++
++    /** 0056: 解析订阅文本并剔除源里的「更新时间」等元数据伪分组 */
++    private static Live parse(String url, String text) {
++        Live temp = new Live(NAME, url);
++        LiveParser.text(temp, text);
++        Iterator<Group> iterator = temp.getGroups().iterator();
++        while (iterator.hasNext()) {
++            Group group = iterator.next();
++            if (isMetaGroup(group)) {
++                iterator.remove();
++                LogFile.i(TAG, "skip meta group=" + group.getName() + " channels=" + group.getChannel().size());
++            }
++        }
++        return temp;
++    }
++
+     /** 从本地缓存恢复订阅分组 */
+     public static void reload(Live live) {
+         if (live == null) return;
+@@ -82,7 +116,7 @@ public class LiveSubscribe {
+         if (!file.exists() || file.length() == 0) return;
+         String text = Path.read(file);
+         if (text.isEmpty()) return;
+-        LiveParser.text(live, text);
++        live.getGroups().addAll(parse(live.getUrl(), text).getGroups());
+         LogFile.i(TAG, "reload groups=" + live.getGroups().size() + " len=" + text.length());
+     }
+ 
+@@ -126,8 +160,7 @@ public class LiveSubscribe {
+                     LogFile.e(TAG, "sync empty response url=" + url);
+                 } else {
+                     if (text.startsWith("\uFEFF")) text = text.substring(1).trim();
+-                    Live temp = new Live(NAME, url);
+-                    LiveParser.text(temp, text);
++                    Live temp = parse(url, text);
+                     if (temp.getGroups().isEmpty()) {
+                         LogFile.e(TAG, "sync no channel url=" + url + " len=" + text.length());
+                     } else if (!url.equals(getUrl())) {
+-- 
+2.55.0.windows.3
+

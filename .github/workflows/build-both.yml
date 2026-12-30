@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 46 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 48 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -126,6 +126,12 @@ name: Build OK影视 Android 4.4 (KitKat)
 #      改用 XmlPullParser 流式直填 Tv 对象（只取 channel 与 programme 的 title/start/stop 等）；解析完同时写
 #      一份紧凑二进制索引（.idx），当天缓存命中直接读索引，不再重解析 XML；时间解析/格式化用的
 #      SimpleDateFormat 改线程内复用。
+# 0048: 新增两个外部可直接打开的固定源点播页（听歌 / 短剧），复用点播同一个接口与 UI，
+#      仅在「设置 → 自定义」里从接口 sites 中分别指定固定源；外部按 com.fongmi.android.tv.music /
+#      com.fongmi.android.tv.drama（或 ${applicationId}.music/.drama）启动即可直达对应页面。
+# 0049: 直播接口末尾追加「直播(导入)」源，作为原有直播1/直播2 等源的补充；
+#      在直播源弹窗里点「导入 txt / m3u8」选本地文件，内容存 /sdcard/tvbox/live_import.txt，
+#      LiveParser 按内容自动识别 m3u8 或 txt 格式并解析为频道分组，可像普通直播源一样选中播放。
 # 构建成功后自动发布 APK（无需手动打标签）。
 #
 # 上游: okcaptain/TV @ 2362d6845f4b91b7846b5cd77f947cd5884e0894
@@ -168,6 +174,8 @@ name: Build OK影视 Android 4.4 (KitKat)
 #           + 4.4 EXO 1080p 直播卡顿调优与 EPG 设置/后台加载修复（0045）。
 #           + 4.4 电视端广播文本注入当前输入框（整段替换）（0046）。
 #           + 4.4 EPG 解析提速（XMLTV 流式解析 + 解析索引缓存 + 时间格式复用）（0047）。
+#           + 两个外部可直接打开的固定源点播页（听歌 / 短剧）（0048）。
+#           + 直播接口末尾新增「直播(导入)」本地 txt/m3u8 文件源（0049）。
 #
 # 发布规则（构建成功后 release job 自动执行）：
 #   1) push main：自动发布/覆盖更新滚动版本 v2.5.8-kitkat-latest（附件每次覆盖为最新构建）
@@ -606,6 +614,39 @@ jobs:
           grep -q 'ThreadLocal<Map<String, SimpleDateFormat>>' app/src/main/java/com/fongmi/android/tv/api/EpgParser.java || { echo "!! 0047 缺少 SimpleDateFormat 线程内复用"; exit 1; }
           grep -q 'public void addChannel' app/src/main/java/com/fongmi/android/tv/bean/Tv.java || { echo "!! 0047 Tv 缺少流式解析填充入口"; exit 1; }
           grep -q 'public void addProgramme' app/src/main/java/com/fongmi/android/tv/bean/Tv.java || { echo "!! 0047 Tv 缺少节目填充入口"; exit 1; }
+          # 0048: 外部可直接打开的两个固定源点播页（听歌 / 短剧），复用点播接口
+          grep -q 'class PortalSite' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少 PortalSite"; exit 1; }
+          grep -q 'setHomeTemp' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 未临时切换固定源"; exit 1; }
+          grep -q 'portal_music_site' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少听歌源配置项"; exit 1; }
+          grep -q 'portal_drama_site' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少短剧源配置项"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'com.fongmi.android.tv.music' app/src/$f/AndroidManifest.xml || { echo "!! 0048 $f 清单缺少听歌页 action"; exit 1; }
+              grep -q 'com.fongmi.android.tv.drama' app/src/$f/AndroidManifest.xml || { echo "!! 0048 $f 清单缺少短剧页 action"; exit 1; }
+              grep -q '.ui.activity.MusicActivity' app/src/$f/AndroidManifest.xml || { echo "!! 0048 $f 清单缺少 MusicActivity"; exit 1; }
+              grep -q '.ui.activity.ShortDramaActivity' app/src/$f/AndroidManifest.xml || { echo "!! 0048 $f 清单缺少 ShortDramaActivity"; exit 1; }
+              test -f app/src/$f/java/com/fongmi/android/tv/ui/activity/MusicActivity.java || { echo "!! 0048 $f 缺少 MusicActivity.java"; exit 1; }
+              test -f app/src/$f/java/com/fongmi/android/tv/ui/activity/ShortDramaActivity.java || { echo "!! 0048 $f 缺少 ShortDramaActivity.java"; exit 1; }
+              grep -q 'onConfigLoaded' app/src/$f/java/com/fongmi/android/tv/ui/activity/HomeActivity.java app/src/$f/java/com/fongmi/android/tv/ui/activity/MainActivity.java 2>/dev/null || { echo "!! 0048 $f 缺少配置加载钩子"; exit 1; }
+          done
+          grep -q 'setting_music_site' app/src/main/res/values/strings.xml || { echo "!! 0048 缺少听歌页源字符串"; exit 1; }
+          grep -q 'setting_drama_site' app/src/main/res/values/strings.xml || { echo "!! 0048 缺少短剧页源字符串"; exit 1; }
+          grep -q 'musicSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0048 电视端设置缺少听歌页源"; exit 1; }
+          grep -q 'dramaSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0048 电视端设置缺少短剧页源"; exit 1; }
+          grep -q 'musicSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0048 手机端设置缺少听歌页源"; exit 1; }
+          grep -q 'dramaSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0048 手机端设置缺少短剧页源"; exit 1; }
+          # 0049: 直播接口末尾追加「直播(导入)」源，支持导入本地 txt / m3u8
+          grep -q 'class LiveImport' app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java || { echo "!! 0049 缺少 LiveImport"; exit 1; }
+          grep -q '直播(导入)' app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java || { echo "!! 0049 缺少直播(导入)源名称"; exit 1; }
+          grep -q 'LiveImport.append' app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java || { echo "!! 0049 LiveConfig 未追加导入源"; exit 1; }
+          grep -q 'public void setUrl' app/src/main/java/com/fongmi/android/tv/bean/Live.java || { echo "!! 0049 Live 缺少 setUrl"; exit 1; }
+          grep -q 'public static FileChooser from(Activity' app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java || { echo "!! 0049 FileChooser 缺少 Activity 宿主"; exit 1; }
+          grep -q 'live_import_button' app/src/main/res/values/strings.xml || { echo "!! 0049 缺少导入按钮字符串"; exit 1; }
+          grep -q 'live_import_ok' app/src/main/res/values/strings.xml || { echo "!! 0049 缺少导入成功提示字符串"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'importBtn' app/src/$f/res/layout/dialog_live.xml || { echo "!! 0049 $f 直播源弹窗缺少导入按钮"; exit 1; }
+              grep -q 'LiveImport.importText' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0049 $f LiveDialog 未接入导入"; exit 1; }
+              grep -q 'onActivityResult' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0049 $f LiveDialog 缺少结果回调"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1029,7 +1070,9 @@ jobs:
           - 0045：电视端 EXO 1080p 直播卡顿（IJK 不卡）与 EPG 设置无效修复——直播模式不再强制最高码率（原 `setForceHighestSupportedBitrate(true)` 把多码率 HLS 锁在最高档、忽略带宽估计，4.4 上纯 Java TLS 吞吐不足就持续缓冲），直播缓冲改为 25s/60s、起播 2s、重缓冲恢复 4s（原 8s），`LiveConfiguration`（min 5s / max 60s）兜底直播偏移，媒体数据源超时改为连接 15s / 读 60s（原 30s 读超时在慢分片上易触发重试），新增 `ExoDiag` 限频日志记录视频格式/解码器/丢帧/带宽估计/加载耗时，两端 `LiveActivity` 标记直播模式；EPG：用户在设置里显式填写的 EPG 地址优先于直播源自带 `url-tvg`（原被完全忽略/过滤），XMLTV 下载/解析从会被 `onCleared()` `shutdownNow` 中断的 ViewModel 线程池移到进程级单线程（`epg-loader`，重复请求去重合并回调、当天已绑定直接跳过），`DOWNLOAD_DELAY` 3s→0，全链路写 `oktv-debug.log`（`EpgParser: start/download done/parsed/start done bound=`、`Setting: putEpg`、`ExoDiag: video fmt/decoder/dropped/bandwidth`）
           - 0046：电视端外部文本注入——新增 `TextInputReceiver`（`exported`，action `com.fongmi.android.tv.text` / `<applicationId>.text`），其它应用、遥控器语音助手、扫码枪等通过 `am broadcast`/`sendBroadcast` 把文本送进来，直接写入当前正在输入的输入框并**整段替换**（`setText` 一次替换、光标置尾，不弹窗/不切页/不模拟按键，避免触发输入法组合输入）；目标输入框通过 `TextInput` 按「前台窗口 → 持有焦点 → 窗口内唯一输入框」定位，弹窗（EPG、UA、代理、接口、字幕服务、直播密码）里的输入框同样适用；当前没有输入框聚焦时先暂存 5 分钟，等输入框出现后自动填入；单行输入框会把换行折成空格，单次注入上限 8 KB。示例：`adb shell am broadcast -a com.ok.text --es text "庆余年" -p com.ok`
           - 0047：EPG 解析提速——XMLTV 解析从 `simple-xml` `Persister` 反射映射改为 `XmlPullParser`（KXmlParser）流式遍历，只取 `channel`（id / icon src / display-name）与 `programme`（start / stop / channel / title），`desc`/`category` 等其余元素直接跳过；解析结果与旧映射逐条一致（离线对比 7MB 样本：137 个 channel 定义、124 个唯一频道、38327 条节目，字段全等）；解析完 `cacheXml` 顺带把结果写成紧凑二进制索引 `xxx.xml.idx`，当天 app 重启后再打开 `cache hit` 直接读索引（`source=index`）跳过 7MB XML 重解析，索引缺失/损坏/比 xml 旧时回退解析 XML（`source=xml`）并补写；`formatTime`/`parseTime` 的 `SimpleDateFormat` 改线程内复用（原每条节目 new 4 个，38327 条 = 15 万个）；新增日志 `parsed ... elapsed`、`cache parsed ... source=index|xml`、`index written`/`index read failed`/`index write failed`
-          - 本仓库 `patches/kitkat/0001…0047` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0048：新增两个外部可直接打开的固定源点播页（电视端 + 手机端各一份）：`MusicActivity`（听歌页）与 `ShortDramaActivity`（短剧页），均继承各自端的点播首页（leanback `HomeActivity` / mobile `MainActivity`），复用点播同一个接口（`VodConfig`）与完整点播 UI（推荐、分类、筛选、详情、播放），不额外配置接口地址；在「设置 → 自定义」新增「听歌页源」「短剧页源」两个选项，从点播接口 `sites` 列表里分别选择固定源并保存到本地 `Prefers`（`portal_music_site` / `portal_drama_site`）；页面打开且接口配置加载完成后，`PortalSite.apply` 用 `VodConfig.get().setHomeTemp(site)` 内存级临时切换首页站点（不写回接口配置，退出页面时 `HomeActivity`/`MainActivity` 的 `onDestroy` 会清空配置自动恢复默认首页），随后照常加载该源首页；页面内禁止切换站点以免误改默认首页；外部按 `com.fongmi.android.tv.music` / `com.fongmi.android.tv.drama`（或 `${applicationId}.music` / `.drama`）启动即可直达，与 0046 的 `com.fongmi.android.tv.text` 命名风格一致；未设置或所选源不在当前接口时回退默认首页并记日志 `PortalSite: apply miss`
+          - 0049：直播接口末尾新增「直播(导入)」源，作为原有「直播1 / 直播2」等源的补充（电视端 + 手机端）：`LiveConfig` 解析完接口 `lives`（JSON 或纯文本）后由 `LiveImport.append` 在列表末尾追加或原地更新同名 Live，路径指向 `/sdcard/tvbox/live_import.txt`，`LiveParser` 按文件内容自动识别 m3u8（`#EXTM3U` / `#EXTINF`）或 txt（`#genre#`）格式；直播源选择弹窗 `LiveDialog` 底部新增「导入 txt / m3u8」按钮，选文件后由宿主 `onActivityResult` 转发，`LiveImport.readUri` 兼容 file/content/DocumentsContract，导入后写入文件、立即解析分组并自动选中「直播(导入)」源；日志 `LiveImport: append/import ok/reload/readUri`
+          - 本仓库 `patches/kitkat/0001…0049` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

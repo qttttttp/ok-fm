@@ -1,0 +1,600 @@
+From 2ef8b173b44f8d66d86510aceeed31c2dabedae6 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 10:20:34 +0800
+Subject: [PATCH] kitkat patch 0049: live config append importable source for
+ local txt/m3u8 files
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  10 +-
+ .../tv/ui/activity/SettingActivity.java       |   5 +-
+ .../android/tv/ui/dialog/LiveDialog.java      |  26 +++++
+ app/src/leanback/res/layout/dialog_live.xml   |  37 ++++--
+ .../android/tv/api/config/LiveConfig.java     |   2 +
+ .../android/tv/api/config/LiveImport.java     | 109 ++++++++++++++++++
+ .../java/com/fongmi/android/tv/bean/Live.java |   4 +
+ .../fongmi/android/tv/utils/FileChooser.java  |  15 +++
+ app/src/main/res/values/strings.xml           |   4 +
+ .../android/tv/ui/activity/LiveActivity.java  |  10 +-
+ .../android/tv/ui/dialog/LiveDialog.java      |  34 +++++-
+ .../tv/ui/fragment/SettingFragment.java       |   5 +-
+ app/src/mobile/res/layout/dialog_live.xml     |  31 ++++-
+ 13 files changed, 274 insertions(+), 18 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index ca3d667..31af38f 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -80,6 +80,7 @@ import tv.danmaku.ijk.media.player.ui.IjkVideoView;
+ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupPresenter.OnClickListener, ChannelPresenter.OnClickListener, EpgDataPresenter.OnClickListener, CustomKeyDownLive.Listener, CustomLiveListView.Callback, TrackDialog.Listener, PlayerDialog.Listener, PassCallback, LiveCallback {
+ 
+     private ActivityLiveBinding mBinding;
++    private LiveDialog mLiveDialog;
+     private ArrayObjectAdapter mChannelAdapter;
+     private ArrayObjectAdapter mEpgDataAdapter;
+     private ArrayObjectAdapter mGroupAdapter;
+@@ -373,10 +374,17 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     }
+ 
+     private void onHome() {
+-        LiveDialog.create(this).show();
++        mLiveDialog = LiveDialog.create(this);
++        mLiveDialog.show();
+         hideControl();
+     }
+ 
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (mLiveDialog != null && mLiveDialog.onActivityResult(requestCode, data)) return;
++    }
++
+     private void onLine() {
+         nextLine(false);
+     }
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+index 30ee231..28ba4fc 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingActivity.java
+@@ -60,6 +60,7 @@ import java.util.List;
+ public class SettingActivity extends BaseActivity implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, DohCallback, ProxyCallback, EpgCallback {
+ 
+     private ActivitySettingBinding mBinding;
++    private LiveDialog mLiveDialog;
+     private Config pendingConfig;
+     private String[] backup;
+     private int type;
+@@ -156,6 +157,7 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+     @Override
+     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (mLiveDialog != null && mLiveDialog.onActivityResult(requestCode, data)) return;
+         if (requestCode == FileChooser.REQUEST_PICK_CONFIG) {
+             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
+             String path = FileChooser.getPathFromUri(this, data.getData());
+@@ -279,7 +281,8 @@ public class SettingActivity extends BaseActivity implements BackupCallback, Con
+     }
+ 
+     private void onLiveHome(View view) {
+-        LiveDialog.create(this).action().show();
++        mLiveDialog = LiveDialog.create(this).action();
++        mLiveDialog.show();
+     }
+ 
+     private void onVodHistory(View view) {
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 506795d..19c7dfe 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -1,17 +1,23 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
++import android.content.Intent;
+ import android.view.LayoutInflater;
++import android.view.View;
+ import android.view.WindowManager;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ 
++import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveImport;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.databinding.DialogLiveBinding;
+ import com.fongmi.android.tv.impl.LiveCallback;
+ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
++import com.fongmi.android.tv.utils.FileChooser;
++import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+@@ -20,6 +26,7 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     private final DialogLiveBinding binding;
+     private final LiveCallback callback;
+     private final LiveAdapter adapter;
++    private final Activity activity;
+     private final AlertDialog dialog;
+ 
+     public static LiveDialog create(Activity activity) {
+@@ -27,6 +34,7 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     }
+ 
+     private LiveDialog(Activity activity) {
++        this.activity = activity;
+         this.adapter = new LiveAdapter(this);
+         this.callback = (LiveCallback) activity;
+         this.binding = DialogLiveBinding.inflate(LayoutInflater.from(activity));
+@@ -41,6 +49,24 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     public void show() {
+         setRecyclerView();
+         setDialog();
++        binding.importBtn.setOnClickListener(this::onImport);
++    }
++
++    private void onImport(View view) {
++        dialog.dismiss();
++        FileChooser.from(activity).show();
++    }
++
++    /** 转发宿主 Activity 的文件选择结果，导入到「直播(导入)」源并自动选中 */
++    public boolean onActivityResult(int requestCode, Intent data) {
++        if (requestCode != FileChooser.REQUEST_PICK_FILE || data == null || data.getData() == null) return false;
++        String text = LiveImport.readUri(activity, data.getData());
++        if (text.isEmpty()) {
++            Notify.show(R.string.live_import_failed);
++            return true;
++        }
++        if (LiveImport.importText(text, false) > 0) callback.setLive(LiveImport.append(LiveConfig.get()));
++        return true;
+     }
+ 
+     private void setRecyclerView() {
+diff --git a/app/src/leanback/res/layout/dialog_live.xml b/app/src/leanback/res/layout/dialog_live.xml
+index b2124f5..2ed0b63 100644
+--- a/app/src/leanback/res/layout/dialog_live.xml
++++ b/app/src/leanback/res/layout/dialog_live.xml
+@@ -1,12 +1,33 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<com.fongmi.android.tv.ui.custom.CustomRecyclerView xmlns:android="http://schemas.android.com/apk/res/android"
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto"
+     xmlns:tools="http://schemas.android.com/tools"
+-    android:id="@+id/recycler"
+     android:layout_width="match_parent"
+-    android:layout_height="match_parent"
+-    android:padding="16dp"
+-    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+-    app:maxHeight="296dp"
+-    tools:itemCount="5"
+-    tools:listitem="@layout/adapter_live" />
+\ No newline at end of file
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:padding="16dp">
++
++    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
++        android:id="@+id/recycler"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
++        app:maxHeight="296dp"
++        tools:itemCount="5"
++        tools:listitem="@layout/adapter_live" />
++
++    <!-- 0049: 导入本地 txt / m3u8 到「直播(导入)」源 -->
++    <TextView
++        android:id="@+id/importBtn"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="@drawable/selector_item"
++        android:focusable="true"
++        android:gravity="center"
++        android:padding="12dp"
++        android:text="@string/live_import_button"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++</LinearLayout>
+\ No newline at end of file
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+index 7b9db6f..20ec115 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+@@ -137,6 +137,7 @@ public class LiveConfig {
+         LiveParser.text(live, text);
+         lives.add(live);
+         setHome(live, true);
++        LiveImport.reload(LiveImport.append(this));
+         App.post(callback::success);
+     }
+ 
+@@ -190,6 +191,7 @@ public class LiveConfig {
+             live.setJar(parseJar(live, spider));
+             lives.add(live.sync());
+         }
++        LiveImport.reload(LiveImport.append(this));
+         for (Live live : lives) {
+             if (live.getName().equals(config.getHome())) {
+                 setHome(live, true);
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
+new file mode 100644
+index 0000000..62858bd
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java
+@@ -0,0 +1,109 @@
++package com.fongmi.android.tv.api.config;
++
++import android.content.Context;
++import android.net.Uri;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.api.LiveParser;
++import com.fongmi.android.tv.bean.Live;
++import com.fongmi.android.tv.utils.Notify;
++import com.fongmi.android.tv.utils.ResUtil;
++import com.github.catvod.utils.LogFile;
++import com.github.catvod.utils.Path;
++
++import java.io.File;
++import java.io.InputStream;
++
++/**
++ * 0049: 直播接口末尾追加一个固定名称「直播(导入)」的源，内容来自用户导入的本地 txt / m3u8 文件。
++ * 文件保存在 /sdcard/tvbox/live_import.txt，LiveParser 按文件内容自动识别 m3u8 或 txt 格式；
++ * 它与接口里原有的「直播1」「直播2」并列，作为补充源出现在直播源列表最后，可像普通源一样选中播放。
++ */
++public class LiveImport {
++
++    public static final String NAME = "直播(导入)";
++
++    private static final String TAG = "LiveImport";
++
++    public static File getFile() {
++        return Path.root("tvbox", "live_import.txt");
++    }
++
++    /** 把「直播(导入)」追加到直播源列表末尾；已存在则原地更新路径与已解析分组 */
++    public static Live append(LiveConfig config) {
++        String url = "file:/" + getFile().getAbsolutePath();
++        Live live = null;
++        for (Live item : config.getLives()) {
++            if (NAME.equals(item.getName())) {
++                live = item;
++                break;
++            }
++        }
++        if (live == null) {
++            live = new Live(NAME, url);
++            config.getLives().add(live);
++            LogFile.i(TAG, "append name=" + NAME + " url=" + url + " total=" + config.getLives().size());
++        } else {
++            live.setUrl(url);
++        }
++        return live;
++    }
++
++    public static void reload(Live live) {
++        if (live == null) return;
++        live.getGroups().clear();
++        File file = getFile();
++        if (!file.exists() || file.length() == 0) return;
++        String text = Path.read(file);
++        if (text.isEmpty()) return;
++        LiveParser.text(live, text);
++        LogFile.i(TAG, "reload groups=" + live.getGroups().size() + " len=" + text.length());
++    }
++
++    /** 导入文本并立即解析为「直播(导入)」源；返回解析出的分组数 */
++    public static int importText(String text, boolean append) {
++        if (text == null) return 0;
++        text = text.trim();
++        if (text.isEmpty()) return 0;
++        File file = getFile();
++        try {
++            if (append && file.exists() && file.length() > 0) {
++                String old = Path.read(file);
++                text = old + (old.endsWith("\n") ? "" : "\n") + text;
++            }
++            Path.write(file, text.getBytes("UTF-8"));
++        } catch (Throwable e) {
++            LogFile.e(TAG, "write failed file=" + file.getAbsolutePath(), e);
++            return 0;
++        }
++        Live live = append(LiveConfig.get());
++        reload(live);
++        LogFile.i(TAG, "import ok file=" + file.getAbsolutePath() + " len=" + text.length() + " groups=" + live.getGroups().size());
++        App.post(() -> Notify.show(ResUtil.getString(R.string.live_import_ok, live.getGroups().size())));
++        return live.getGroups().size();
++    }
++
++    /** 从系统文件选择器返回的 Uri 读取文本（兼容 file / content / DocumentsContract） */
++    public static String readUri(Context context, Uri uri) {
++        if (context == null || uri == null) return "";
++        InputStream is = null;
++        try {
++            is = context.getContentResolver().openInputStream(uri);
++            if (is == null) return "";
++            return Path.read(is);
++        } catch (Throwable e) {
++            LogFile.e(TAG, "readUri failed uri=" + uri, e);
++            return "";
++        } finally {
++            if (is != null) try { is.close(); } catch (Exception ignored) {}
++        }
++    }
++
++    public static void clear() {
++        File file = getFile();
++        if (file.exists()) Path.clear(file);
++        for (Live live : LiveConfig.get().getLives()) if (NAME.equals(live.getName())) live.getGroups().clear();
++        LogFile.i(TAG, "cleared");
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Live.java b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+index 06f083c..d665c2a 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Live.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Live.java
+@@ -155,6 +155,10 @@ public class Live {
+         return TextUtils.isEmpty(url) ? "" : url;
+     }
+ 
++    public void setUrl(String url) {
++        this.url = url;
++    }
++
+     public String getApi() {
+         return TextUtils.isEmpty(api) ? "" : api;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+index baa1b91..432bd78 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/FileChooser.java
+@@ -1,5 +1,6 @@
+ package com.fongmi.android.tv.utils;
+ 
++import android.app.Activity;
+ import android.content.ContentResolver;
+ import android.content.ContentUris;
+ import android.content.Context;
+@@ -27,6 +28,7 @@ public class FileChooser {
+     public static final int REQUEST_STORAGE_ACCESS = 9996;
+ 
+     private final Fragment fragment;
++    private final Activity activity;
+ 
+     private static int type;
+     public static final int TYPE_APK = 0;
+@@ -57,8 +59,20 @@ public class FileChooser {
+         return new FileChooser(fragment);
+     }
+ 
++    // 0049: 支持 Activity 宿主（直播源弹窗里的文件导入）
++    public static FileChooser from(Activity activity) {
++        return new FileChooser(activity);
++    }
++
+     private FileChooser(Fragment fragment) {
+         this.fragment = fragment;
++        this.activity = null;
++        type(-1);
++    }
++
++    private FileChooser(Activity activity) {
++        this.fragment = null;
++        this.activity = activity;
+         type(-1);
+     }
+ 
+@@ -101,6 +115,7 @@ public class FileChooser {
+         if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, uri);
+         if (intent.resolveActivity(App.get().getPackageManager()) == null) return;
+         if (fragment != null) fragment.startActivityForResult(Intent.createChooser(intent, ""), code);
++        else if (activity != null) activity.startActivityForResult(Intent.createChooser(intent, ""), code);
+     }
+ 
+     public static boolean isValid(Context context, Uri uri) {
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 06aea30..44499ec 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -444,4 +444,8 @@
+     <string name="portal_site_missing">源不在当前接口</string>
+     <string name="portal_site_missing_hint">固定源 %s 不在当前接口中，已回退默认首页</string>
+     <string name="portal_site_fixed">此页面固定使用指定源，不可切换</string>
++    <!-- 0049: 直播(导入) 源 -->
++    <string name="live_import_button">导入 txt / m3u8</string>
++    <string name="live_import_ok">已导入「直播(导入)」，共 %d 个分组</string>
++    <string name="live_import_failed">读取导入文件失败</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 1021eb7..de943d6 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -87,6 +87,7 @@ import tv.danmaku.ijk.media.player.ui.IjkVideoView;
+ public class LiveActivity extends BaseActivity implements Clock.Callback, CustomKeyDownLive.Listener, TrackDialog.Listener, PlayerDialog.Listener, Biometric.Callback, PassCallback, LiveCallback, GroupAdapter.OnClickListener, ChannelAdapter.OnClickListener, EpgDataAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
+ 
+     private ActivityLiveBinding mBinding;
++    private LiveDialog mLiveDialog;
+     private ChannelAdapter mChannelAdapter;
+     private EpgDataAdapter mEpgDataAdapter;
+     private Observer<Channel> mObserveUrl;
+@@ -399,10 +400,17 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     }
+ 
+     private void onHome() {
+-        LiveDialog.create(this).show();
++        mLiveDialog = LiveDialog.create(this);
++        mLiveDialog.show();
+         hideControl();
+     }
+ 
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (mLiveDialog != null && mLiveDialog.onActivityResult(requestCode, data)) return;
++    }
++
+     private void onLine() {
+         nextLine(false);
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 8e70cfe..e2e5dc2 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -1,22 +1,30 @@
+ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
++import android.content.Intent;
+ import android.view.LayoutInflater;
++import android.view.View;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ import androidx.fragment.app.Fragment;
+ 
++import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.LiveImport;
+ import com.fongmi.android.tv.bean.Live;
+ import com.fongmi.android.tv.databinding.DialogLiveBinding;
+ import com.fongmi.android.tv.impl.LiveCallback;
+ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
++import com.fongmi.android.tv.utils.FileChooser;
++import com.fongmi.android.tv.utils.Notify;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+ public class LiveDialog implements LiveAdapter.OnClickListener {
+ 
+     private final LiveCallback callback;
++    private final Activity activity;
++    private final Fragment fragment;
+     private DialogLiveBinding binding;
+     private LiveAdapter adapter;
+     private AlertDialog dialog;
+@@ -30,13 +38,17 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     }
+ 
+     private LiveDialog(Activity activity) {
++        this.activity = activity;
++        this.fragment = null;
+         this.callback = (LiveCallback) activity;
+         init(activity);
+     }
+ 
+     private LiveDialog(Fragment fragment) {
++        this.activity = fragment.getActivity();
++        this.fragment = fragment;
+         this.callback = (LiveCallback) fragment;
+-        init(fragment.getActivity());
++        init(activity);
+     }
+ 
+     private void init(Activity activity) {
+@@ -53,6 +65,26 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     public void show() {
+         setRecyclerView();
+         setDialog();
++        binding.importBtn.setOnClickListener(this::onImport);
++    }
++
++    private void onImport(View view) {
++        dialog.dismiss();
++        if (fragment != null) FileChooser.from(fragment).show();
++        else FileChooser.from(activity).show();
++    }
++
++    /** 转发宿主 Activity / Fragment 的文件选择结果，导入到「直播(导入)」源并自动选中 */
++    public boolean onActivityResult(int requestCode, Intent data) {
++        if (requestCode != FileChooser.REQUEST_PICK_FILE || data == null || data.getData() == null) return false;
++        Activity host = fragment != null ? fragment.getActivity() : activity;
++        String text = LiveImport.readUri(host, data.getData());
++        if (text.isEmpty()) {
++            Notify.show(R.string.live_import_failed);
++            return true;
++        }
++        if (LiveImport.importText(text, false) > 0) callback.setLive(LiveImport.append(LiveConfig.get()));
++        return true;
+     }
+ 
+     private void setRecyclerView() {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+index 99035bc..6e17520 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingFragment.java
+@@ -68,6 +68,7 @@ import java.util.List;
+ public class SettingFragment extends BaseFragment implements BackupCallback, ConfigCallback, SiteCallback, LiveCallback, ProxyCallback, EpgCallback {
+ 
+     private FragmentSettingBinding mBinding;
++    private LiveDialog mLiveDialog;
+     private String[] backup;
+     private int type;
+ 
+@@ -270,7 +271,8 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+     }
+ 
+     private void onLiveHome(View view) {
+-        LiveDialog.create(this).action().show();
++        mLiveDialog = LiveDialog.create(this).action();
++        mLiveDialog.show();
+     }
+ 
+     private void onVodHistory(View view) {
+@@ -452,6 +454,7 @@ public class SettingFragment extends BaseFragment implements BackupCallback, Con
+     @Override
+     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (mLiveDialog != null && mLiveDialog.onActivityResult(requestCode, data)) return;
+         if (resultCode != Activity.RESULT_OK || requestCode != FileChooser.REQUEST_PICK_FILE) return;
+         String path = FileChooser.getPathFromUri(getContext(), data.getData());
+         if (FileChooser.type() == FileChooser.TYPE_APK) TransmitDialog.create().apk(path).show(getActivity());
+diff --git a/app/src/mobile/res/layout/dialog_live.xml b/app/src/mobile/res/layout/dialog_live.xml
+index 14b9564..c5b715d 100644
+--- a/app/src/mobile/res/layout/dialog_live.xml
++++ b/app/src/mobile/res/layout/dialog_live.xml
+@@ -1,9 +1,30 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<com.fongmi.android.tv.ui.custom.CustomRecyclerView xmlns:android="http://schemas.android.com/apk/res/android"
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto"
+-    android:id="@+id/recycler"
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+-    android:padding="24dp"
+-    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+-    app:maxHeight="264dp" />
+\ No newline at end of file
++    android:orientation="vertical"
++    android:padding="24dp">
++
++    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
++        android:id="@+id/recycler"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
++        app:maxHeight="264dp" />
++
++    <!-- 0049: 导入本地 txt / m3u8 到「直播(导入)」源 -->
++    <TextView
++        android:id="@+id/importBtn"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:background="@drawable/shape_item"
++        android:focusable="true"
++        android:gravity="center"
++        android:padding="12dp"
++        android:text="@string/live_import_button"
++        android:textColor="@color/white"
++        android:textSize="16sp" />
++
++</LinearLayout>
+\ No newline at end of file
+-- 
+2.55.0.windows.3
+

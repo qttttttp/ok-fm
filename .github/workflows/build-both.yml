@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 56 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 57 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -741,6 +741,26 @@ jobs:
               grep -q 'name="play_blacklist"' app/src/main/res/$r/strings.xml || { echo "!! 0057 $r 缺少拉黑按钮文字"; exit 1; }
               grep -q 'name="live_blacklist_all"' app/src/main/res/$r/strings.xml || { echo "!! 0057 $r 缺少全部拉黑提示"; exit 1; }
           done
+          # 0058: 直播加载失败继续自动换源 + 跨源线路标注来源接口名 + 按频道记住播放成功的线路
+          grep -q 'class LiveLines' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0058 缺少 LiveLines"; exit 1; }
+          grep -q 'public static synchronized void remember(Live home, Group group, Channel channel)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0058 LiveLines 缺少 remember"; exit 1; }
+          grep -q 'public static synchronized boolean restore(Live home, Group group, Channel channel)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0058 LiveLines 缺少 restore"; exit 1; }
+          grep -q 'public static synchronized void restoreAll(Live live)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0058 LiveLines 缺少 restoreAll"; exit 1; }
+          grep -q 'getLiveLines' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0058 Setting 缺少线路记忆读取"; exit 1; }
+          grep -q 'putLiveLines' app/src/main/java/com/fongmi/android/tv/Setting.java || { echo "!! 0058 Setting 缺少线路记忆写入"; exit 1; }
+          grep -q 'LiveLines.restore(getHome(), group, channel)' app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java || { echo "!! 0058 打开直播未恢复频道记住的线路"; exit 1; }
+          grep -q 'public String getCrossSourceName()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0058 Channel 缺少跨源接口名"; exit 1; }
+          grep -q 'public boolean addCrossUrl(String url, Channel source, String liveName)' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0058 Channel 跨源补线未记录接口名"; exit 1; }
+          grep -q 'public int findLine(String url)' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0058 Channel 缺少按地址查线路"; exit 1; }
+          grep -q 'getCrossSourceName()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0058 线路标注未使用跨源接口名"; exit 1; }
+          grep -q 'target.addCrossUrl(url, channel, live.getName())' app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java || { echo "!! 0058 跨源补线未传来源接口名"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'if (event.isUrl())' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 加载地址错误未直接进入换源流程"; exit 1; }
+              grep -q 'private int getMaxError()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 缺少动态失败阈值"; exit 1; }
+              grep -q 'LiveLines.remember(getHome(), mChannel.getGroup(), mChannel)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 播放成功未记住线路"; exit 1; }
+              grep -q 'LiveLines.restoreAll(live)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 列表加载未恢复频道线路"; exit 1; }
+              grep -q 'current.findLine(LiveLines.rememberedUrl' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 跨源补线未定位记住的线路"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1174,7 +1194,8 @@ jobs:
           - 0055：直播源选择弹窗底部「本地导入 / 订阅网址」按钮在部分直播源下不可见修复——`CustomRecyclerView.getNewSpec()` 不再直接比较 MeasureSpec 原始 int，改为按 mode/size 判断并新增 `setMaxHeight()`；两端 `LiveDialog.setRecyclerView()` 按屏幕高度动态限制列表最大高度（`min(dp(296)/dp(264), max(dp(96), 屏幕高 - dp(240)))`），列表内部滚动、底部按钮始终可见。
           - 0056：订阅源剔除「🕘️更新时间」元数据伪分组——`LiveSubscribe.parse()` 统一解析并用 `isMetaGroup()` 过滤名字含更新时间/updatetime 或整组频道名都是时间戳的分组，网络同步（`Live temp = parse(url, text)`）与缓存恢复（`addAll(parse(...).getGroups())`）两处都生效；避免假频道排在第一位被默认选中。
           - 0057：直播连接黑名单——两端直播控制栏「换源」后新增「拉黑」按钮：点击 `LiveBlacklist.add(mChannel.getCurrent())` 把当前线路加入黑名单并跳到下一条未拉黑线路，长按打开 `LiveBlacklist.showManage()` 管理（列出当前源命中的线路，可清空/逐条移除）；`Channel.isBlocked()/skipBlocked()` + `nextLine()/prevLine()` 跳过黑名单，`isOnly()/isLast()` 按未拉黑线路计算，`LiveActivity.fetch()` 播放前跳过（全部被拉黑时错误提示且不播放），跨源补线 `LiveCross` 不追加黑名单地址；持久化在 `live_blacklist`。
-          - 本仓库 `patches/kitkat/0001…0057` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0058：直播加载失败续换源、跨源线路标注来源接口名与按频道记住播放线路——两端 `LiveActivity.onErrorEvent` 对 `event.isUrl()` 直接换下一条线路（每条线路只计一次失败，不再同线路重试/切播放器），`getMaxError()` 随线路数放宽；`Channel` 记录跨源来源接口名（`getCrossSourceName()`/`addCrossUrl(url, source, liveName)`/`findLine()`），`LiveCross` 传 `live.getName()`，`getLineText()` 拼 ` · 直播2`；新增 `LiveLines` 按频道记住 `STATE_READY` 的线路（`live_lines`），`LiveConfig.find()` 与两端 `setGroup()/refreshGroup()`/`crossSource()` 恢复。
+          - 本仓库 `patches/kitkat/0001…0058` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

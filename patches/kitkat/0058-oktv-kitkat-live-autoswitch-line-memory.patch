@@ -1,0 +1,445 @@
+From 6de9b8ac904248718c3ae6716097ff05ef70b66e Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Wed, 30 Dec 2026 23:41:07 +0800
+Subject: [PATCH] kitkat patch 0058: continue live auto-switch on any load
+ error and remember successful line per channel
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  |  26 +++-
+ .../java/com/fongmi/android/tv/Setting.java   |   9 ++
+ .../android/tv/api/config/LiveConfig.java     |   8 +-
+ .../android/tv/api/config/LiveCross.java      |   3 +-
+ .../android/tv/api/config/LiveLines.java      | 115 ++++++++++++++++++
+ .../com/fongmi/android/tv/bean/Channel.java   |  48 +++++++-
+ .../android/tv/ui/activity/LiveActivity.java  |  26 +++-
+ 7 files changed, 224 insertions(+), 11 deletions(-)
+ create mode 100644 app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 7c93133..277c814 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -31,6 +31,7 @@ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveBlacklist;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveCross;
++import com.fongmi.android.tv.api.config.LiveLines;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+@@ -358,6 +359,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+     }
+ 
+     private void setGroup(Live live) {
++        // 0058: 列表解析完成后，先把每个频道恢复到它上次播放成功的线路
++        LiveLines.restoreAll(live);
+         List<Group> items = new ArrayList<>();
+         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
+         mGroupAdapter.setItems(items, null);
+@@ -366,6 +369,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     /** 0053: 正在播放时订阅列表已更新——重建分组/频道适配器并把当前频道绑定到新对象上（按名称+当前线路），不触发重新播放 */
+     private void refreshGroup(Live live) {
++        // 0058: 新列表同样恢复各频道上次播放成功的线路（当前播放频道随后按当前地址优先保留）
++        LiveLines.restoreAll(live);
+         List<Group> items = new ArrayList<>();
+         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
+         String groupName = mGroup == null ? "" : mGroup.getName();
+@@ -959,6 +964,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+             case Player.STATE_READY:
+                 resetToggle();
+                 resetError();
++                // 0058: 播放成功，记住该频道这次播放的线路（按频道分开保存，下次进直播/重建列表时恢复）
++                if (mChannel != null && mChannel.getGroup() != null) LiveLines.remember(getHome(), mChannel.getGroup(), mChannel);
+                 setMetadata();
+                 hideProgress();
+                 mPlayers.reset();
+@@ -987,6 +994,15 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onErrorEvent(ErrorEvent event) {
++        // 0058: 「播放地址加载失败」类错误（错误代码 -1 或任何 Exo/IJK 地址加载错误）直接按当前线路不可用处理：
++        // 不再同线路反复重试、反复切播放器（以前每条线路要失败多次，很快把 errorCount 耗到 20 而停掉自动换源），
++        // 而是立刻走 onError -> startFlow：换下一条线路 -> 本接口线路用尽后跨源补线 -> 跨源也失败才换台
++        if (event.isUrl()) {
++            resetToggle();
++            if (addErrorCount() > getMaxError()) onErrorEnd(event);
++            else onError(event);
++            return;
++        }
+         if (addErrorCount() > 20) onErrorEnd(event);
+         else if (mPlayers.addRetry() > event.getRetry()) checkError(event);
+         else if (event.isDecode() && mPlayers.canToggleDecode()) onDecode(false);
+@@ -994,6 +1010,12 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         else fetch();
+     }
+ 
++    /** 0058: 连续失败阈值随当前频道线路数放宽，保证一个频道的全部线路（含跨源补入）都能完整尝试一遍 */
++    private int getMaxError() {
++        int lines = mChannel == null ? 0 : mChannel.getUrls().size();
++        return Math.max(20, lines + 10);
++    }
++
+     private void onExoCheck(ErrorEvent event) {
+         if (event.getCode() == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || event.getCode() >= PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED && event.getCode() <= PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED) mPlayers.setFormat(ExoUtil.getMimeType(event.getCode()));
+         mPlayers.setMediaSource();
+@@ -1059,7 +1081,9 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+             if (current != mChannel) return;
+             if (added > 0) {
+                 // 0057: 从 oldSize 起按黑名单跳过不可用线路
+-                current.setLine(oldSize);
++                // 0058: 若该频道上次播放成功的线路就在新补入的跨源线路里，优先定位到它
++                int found = current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current));
++                current.setLine(found >= oldSize ? found : oldSize);
+                 if (current.skipBlocked()) {
+                     setInfo();
+                     showProgress();
+diff --git a/app/src/main/java/com/fongmi/android/tv/Setting.java b/app/src/main/java/com/fongmi/android/tv/Setting.java
+index e34377d..b907c64 100644
+--- a/app/src/main/java/com/fongmi/android/tv/Setting.java
++++ b/app/src/main/java/com/fongmi/android/tv/Setting.java
+@@ -39,6 +39,15 @@ public class Setting {
+         Prefers.put("keep", keep);
+     }
+ 
++    // 0058: 各频道上次播放成功的线路记忆（JSON 映射）
++    public static String getLiveLines() {
++        return Prefers.getString("live_lines");
++    }
++
++    public static void putLiveLines(String lines) {
++        Prefers.put("live_lines", lines);
++    }
++
+     public static String getKeyword() {
+         return Prefers.getString("keyword");
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+index 3d693c2..3117633 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveConfig.java
+@@ -257,8 +257,12 @@ public class LiveConfig {
+             Group group = items.get(i);
+             if (group.getName().equals(splits[1])) {
+                 int j = group.find(splits[2]);
+-                if (j != -1 && splits.length == 4) group.getChannel().get(j).setLine(splits[3]);
+-                if (j != -1) return new int[]{i, j};
++                if (j != -1) {
++                    Channel channel = group.getChannel().get(j);
++                    // 0058: 优先恢复该频道上次播放成功的线路；没有记录时再按 keep 里保存的线路地址恢复
++                    if (!LiveLines.restore(getHome(), group, channel) && splits.length == 4) channel.setLine(splits[3]);
++                    return new int[]{i, j};
++                }
+             }
+         }
+         return new int[]{1, 0};
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+index 7d67686..6ebb927 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveCross.java
+@@ -71,7 +71,8 @@ public class LiveCross {
+                     for (String url : new ArrayList<>(channel.getUrls())) {
+                         // 0057: 已被加入黑名单的连接不再追加到换源队列
+                         if (LiveBlacklist.contains(url)) continue;
+-                        if (target.addCrossUrl(url, channel)) {
++                        // 0058: 记录来源直播接口名（如「直播2」），线路标注据此显示
++                        if (target.addCrossUrl(url, channel, live.getName())) {
+                             added++;
+                             lastLive = live;
+                         }
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
+new file mode 100644
+index 0000000..1aea45f
+--- /dev/null
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
+@@ -0,0 +1,115 @@
++package com.fongmi.android.tv.api.config;
++
++import android.text.TextUtils;
++
++import com.fongmi.android.tv.App;
++import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.bean.Channel;
++import com.fongmi.android.tv.bean.Group;
++import com.fongmi.android.tv.bean.Live;
++import com.github.catvod.utils.LogFile;
++import com.google.gson.reflect.TypeToken;
++
++import java.lang.reflect.Type;
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ * 0058: 按频道记住上次播放成功的线路。
++ * 播放成功（STATE_READY）时把当前线路序号与地址（忽略 $ 后缀）写入本地配置；
++ * 下次进入直播或重建列表时按「直播接口@@@分组@@@频道」恢复：优先按地址匹配，其次按记住的线路序号。
++ */
++public class LiveLines {
++
++    private static final String TAG = "LiveLines";
++    private static final String SEP = "@@@";
++    private static Map<String, String> cache;
++
++    private static String base(String url) {
++        if (url == null) return "";
++        int index = url.indexOf('$');
++        return (index >= 0 ? url.substring(0, index) : url).trim();
++    }
++
++    private static String key(Live home, Group group, Channel channel) {
++        return home.getName() + SEP + group.getName() + SEP + channel.getName();
++    }
++
++    private static synchronized Map<String, String> load() {
++        if (cache != null) return cache;
++        cache = new HashMap<>();
++        try {
++            Type type = new TypeToken<Map<String, String>>() {}.getType();
++            Map<String, String> map = App.gson().fromJson(Setting.getLiveLines(), type);
++            if (map != null) cache.putAll(map);
++        } catch (Throwable e) {
++            LogFile.e(TAG, "load error", e);
++        }
++        return cache;
++    }
++
++    private static void save(Map<String, String> map) {
++        try {
++            Setting.putLiveLines(App.gson().toJson(map));
++        } catch (Throwable e) {
++            LogFile.e(TAG, "save error", e);
++        }
++    }
++
++    /** 0058: 记录某频道播放成功的线路（序号 + 地址） */
++    public static synchronized void remember(Live home, Group group, Channel channel) {
++        if (home == null || home.getName().isEmpty() || group == null || channel == null) return;
++        if (channel.getUrls().isEmpty()) return;
++        String value = channel.getLine() + SEP + base(channel.getCurrent());
++        Map<String, String> map = load();
++        String key = key(home, group, channel);
++        if (value.equals(map.get(key))) return;
++        map.put(key, value);
++        save(map);
++        LogFile.i(TAG, "remember key=" + key + " line=" + (channel.getLine() + 1));
++    }
++
++    /** 0058: 返回某频道上次播放成功线路的地址（去掉 $ 后缀）；没有记录返回空串 */
++    public static synchronized String rememberedUrl(Live home, Group group, Channel channel) {
++        if (home == null || group == null || channel == null) return "";
++        String value = load().get(key(home, group, channel));
++        if (TextUtils.isEmpty(value)) return "";
++        String[] splits = value.split(SEP, 2);
++        return splits.length > 1 ? splits[1] : "";
++    }
++
++    /** 0058: 恢复某频道上次播放成功的线路；没有记录或无法匹配时返回 false */
++    public static synchronized boolean restore(Live home, Group group, Channel channel) {
++        if (home == null || group == null || channel == null || channel.getUrls().isEmpty()) return false;
++        String value = load().get(key(home, group, channel));
++        if (TextUtils.isEmpty(value)) return false;
++        String[] splits = value.split(SEP, 2);
++        int index = 0;
++        try {
++            index = Integer.parseInt(splits[0]);
++        } catch (Throwable ignored) {
++        }
++        String url = splits.length > 1 ? splits[1] : "";
++        int size = channel.getUrls().size();
++        // 1) 地址匹配（忽略 $ 后缀）
++        int found = channel.findLine(url);
++        if (found >= 0) {
++            if (channel.getLine() != found) channel.setLine(found);
++            return true;
++        }
++        // 2) 地址已变化（列表刷新/线路更换）时按记住的线路序号恢复
++        if (index >= 0 && index < size) {
++            if (channel.getLine() != index) channel.setLine(index);
++            return true;
++        }
++        return false;
++    }
++
++    /** 0058: 直播列表解析完成后，把每个频道恢复到它上次播放成功的线路 */
++    public static synchronized void restoreAll(Live live) {
++        if (live == null) return;
++        for (Group group : live.getGroups()) {
++            for (Channel channel : group.getChannel()) restore(live, group, channel);
++        }
++    }
++}
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index fce05ca..c0b9a93 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -71,15 +71,20 @@ public class Channel {
+     private int line;
+     // 0052: 跨直播源追加的线路 -> 该线路所属的源频道（临时字段，Gson 不序列化）
+     private transient Map<String, Channel> cross;
++    // 0058: 跨直播源追加的线路 -> 来源直播接口名（如「直播2」），用于线路标注（临时字段，Gson 不序列化）
++    private transient Map<String, String> crossName;
+ 
+     private static String lineBase(String url) {
+         return TextUtils.isEmpty(url) ? "" : url.split("\\$")[0];
+     }
+ 
+-    /** 0052: 记录跨直播源追加的线路来源，用于取该线路自己的请求头/格式/DRM */
+-    private void putCross(String url, Channel source) {
++    /** 0052: 记录跨直播源追加的线路来源，用于取该线路自己的请求头/格式/DRM；0058: 同时记录来源接口名 */
++    private void putCross(String url, Channel source, String liveName) {
+         if (cross == null) cross = new HashMap<>();
+-        cross.put(lineBase(url), source);
++        if (crossName == null) crossName = new HashMap<>();
++        String base = lineBase(url);
++        cross.put(base, source);
++        if (!TextUtils.isEmpty(liveName)) crossName.put(base, liveName);
+     }
+ 
+     /** 0052: 当前线路来自其他直播源时返回其源频道（播放时据此换用该源的请求头/格式），否则返回 null */
+@@ -87,14 +92,26 @@ public class Channel {
+         return cross == null || cross.isEmpty() ? null : cross.get(lineBase(getCurrent()));
+     }
+ 
++    /** 0058: 当前线路来自其他直播源时返回来源接口名（如「直播2」），否则返回空串 */
++    public String getCrossSourceName() {
++        if (crossName == null || crossName.isEmpty()) return "";
++        String name = crossName.get(lineBase(getCurrent()));
++        return name == null ? "" : name;
++    }
++
+     /** 0052: 追加一条来自其他直播源同名频道的线路；相同地址（忽略 $ 后缀）已存在时不重复追加 */
+     public boolean addCrossUrl(String url, Channel source) {
++        return addCrossUrl(url, source, "");
++    }
++
++    /** 0052/0058: 追加跨源线路并记录来源直播接口名（liveName 如「直播2」） */
++    public boolean addCrossUrl(String url, Channel source, String liveName) {
+         if (TextUtils.isEmpty(url) || source == null || source == this) return false;
+         String base = lineBase(url);
+         if (base.isEmpty()) return false;
+         for (String exist : getUrls()) if (base.equals(lineBase(exist))) return false;
+         getUrls().add(url);
+-        putCross(url, source);
++        putCross(url, source, liveName);
+         return true;
+     }
+ 
+@@ -462,6 +479,20 @@ public class Channel {
+         return false;
+     }
+ 
++    /** 0058: 按地址（忽略 $ 后缀）查找线路序号，找不到返回 -1 */
++    public int findLine(String url) {
++        if (TextUtils.isEmpty(url)) return -1;
++        String base = url.trim();
++        int index = base.indexOf('$');
++        if (index >= 0) base = base.substring(0, index).trim();
++        for (int i = 0; i < getUrls().size(); i++) {
++            String item = getUrls().get(i);
++            int cut = item.indexOf('$');
++            if (base.equals((cut >= 0 ? item.substring(0, cut) : item).trim())) return i;
++        }
++        return -1;
++    }
++
+     public String getCurrent() {
+         return getUrls().isEmpty() ? "" : getUrls().get(getLine());
+     }
+@@ -491,8 +522,13 @@ public class Channel {
+ 
+     public String getLineText() {
+         if (getUrls().size() <= 1) return "";
+-        if (getCurrent().contains("$")) return getCurrent().split("\\$")[1];
+-        return ResUtil.getString(R.string.live_line, getLine() + 1);
++        String text;
++        if (getCurrent().contains("$")) text = getCurrent().split("\\$")[1];
++        else text = ResUtil.getString(R.string.live_line, getLine() + 1);
++        // 0058: 跨直播源补入的线路在线路标注后附带来源接口名（如「线路 6 · 直播2」）
++        String name = getCrossSourceName();
++        if (name.isEmpty()) return text;
++        return text.isEmpty() ? name : text + " · " + name;
+     }
+ 
+     public Channel setNumber(int number) {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index c4515f3..04aa712 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -31,6 +31,7 @@ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveBlacklist;
+ import com.fongmi.android.tv.api.config.LiveConfig;
+ import com.fongmi.android.tv.api.config.LiveCross;
++import com.fongmi.android.tv.api.config.LiveLines;
+ import com.fongmi.android.tv.api.config.LiveSubscribe;
+ import com.fongmi.android.tv.bean.Channel;
+ import com.fongmi.android.tv.bean.Epg;
+@@ -378,6 +379,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+     }
+ 
+     private void setGroup(Live live) {
++        // 0058: 列表解析完成后，先把每个频道恢复到它上次播放成功的线路
++        LiveLines.restoreAll(live);
+         List<Group> items = new ArrayList<>();
+         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
+         mGroupAdapter.addAll(items);
+@@ -386,6 +389,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     /** 0053: 正在播放时订阅列表已更新——重建分组/频道适配器并把当前频道绑定到新对象上（按名称+当前线路），不触发重新播放 */
+     private void refreshGroup(Live live) {
++        // 0058: 新列表同样恢复各频道上次播放成功的线路（当前播放频道随后按当前地址优先保留）
++        LiveLines.restoreAll(live);
+         List<Group> items = new ArrayList<>();
+         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
+         String groupName = mGroup == null ? "" : mGroup.getName();
+@@ -1011,6 +1016,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+                 setMetadata();
+                 resetToggle();
+                 resetError();
++                // 0058: 播放成功，记住该频道这次播放的线路（按频道分开保存，下次进直播/重建列表时恢复）
++                if (mChannel != null && mChannel.getGroup() != null) LiveLines.remember(getHome(), mChannel.getGroup(), mChannel);
+                 hideProgress();
+                 mPlayers.reset();
+                 setTrackVisible(true);
+@@ -1040,6 +1047,15 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     @Subscribe(threadMode = ThreadMode.MAIN)
+     public void onErrorEvent(ErrorEvent event) {
++        // 0058: 「播放地址加载失败」类错误（错误代码 -1 或任何 Exo/IJK 地址加载错误）直接按当前线路不可用处理：
++        // 不再同线路反复重试、反复切播放器（以前每条线路要失败多次，很快把 errorCount 耗到 20 而停掉自动换源），
++        // 而是立刻走 onError -> startFlow：换下一条线路 -> 本接口线路用尽后跨源补线 -> 跨源也失败才换台
++        if (event.isUrl()) {
++            resetToggle();
++            if (addErrorCount() > getMaxError()) onErrorEnd(event);
++            else onError(event);
++            return;
++        }
+         if (addErrorCount() > 20) onErrorEnd(event);
+         else if (mPlayers.addRetry() > event.getRetry()) checkError(event);
+         else if (event.isDecode() && mPlayers.canToggleDecode()) onDecode(false);
+@@ -1047,6 +1063,12 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         else fetch();
+     }
+ 
++    /** 0058: 连续失败阈值随当前频道线路数放宽，保证一个频道的全部线路（含跨源补入）都能完整尝试一遍 */
++    private int getMaxError() {
++        int lines = mChannel == null ? 0 : mChannel.getUrls().size();
++        return Math.max(20, lines + 10);
++    }
++
+     private void onExoCheck(ErrorEvent event) {
+         if (event.getCode() == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || event.getCode() >= PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED && event.getCode() <= PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED) mPlayers.setFormat(ExoUtil.getMimeType(event.getCode()));
+         mPlayers.setMediaSource();
+@@ -1110,7 +1132,9 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+             if (current != mChannel) return;
+             if (added > 0) {
+                 // 0057: 从旧线路数之后按黑名单跳过不可用线路
+-                current.setLine(oldSize);
++                // 0058: 若该频道上次播放成功的线路就在新补入的跨源线路里，优先定位到它
++                int found = current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current));
++                current.setLine(found >= oldSize ? found : oldSize);
+                 if (current.skipBlocked()) {
+                     setInfo();
+                     showProgress();
+-- 
+2.55.0.windows.3
+

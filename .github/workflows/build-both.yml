@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 57 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 58 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -761,6 +761,20 @@ jobs:
               grep -q 'LiveLines.restoreAll(live)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 列表加载未恢复频道线路"; exit 1; }
               grep -q 'current.findLine(LiveLines.rememberedUrl' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0058 $f 跨源补线未定位记住的线路"; exit 1; }
           done
+          # 0059: 记住的跨源线路在下次打开频道时自动跨源补线恢复并定位到该线路
+          grep -q 'public static synchronized boolean needsCross(Live home, Group group, Channel channel)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0059 LiveLines 缺少 needsCross"; exit 1; }
+          grep -q 'public static synchronized String rememberedSource(Live home, Group group, Channel channel)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0059 LiveLines 缺少 rememberedSource"; exit 1; }
+          grep -q 'channel.getCrossSourceName()' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0059 线路记忆未记录跨源来源接口名"; exit 1; }
+          grep -q 'split(SEP, 3)' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0059 线路记忆未按三段解析"; exit 1; }
+          grep -q 'if (!TextUtils.isEmpty(source)) return false;' app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java || { echo "!! 0059 跨源记忆恢复时仍会按序号误切本接口线路"; exit 1; }
+          grep -q 'public boolean isCrossFailed()' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0059 Channel 缺少跨源恢复失败标记"; exit 1; }
+          grep -q 'private transient boolean crossFailed;' app/src/main/java/com/fongmi/android/tv/bean/Channel.java || { echo "!! 0059 Channel 缺少跨源恢复失败字段"; exit 1; }
+          for f in leanback mobile; do
+              grep -q 'LiveLines.needsCross(getHome(), mChannel.getGroup(), mChannel)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 打开频道未检查记住的跨源线路"; exit 1; }
+              grep -q 'private void restoreCross()' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 缺少跨源线路恢复"; exit 1; }
+              grep -q 'current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current))' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 跨源恢复未定位记住的地址"; exit 1; }
+              grep -q 'item.setCrossFailed(false)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 重新选频道未重置跨源恢复失败标记"; exit 1; }
+          done
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1195,7 +1209,8 @@ jobs:
           - 0056：订阅源剔除「🕘️更新时间」元数据伪分组——`LiveSubscribe.parse()` 统一解析并用 `isMetaGroup()` 过滤名字含更新时间/updatetime 或整组频道名都是时间戳的分组，网络同步（`Live temp = parse(url, text)`）与缓存恢复（`addAll(parse(...).getGroups())`）两处都生效；避免假频道排在第一位被默认选中。
           - 0057：直播连接黑名单——两端直播控制栏「换源」后新增「拉黑」按钮：点击 `LiveBlacklist.add(mChannel.getCurrent())` 把当前线路加入黑名单并跳到下一条未拉黑线路，长按打开 `LiveBlacklist.showManage()` 管理（列出当前源命中的线路，可清空/逐条移除）；`Channel.isBlocked()/skipBlocked()` + `nextLine()/prevLine()` 跳过黑名单，`isOnly()/isLast()` 按未拉黑线路计算，`LiveActivity.fetch()` 播放前跳过（全部被拉黑时错误提示且不播放），跨源补线 `LiveCross` 不追加黑名单地址；持久化在 `live_blacklist`。
           - 0058：直播加载失败续换源、跨源线路标注来源接口名与按频道记住播放线路——两端 `LiveActivity.onErrorEvent` 对 `event.isUrl()` 直接换下一条线路（每条线路只计一次失败，不再同线路重试/切播放器），`getMaxError()` 随线路数放宽；`Channel` 记录跨源来源接口名（`getCrossSourceName()`/`addCrossUrl(url, source, liveName)`/`findLine()`），`LiveCross` 传 `live.getName()`，`getLineText()` 拼 ` · 直播2`；新增 `LiveLines` 按频道记住 `STATE_READY` 的线路（`live_lines`），`LiveConfig.find()` 与两端 `setGroup()/refreshGroup()`/`crossSource()` 恢复。
-          - 本仓库 `patches/kitkat/0001…0058` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0059：记住的跨源线路下次打开频道自动恢复——`LiveLines` 记忆追加来源接口名（`序号@@@地址@@@来源`），新增 `needsCross()`；`restore()` 跨源记忆地址找不到时不按序号误切；两端 `fetch()` 检测 `needsCross` → `restoreCross()` 用 `LiveCross.appendAsync()` 补线并 `findLine(rememberedUrl)` 定位到记住的地址起播，补不到时 `Channel.crossFailed` 标记避免重复解析、退回本接口第 1 条，重新选频道/换台重置。
+          - 本仓库 `patches/kitkat/0001…0059` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

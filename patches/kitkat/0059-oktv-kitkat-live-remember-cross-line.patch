@@ -1,0 +1,255 @@
+From b8ea25e1086d3cbef44e68c280bae03b3fd4a002 Mon Sep 17 00:00:00 2001
+From: kitkat <kitkat@local>
+Date: Thu, 31 Dec 2026 13:46:15 +0800
+Subject: [PATCH] kitkat patch 0059: restore remembered cross-source live line
+ when reopening a channel
+
+---
+ .../android/tv/ui/activity/LiveActivity.java  | 31 +++++++++++++
+ .../android/tv/api/config/LiveLines.java      | 45 ++++++++++++++++---
+ .../com/fongmi/android/tv/bean/Channel.java   | 11 +++++
+ .../android/tv/ui/activity/LiveActivity.java  | 31 +++++++++++++
+ 4 files changed, 111 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 277c814..4af4786 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -805,6 +805,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         mPlayers.setPlayer(getPlayerType(item.getPlayerType()));
+         setArtwork(item.getLogo());
+         App.post(mR0, 100);
++        // 0059: 重新选频道/换台时重置跨源补线恢复失败标记，允许再次尝试恢复记住的跨源线路
++        item.setCrossFailed(false);
+         mChannel = item;
+         setPlayerView();
+         showInfo();
+@@ -844,6 +846,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+ 
+     private void fetch() {
+         if (mChannel == null) return;
++        // 0059: 上次成功播放的是跨源补入的线路、当前接口列表没有这条地址 → 先自动跨源补线并定位到该线路再起播
++        if (!crossing && !mChannel.isCrossFailed() && LiveLines.needsCross(getHome(), mChannel.getGroup(), mChannel)) {
++            restoreCross();
++            return;
++        }
+         // 0057: 播放前跳过黑名单线路；假如当前线路被拉黑，自动改用当前频道下一条未拉黑的线路
+         String before = mChannel.getCurrent();
+         if (!mChannel.skipBlocked()) {
+@@ -1071,6 +1078,30 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, GroupP
+         }
+     }
+ 
++    /** 0059: 打开频道时恢复上次成功播放的跨源线路——从其它直播源补入同名频道线路并定位到记住的那条地址，补不到再退回本接口线路 */
++    private void restoreCross() {
++        final Channel current = mChannel;
++        final int oldSize = current.getUrls().size();
++        crossing = true;
++        mPlayers.clear();
++        mPlayers.stop();
++        showProgress();
++        LiveCross.appendAsync(current, added -> {
++            crossing = false;
++            if (current != mChannel) return;
++            if (added > 0) {
++                int found = current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current));
++                current.setLine(found >= 0 ? found : oldSize);
++            } else {
++                // 其它直播源里已没有这条线路：标记失败避免每次起播重复解析，退回本接口第一条线路
++                current.setCrossFailed(true);
++                current.setLine(0);
++            }
++            setInfo();
++            fetch();
++        });
++    }
++
+     /** 0052: 跨直播源补线；补入后继续用新线路换源，补不到才走原来的自动换台/跨类逻辑 */
+     private void crossSource() {
+         final Channel current = mChannel;
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java b/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
+index 1aea45f..959ad45 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/LiveLines.java
+@@ -18,6 +18,8 @@ import java.util.Map;
+  * 0058: 按频道记住上次播放成功的线路。
+  * 播放成功（STATE_READY）时把当前线路序号与地址（忽略 $ 后缀）写入本地配置；
+  * 下次进入直播或重建列表时按「直播接口@@@分组@@@频道」恢复：优先按地址匹配，其次按记住的线路序号。
++ * 0059: 同时记录该线路的来源直播接口名（跨源补入的线路如「直播2」，本接口线路为空）。
++ * 记住的是跨源线路时，下次打开频道若当前接口列表里没有该地址，由 LiveActivity 自动跨源补线后定位到它（needsCross）。
+  */
+ public class LiveLines {
+ 
+@@ -56,17 +58,18 @@ public class LiveLines {
+         }
+     }
+ 
+-    /** 0058: 记录某频道播放成功的线路（序号 + 地址） */
++    /** 0058: 记录某频道播放成功的线路（序号 + 地址）；0059: 跨源线路追加来源接口名 */
+     public static synchronized void remember(Live home, Group group, Channel channel) {
+         if (home == null || home.getName().isEmpty() || group == null || channel == null) return;
+         if (channel.getUrls().isEmpty()) return;
+-        String value = channel.getLine() + SEP + base(channel.getCurrent());
++        String source = channel.getCrossSourceName();
++        String value = channel.getLine() + SEP + base(channel.getCurrent()) + SEP + source;
+         Map<String, String> map = load();
+         String key = key(home, group, channel);
+         if (value.equals(map.get(key))) return;
+         map.put(key, value);
+         save(map);
+-        LogFile.i(TAG, "remember key=" + key + " line=" + (channel.getLine() + 1));
++        LogFile.i(TAG, "remember key=" + key + " line=" + (channel.getLine() + 1) + " source=" + source);
+     }
+ 
+     /** 0058: 返回某频道上次播放成功线路的地址（去掉 $ 后缀）；没有记录返回空串 */
+@@ -74,22 +77,47 @@ public class LiveLines {
+         if (home == null || group == null || channel == null) return "";
+         String value = load().get(key(home, group, channel));
+         if (TextUtils.isEmpty(value)) return "";
+-        String[] splits = value.split(SEP, 2);
++        String[] splits = value.split(SEP, 3);
+         return splits.length > 1 ? splits[1] : "";
+     }
+ 
+-    /** 0058: 恢复某频道上次播放成功的线路；没有记录或无法匹配时返回 false */
++    /** 0059: 返回某频道上次播放成功线路的来源直播接口名（跨源线路如「直播2」）；本接口线路或没有记录返回空串 */
++    public static synchronized String rememberedSource(Live home, Group group, Channel channel) {
++        if (home == null || group == null || channel == null) return "";
++        String value = load().get(key(home, group, channel));
++        if (TextUtils.isEmpty(value)) return "";
++        String[] splits = value.split(SEP, 3);
++        return splits.length > 2 ? splits[2] : "";
++    }
++
++    /** 0059: 某频道上次播放成功的是跨源线路，而当前接口列表里没有这条地址（需要打开频道时自动跨源补线恢复） */
++    public static synchronized boolean needsCross(Live home, Group group, Channel channel) {
++        if (home == null || group == null || channel == null || channel.getUrls().isEmpty()) return false;
++        String value = load().get(key(home, group, channel));
++        if (TextUtils.isEmpty(value)) return false;
++        String[] splits = value.split(SEP, 3);
++        String url = splits.length > 1 ? splits[1] : "";
++        String source = splits.length > 2 ? splits[2] : "";
++        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(source)) return false;
++        // 已经被拉黑的线路不再尝试跨源恢复
++        if (LiveBlacklist.contains(url)) return false;
++        // 当前接口列表已包含这条线路（地址直接可用）→ 无需跨源补线
++        return channel.findLine(url) < 0;
++    }
++
++    /** 0058/0059: 恢复某频道上次播放成功的线路；没有记录或无法匹配时返回 false */
+     public static synchronized boolean restore(Live home, Group group, Channel channel) {
+         if (home == null || group == null || channel == null || channel.getUrls().isEmpty()) return false;
+         String value = load().get(key(home, group, channel));
+         if (TextUtils.isEmpty(value)) return false;
+-        String[] splits = value.split(SEP, 2);
++        String[] splits = value.split(SEP, 3);
+         int index = 0;
+         try {
+             index = Integer.parseInt(splits[0]);
+         } catch (Throwable ignored) {
+         }
+         String url = splits.length > 1 ? splits[1] : "";
++        String source = splits.length > 2 ? splits[2] : "";
+         int size = channel.getUrls().size();
+         // 1) 地址匹配（忽略 $ 后缀）
+         int found = channel.findLine(url);
+@@ -97,7 +125,10 @@ public class LiveLines {
+             if (channel.getLine() != found) channel.setLine(found);
+             return true;
+         }
+-        // 2) 地址已变化（列表刷新/线路更换）时按记住的线路序号恢复
++        // 0059: 记住的是跨源线路（来源接口名非空），当前接口列表里没有该地址：
++        // 不按序号误切到当前接口的其它线路，保留当前位置，等打开频道时由跨源补线恢复并定位到该地址
++        if (!TextUtils.isEmpty(source)) return false;
++        // 2) 本接口线路地址已变化（列表刷新/线路更换）时按记住的线路序号恢复
+         if (index >= 0 && index < size) {
+             if (channel.getLine() != index) channel.setLine(index);
+             return true;
+diff --git a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+index c0b9a93..e1f927a 100644
+--- a/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
++++ b/app/src/main/java/com/fongmi/android/tv/bean/Channel.java
+@@ -73,6 +73,8 @@ public class Channel {
+     private transient Map<String, Channel> cross;
+     // 0058: 跨直播源追加的线路 -> 来源直播接口名（如「直播2」），用于线路标注（临时字段，Gson 不序列化）
+     private transient Map<String, String> crossName;
++    // 0059: 上次成功线路为跨源线路，本次打开频道时已尝试跨源补线但没补回来（临时字段，避免每次起播重复下载解析其它源）
++    private transient boolean crossFailed;
+ 
+     private static String lineBase(String url) {
+         return TextUtils.isEmpty(url) ? "" : url.split("\\$")[0];
+@@ -99,6 +101,15 @@ public class Channel {
+         return name == null ? "" : name;
+     }
+ 
++    /** 0059: 本次打开频道时跨源补线恢复记住的跨源线路是否已失败（失败后不再重复尝试，重新选频道会重置） */
++    public boolean isCrossFailed() {
++        return crossFailed;
++    }
++
++    public void setCrossFailed(boolean crossFailed) {
++        this.crossFailed = crossFailed;
++    }
++
+     /** 0052: 追加一条来自其他直播源同名频道的线路；相同地址（忽略 $ 后缀）已存在时不重复追加 */
+     public boolean addCrossUrl(String url, Channel source) {
+         return addCrossUrl(url, source, "");
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+index 04aa712..163f441 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/LiveActivity.java
+@@ -797,6 +797,8 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+             mGroup.setPosition(mChannelAdapter.setSelected(item.group(mGroup)));
+             mPlayers.setPlayer(getPlayerType(item.getPlayerType()));
+             setArtwork(item.getLogo());
++            // 0059: 重新选频道/换台时重置跨源补线恢复失败标记，允许再次尝试恢复记住的跨源线路
++            item.setCrossFailed(false);
+             mChannel = item;
+             setPlayerView();
+             showInfo();
+@@ -879,6 +881,11 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+ 
+     private void fetch() {
+         if (mChannel == null) return;
++        // 0059: 上次成功播放的是跨源补入的线路、当前接口列表没有这条地址 → 先自动跨源补线并定位到该线路再起播
++        if (!crossing && !mChannel.isCrossFailed() && LiveLines.needsCross(getHome(), mChannel.getGroup(), mChannel)) {
++            restoreCross();
++            return;
++        }
+         // 0057: 播放前跳过黑名单线路；假如当前线路被拉黑，自动改用当前频道下一条未拉黑的线路
+         String before = mChannel.getCurrent();
+         if (!mChannel.skipBlocked()) {
+@@ -1122,6 +1129,30 @@ public class LiveActivity extends BaseActivity implements Clock.Callback, Custom
+         }
+     }
+ 
++    /** 0059: 打开频道时恢复上次成功播放的跨源线路——从其它直播源补入同名频道线路并定位到记住的那条地址，补不到再退回本接口线路 */
++    private void restoreCross() {
++        final Channel current = mChannel;
++        final int oldSize = current.getUrls().size();
++        crossing = true;
++        mPlayers.clear();
++        mPlayers.stop();
++        showProgress();
++        LiveCross.appendAsync(current, added -> {
++            crossing = false;
++            if (current != mChannel) return;
++            if (added > 0) {
++                int found = current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current));
++                current.setLine(found >= 0 ? found : oldSize);
++            } else {
++                // 其它直播源里已没有这条线路：标记失败避免每次起播重复解析，退回本接口第一条线路
++                current.setCrossFailed(true);
++                current.setLine(0);
++            }
++            setInfo();
++            fetch();
++        });
++    }
++
+     /** 0052: 跨直播源补线；补入后继续用新线路换源，补不到才走原来的自动换台/跨类逻辑 */
+     private void crossSource() {
+         final Channel current = mChannel;
+-- 
+2.55.0.windows.3
+

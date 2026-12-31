@@ -1,0 +1,47 @@
+From c1d09f83164c1def66f7f8245592dc427c419b2d Mon Sep 17 00:00:00 2001
+From: kitkat <kitkat@local>
+Date: Thu, 31 Dec 2026 16:23:03 +0800
+Subject: [PATCH] kitkat patch 0061: strip leading a prefix from external text
+ broadcast
+
+---
+ .../android/tv/receiver/TextInputReceiver.java      | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+index 733e807..8a74e73 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+@@ -16,13 +16,15 @@ import com.github.catvod.utils.LogFile;
+  * 不弹窗、不切页面、不模拟按键，所以不会触发输入法的组合输入状态。
+  *
+  * 发送示例（adb）：
+- *   adb shell am broadcast -a com.ok.text --es text "庆余年" -p com.ok
++ *   adb shell am broadcast -a com.ok.text --es text "a庆余年" -p com.ok   -> 写入「庆余年」
++ *   adb shell am broadcast -a com.ok.text --es text "a" -p com.ok         -> 清空输入框
+  * 外部应用（Java）：
+- *   Intent i = new Intent("com.ok.text").setPackage("com.ok").putExtra("text", "庆余年");
++ *   Intent i = new Intent("com.ok.text").setPackage("com.ok").putExtra("text", "a庆余年");
+  *   context.sendBroadcast(i);
+  * 其中 action 也可用 {@link #getAction()} 取得；文本可放在 text / value / content /
+- * Intent.EXTRA_TEXT 任一 extra 里。0060: 文本为空（extra 为空串或没带文本）时照样整段写入空内容，
+- * 即把当前输入框清空，例如：adb shell am broadcast -a com.ok.text --es text "" -p com.ok
++ * Intent.EXTRA_TEXT 任一 extra 里。0061: 外部统一在文本前加字母 a（避免空文本被广播工具丢弃），
++ * 接收时去掉最前面的一个 a；只剩 a（剥完为空串）也照样整段替换以清空输入框。
++ * 0060: 不带 a 前缀的空串（extra 为空串或没带文本）同样按清空处理，兼容旧调用。
+  */
+ public class TextInputReceiver extends BroadcastReceiver {
+ 
+@@ -37,6 +39,9 @@ public class TextInputReceiver extends BroadcastReceiver {
+     public void onReceive(Context context, Intent intent) {
+         if (intent == null) return;
+         String text = getText(intent);
++        // 0061: 外部广播统一在文本前加字母 a，这里只剥掉最前面的一个 a；
++        // 剥完为空串（原文只有 "a"）也是合法内容，照样整段替换以清空输入框
++        if (text.startsWith("a")) text = text.substring(1);
+         // 0060: 空文本是合法内容——表示把当前输入框整段清空（以前直接跳过导致无法清空）
+         boolean ok = TextInput.replace(text);
+         LogFile.d("TextInputReceiver", "action=" + intent.getAction() + " len=" + text.length() + " ok=" + ok + " text=" + TextInput.preview(text));
+-- 
+2.55.0.windows.3
+

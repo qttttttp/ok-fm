@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 五十八个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 六十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -75,9 +75,11 @@
 | `0057-oktv-kitkat-live-blacklist.patch` | 11（新增 1，修改 10） | 直播连接黑名单：在直播控制栏新增「拉黑」按钮，点击把当前正在播放的线路地址加入黑名单并立即跳到当前频道下一条未拉黑线路；长按打开黑名单管理（列出当前源命中的线路，可清空或逐条移除）；持久化在 `live_blacklist`；播放/选频道/手动与自动换源/跨源补线/订阅刷新重绑都会跳过黑名单地址，当前频道全部被拉黑时提示而不播放 |
 | `0058-oktv-kitkat-live-autoswitch-line-memory.patch` | 7（新增 1，修改 6） | 直播加载地址失败立即续换源 + 跨源线路标注来源接口名 + 按频道记住播放成功的线路：任何加载地址错误（错误代码 -1 或 Exo/IJK 任意错误码）直接按当前线路不可用处理，不再同线路反复重试/切播放器，立刻换下一条线路，本接口全部失败后直接跨源补线、跨源也失败才换台；失败上限随线路数放宽避免中途停掉自动换源；跨源补入的线路在线路标注后附带来源接口名（如「线路 6 · 直播2」）；播放成功（STATE_READY）按频道记住线路（序号+地址），下次打开直播/重建列表/跨源补线自动恢复 |
 | `0059-oktv-kitkat-live-remember-cross-line.patch` | 4（修改 4） | 跨源线路也记住并在下次打开频道时直接恢复：线路记忆新增来源直播接口名（如「直播2」），记住的是跨源线路而当前接口列表没有该地址时，打开频道自动跨源补线并定位到这条线路再起播（补不到才退回本接口第 1 条，且本次不再重复补线）；跨源补线恢复失败标记 `crossFailed` 在重新选频道/换台时重置 |
+| `0060-oktv-kitkat-text-broadcast-clear.patch` | 2（修改 2） | 文本广播允许空文本整段写入以清空当前输入框：`TextInput.replace()` 不再跳过空串（null 规整为空串）、新增 `hasPending` 使空文本也能在输入框尚未出现时暂存 5 分钟；`TextInputReceiver.getText()` 按 `== null` 回退取 text/value/content/EXTRA_TEXT，全空返回空串，不再忽略 |
+| `0061-oktv-kitkat-text-broadcast-prefix.patch` | 1（修改 1） | 外部广播统一在文本前加字母 a 避免空文本被工具丢弃：`TextInputReceiver.onReceive()` 剥掉最前面的一个 a 后整段写入；只剩 a（剥完为空串）同样执行替换清空；不带 a 前缀的旧调用（含空串）仍兼容 |
 
 
-五十八个补丁按 0001 → 0002 → … → 0059 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+六十个补丁按 0001 → 0002 → … → 0061 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1207,6 +1209,7 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0057 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：42 executed / 487 up-to-date，13m23s）；签名产物 `leanback` 31,197,785 B / `leanbackPy` 43,028,498 B / `mobile` 43,069,028 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；`aapt2 dump resources` 两端均含 `live_blacklist_title` 与 `play_blacklist`；R8 `mapping.txt` 三端均含 `LiveBlacklist` 类（`showManage`/`getLiveBlacklist`/`onBlacklist`/`prevLine` 及对应 lambda，`isBlocked`/`skipBlocked`/`nextLine` 已被内联混淆）；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`b1ba048a…` / `0cdfe6ae…` / `9e6478ff…`）|
 | 0058 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，12m51s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,073,124 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端均含 `LiveLines` 类（`remember`/`restore`/`restoreAll`/`rememberedUrl`/`getLiveLines`/`putLiveLines`/`getMaxError`/`onErrorEvent`，`getCrossSourceName`/`findLine` 已内联混淆）；`git apply --check` 在 `wf0058apply`（0054+0056+0057 基线）零冲突，`wf0058apply` 运行 `check0058.sh` 输出「结构校验通过」；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`82af6b78…` / `247a84d5…` / `186f12aa…`）|
 | 0059 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：28 executed / 501 up-to-date，13m7s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,073,124 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端计数 `LiveLines` 类=1 / `needsCross`=1 / `restoreCross`=2 / `onErrorEvent`=376/376/309（`rememberedSource`/`isCrossFailed`/`setCrossFailed` 已被内联混淆）；`git apply --check` 在 `wf0059apply`（0057 基线 + 0058）零冲突，`wf0059apply` 运行 `check0059.sh` 输出「结构校验通过」；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`ea91f4ea…` / `aad75050…` / `6773d7b0…`）|
+| 0060/0061 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：21 executed / 508 up-to-date，9m40s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,069,028 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端计数 `LiveLines` 类=1 / `needsCross`=1 / `restoreCross`=2 / `TextInputReceiver` 类=1（leanback/leanbackPy，mobile 无广播接收器）/ `hasPending`=12/12/11 / `onErrorEvent`=376/376/309；`git apply --check` 在 `wf0061apply`（0059 基线 + 0060 + 0061）零冲突，`wf0061apply` 运行 `check0061.sh` 输出「结构校验通过」；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（87ef48e7 / 30475528 / 6ef64de5）|
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1555,7 +1558,27 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
   - `Channel` 新增 transient `crossFailed` 字段与 `isCrossFailed()/setCrossFailed()`；两端重新选频道/换台时（leanback `setChannel()`、mobile `onItemClick(Channel)`）重置 `setCrossFailed(false)`，允许再次尝试恢复；重新进入直播页/重建列表（新频道对象）同样会重新尝试。
 - **新增/修改文件**：`LiveLines.java`、`Channel.java`、两端 `LiveActivity.java`（4 个文件，对应 `wfcheck43` 的 `check0059.sh` 结构校验断言）。
 
-## 六十五、Android 4.4 上的已知边界
+## 六十五、0060：文本广播空文本整段写入以清空输入框（2 个文件，修改 2）
+
+需求：空文本跳过，导致文本不能被全部清空。
+
+- **问题**：0046 引入的电视端外部文本注入在 `TextInputReceiver.onReceive()` 与 `TextInput.replace()` 里都把空文本当作无效输入直接跳过，因此外部广播无法把当前输入框里已有的内容全部清空。
+- **`TextInputReceiver`**：`getText()` 依次从 `text` / `value` / `content` / `Intent.EXTRA_TEXT`（含 CharSequence）取文本时改为按 `== null` 回退（不再按 `TextUtils.isEmpty` 回退），全都没有时返回 `""`；`onReceive()` 去掉空文本忽略分支，直接 `TextInput.replace(text)`。
+- **`TextInput`**：`replace()` 去掉 `TextUtils.isEmpty` 跳过逻辑，`text == null` 规整为空串，调用 `setText("")` 一次清空输入框；新增 `hasPending` 标记与 `pending` 分开保存，使空文本在没有可用输入框时也能暂存（最多 5 分钟，等输入框出现/页面回到前台后自动写入），不再误判为「没有待写入内容」。
+- **发送示例**：`adb shell am broadcast -a com.ok.text --es text "" -p com.ok`（兼容旧 action `com.ok.text` 与 `getAction()`）。
+
+## 六十六、0061：文本广播去掉最前面的 a 前缀（1 个文件，修改 1）
+
+需求：在所有文本前面加字母 a，输入时去掉最前面的 a，如果是空字符也替换。
+
+- **协议**：外部发送广播时统一在要注入的文本前加一个小写字母 `a`（避免某些广播工具/系统把空 extra 丢弃），`TextInputReceiver.onReceive()` 取到文本后执行 `if (text.startsWith("a")) text = text.substring(1);`，只剥掉最前面的一个 `a`，再 `TextInput.replace(text)` 整段替换。
+- **清空**：发送 `a` 时剥掉前缀得到空串，0060 已允许空串整段写入，因此直接清空当前输入框；发送 `a庆余年` 写入「庆余年」；发送 `aapple` 写入「apple」。
+- **兼容**：不带 `a` 前缀的旧调用（例如直接发 `庆余年` 或发空串 `""`）仍按原文本整段替换，不受影响。
+- **发送示例**：
+  - `adb shell am broadcast -a com.ok.text --es text "a庆余年" -p com.ok` → 输入框变为「庆余年」
+  - `adb shell am broadcast -a com.ok.text --es text "a" -p com.ok` → 清空输入框
+
+## 六十七、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1603,3 +1626,4 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 44. **直播连接黑名单（0057）**：黑名单只按「线路地址（去掉 `$` 名称后的 URL）」匹配，不区分直播源：同一个地址在直播1、直播2、订阅源里都会被跳过；想恢复某条线路可长按控制栏「拉黑」按钮打开管理对话框逐条移除或清空。当前频道所有线路都被拉黑时不会播放并提示「当前频道所有线路都已在黑名单中」；黑名单记录的地址不会再被自动换源、跨源补线或离线缓存恢复后的重绑选中（离线列表仍会显示，只是起播时跳过）。
 45. **直播线路记忆与自动换源（0058）**：线路记忆按「直播源名 + 分组名 + 频道名」分别保存，播放成功（`STATE_READY`）才写入，恢复时先按地址匹配再按序号；同名频道在不同直播源之间互不影响，线路地址变换（源更新/跨源补线）后若地址已不在列表则退回记住的序号。地址加载类错误（`Type.URL`，含 -1 与 -2/-3/-4 等 Exo/IJK 错误码）每条线路只计一次失败并立即换下一条，不再同线路重试；失败上限随线路数放宽（至少 20 条线路+10），极多线路的频道会尝试更久，属于预期行为。
 46. **跨源线路记忆（0059）**：线路记忆按「直播源名 + 分组名 + 频道名」保存来源接口名；记住的是跨源线路时，下次打开该频道会先在后台重新跨源补线（读取其它直播源，可能耗时数秒）再定位到那条地址起播，若该地址已被拉黑或其它直播源已没有这条线路，则本次退回本接口线路起播（同一频道不重复尝试，重新选频道或重新进入直播页会再试一次）。
+47. **文本广播清空与 a 前缀协议（0060/0061）**：外部向电视端注入文本时可在文本前加字母 `a`（`a内容` 写入「内容」，`a` 清空输入框），接收器剥掉最前面的一个 `a` 后整段替换当前输入框；不带 `a` 前缀的旧广播（含空串）同样可按整段替换/清空处理。接收器仅声明在 leanback 端，手机端没有该广播入口。

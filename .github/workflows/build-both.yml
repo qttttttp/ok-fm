@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 58 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 60 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -775,6 +775,19 @@ jobs:
               grep -q 'current.findLine(LiveLines.rememberedUrl(getHome(), current.getGroup(), current))' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 跨源恢复未定位记住的地址"; exit 1; }
               grep -q 'item.setCrossFailed(false)' app/src/$f/java/com/fongmi/android/tv/ui/activity/LiveActivity.java || { echo "!! 0059 $f 重新选频道未重置跨源恢复失败标记"; exit 1; }
           done
+          # 0060: 文本广播空文本整段写入（清空当前输入框）
+          grep -q 'hasPending' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0060 TextInput 缺少空文本暂存标记"; exit 1; }
+          grep -q 'if (!hasPending) return;' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0060 TextInput 暂存逻辑仍按空串判断"; exit 1; }
+          grep -q 'replace skip empty' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java && { echo "!! 0060 TextInput 仍跳过空文本"; exit 1; } || true
+          grep -q 'if (text == null) text = "";' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0060 TextInput 未把 null 规整为空串"; exit 1; }
+          grep -q 'empty text, ignored' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java && { echo "!! 0060 广播接收器仍忽略空文本"; exit 1; } || true
+          grep -q 'TextInput.replace(text)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0060 广播接收器未调用 replace"; exit 1; }
+          grep -q 'if (text == null) text = intent.getStringExtra("value")' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0060 广播接收器取文本仍按空串回退"; exit 1; }
+          grep -q 'return text == null ? "" : text;' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0060 广播接收器未返回空串"; exit 1; }
+          # 0061: 文本广播去掉最前面的 a 前缀，剥完为空串也照样替换（清空输入框）
+          grep -q 'if (text.startsWith("a")) text = text.substring(1);' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器未去掉前缀 a"; exit 1; }
+          grep -q '0061: 外部广播统一在文本前加字母 a' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器缺少前缀说明"; exit 1; }
+          grep -q 'TextInput.replace(text)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器未调用 replace"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1210,7 +1223,8 @@ jobs:
           - 0057：直播连接黑名单——两端直播控制栏「换源」后新增「拉黑」按钮：点击 `LiveBlacklist.add(mChannel.getCurrent())` 把当前线路加入黑名单并跳到下一条未拉黑线路，长按打开 `LiveBlacklist.showManage()` 管理（列出当前源命中的线路，可清空/逐条移除）；`Channel.isBlocked()/skipBlocked()` + `nextLine()/prevLine()` 跳过黑名单，`isOnly()/isLast()` 按未拉黑线路计算，`LiveActivity.fetch()` 播放前跳过（全部被拉黑时错误提示且不播放），跨源补线 `LiveCross` 不追加黑名单地址；持久化在 `live_blacklist`。
           - 0058：直播加载失败续换源、跨源线路标注来源接口名与按频道记住播放线路——两端 `LiveActivity.onErrorEvent` 对 `event.isUrl()` 直接换下一条线路（每条线路只计一次失败，不再同线路重试/切播放器），`getMaxError()` 随线路数放宽；`Channel` 记录跨源来源接口名（`getCrossSourceName()`/`addCrossUrl(url, source, liveName)`/`findLine()`），`LiveCross` 传 `live.getName()`，`getLineText()` 拼 ` · 直播2`；新增 `LiveLines` 按频道记住 `STATE_READY` 的线路（`live_lines`），`LiveConfig.find()` 与两端 `setGroup()/refreshGroup()`/`crossSource()` 恢复。
           - 0059：记住的跨源线路下次打开频道自动恢复——`LiveLines` 记忆追加来源接口名（`序号@@@地址@@@来源`），新增 `needsCross()`；`restore()` 跨源记忆地址找不到时不按序号误切；两端 `fetch()` 检测 `needsCross` → `restoreCross()` 用 `LiveCross.appendAsync()` 补线并 `findLine(rememberedUrl)` 定位到记住的地址起播，补不到时 `Channel.crossFailed` 标记避免重复解析、退回本接口第 1 条，重新选频道/换台重置。
-          - 本仓库 `patches/kitkat/0001…0059` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0060/0061：文本广播空文本整段写入清空输入框 + 外部统一加字母 a 前缀——`TextInput.replace()` 不再跳过空串、`hasPending` 支持空文本暂存；`TextInputReceiver` 剥掉最前面的一个 `a` 后调用 `TextInput.replace()`，发送 `a` 即清空输入框，不带前缀的旧调用仍兼容。
+          - 本仓库 `patches/kitkat/0001…0061` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

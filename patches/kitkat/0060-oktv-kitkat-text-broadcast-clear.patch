@@ -1,0 +1,131 @@
+From b2f25b6b2b3cb7a8bc6fd8ef666ccc8e632d735c Mon Sep 17 00:00:00 2001
+From: kitkat <kitkat@local>
+Date: Thu, 31 Dec 2026 16:14:14 +0800
+Subject: [PATCH] kitkat patch 0060: allow empty text broadcast to clear the
+ focused input
+
+---
+ .../android/tv/receiver/TextInputReceiver.java | 18 ++++++++----------
+ .../com/fongmi/android/tv/utils/TextInput.java | 15 +++++++++------
+ 2 files changed, 17 insertions(+), 16 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+index 52d8016..733e807 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java
+@@ -3,7 +3,6 @@ package com.fongmi.android.tv.receiver;
+ import android.content.BroadcastReceiver;
+ import android.content.Context;
+ import android.content.Intent;
+-import android.text.TextUtils;
+ 
+ import com.fongmi.android.tv.BuildConfig;
+ import com.fongmi.android.tv.utils.TextInput;
+@@ -22,7 +21,8 @@ import com.github.catvod.utils.LogFile;
+  *   Intent i = new Intent("com.ok.text").setPackage("com.ok").putExtra("text", "庆余年");
+  *   context.sendBroadcast(i);
+  * 其中 action 也可用 {@link #getAction()} 取得；文本可放在 text / value / content /
+- * Intent.EXTRA_TEXT 任一 extra 里。
++ * Intent.EXTRA_TEXT 任一 extra 里。0060: 文本为空（extra 为空串或没带文本）时照样整段写入空内容，
++ * 即把当前输入框清空，例如：adb shell am broadcast -a com.ok.text --es text "" -p com.ok
+  */
+ public class TextInputReceiver extends BroadcastReceiver {
+ 
+@@ -37,20 +37,18 @@ public class TextInputReceiver extends BroadcastReceiver {
+     public void onReceive(Context context, Intent intent) {
+         if (intent == null) return;
+         String text = getText(intent);
+-        if (TextUtils.isEmpty(text)) {
+-            LogFile.w("TextInputReceiver", "action=" + intent.getAction() + " empty text, ignored");
+-            return;
+-        }
++        // 0060: 空文本是合法内容——表示把当前输入框整段清空（以前直接跳过导致无法清空）
+         boolean ok = TextInput.replace(text);
+         LogFile.d("TextInputReceiver", "action=" + intent.getAction() + " len=" + text.length() + " ok=" + ok + " text=" + TextInput.preview(text));
+     }
+ 
++    /** 0060: 依次取 text / value / content / EXTRA_TEXT；都没有或都是 null 时返回空串（用于清空输入框）；文本本身原样保留（含空白） */
+     private String getText(Intent intent) {
+         String text = intent.getStringExtra("text");
+-        if (TextUtils.isEmpty(text)) text = intent.getStringExtra("value");
+-        if (TextUtils.isEmpty(text)) text = intent.getStringExtra("content");
+-        if (TextUtils.isEmpty(text)) text = intent.getStringExtra(Intent.EXTRA_TEXT);
+-        if (TextUtils.isEmpty(text)) {
++        if (text == null) text = intent.getStringExtra("value");
++        if (text == null) text = intent.getStringExtra("content");
++        if (text == null) text = intent.getStringExtra(Intent.EXTRA_TEXT);
++        if (text == null) {
+             CharSequence seq = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+             if (seq != null) text = seq.toString();
+         }
+diff --git a/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java b/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
+index 217ff20..0cb1048 100644
+--- a/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
++++ b/app/src/main/java/com/fongmi/android/tv/utils/TextInput.java
+@@ -3,7 +3,6 @@ package com.fongmi.android.tv.utils;
+ import android.app.Activity;
+ import android.os.SystemClock;
+ import android.text.InputType;
+-import android.text.TextUtils;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.EditText;
+@@ -36,6 +35,8 @@ public class TextInput {
+     private static WeakReference<EditText> lastFocus = new WeakReference<>(null);
+     private static String pending = "";
+     private static long pendingAt = 0;
++    // 0060: 暂存标记单独保存——空文本（用于清空输入框）也是合法的待写入内容，不能靠 pending 是否为空判断
++    private static boolean hasPending = false;
+ 
+     /** Activity 在 setContentView 之后调用。 */
+     public static void attach(Activity activity) {
+@@ -109,12 +110,10 @@ public class TextInput {
+     /**
+      * 把文本整段写入当前输入框：setText 会替换掉输入框里已有的全部内容（并只触发一次
+      * TextWatcher），随后把光标移到末尾。没有可用输入框时暂存，等输入框出现后自动写入。
++     * 0060: 允许空文本（空串）整段写入——用于把输入框内容全部清空。
+      */
+     public static boolean replace(String text) {
+-        if (TextUtils.isEmpty(text)) {
+-            LogFile.w("TextInput", "replace skip empty");
+-            return false;
+-        }
++        if (text == null) text = "";
+         if (text.length() > MAX_LENGTH) {
+             text = text.substring(0, MAX_LENGTH);
+             LogFile.w("TextInput", "replace truncated to " + MAX_LENGTH);
+@@ -123,9 +122,11 @@ public class TextInput {
+         if (editText == null) {
+             pending = text;
+             pendingAt = SystemClock.elapsedRealtime();
++            hasPending = true;
+             LogFile.w("TextInput", "replace no input, pending len=" + text.length() + " text=" + preview(text));
+             return false;
+         }
++        hasPending = false;
+         pending = "";
+         return write(editText, text);
+     }
+@@ -147,9 +148,10 @@ public class TextInput {
+     }
+ 
+     private static void applyPending() {
+-        if (TextUtils.isEmpty(pending)) return;
++        if (!hasPending) return;
+         if (SystemClock.elapsedRealtime() - pendingAt > PENDING_TTL) {
+             pending = "";
++            hasPending = false;
+             return;
+         }
+         if (App.activity() == null) return;
+@@ -157,6 +159,7 @@ public class TextInput {
+         if (editText == null) return;
+         String text = pending;
+         pending = "";
++        hasPending = false;
+         LogFile.d("TextInput", "apply pending len=" + text.length());
+         write(editText, text);
+     }
+-- 
+2.55.0.windows.3
+

@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 60 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 61 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -788,6 +788,17 @@ jobs:
           grep -q 'if (text.startsWith("a")) text = text.substring(1);' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器未去掉前缀 a"; exit 1; }
           grep -q '0061: 外部广播统一在文本前加字母 a' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器缺少前缀说明"; exit 1; }
           grep -q 'TextInput.replace(text)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0061 广播接收器未调用 replace"; exit 1; }
+          # 0062: text 广播 append=true 时在光标前插入，不整段替换
+          grep -q 'private boolean isAppend(Intent intent)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0062 广播接收器缺少 isAppend"; exit 1; }
+          grep -q 'intent.getBooleanExtra("append", false)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0062 未读取 append 布尔扩展"; exit 1; }
+          grep -q 'equalsIgnoreCase(intent.getStringExtra("append"))' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0062 未兼容字符串 append"; exit 1; }
+          grep -q 'append ? TextInput.insert(text) : TextInput.replace(text)' app/src/leanback/java/com/fongmi/android/tv/receiver/TextInputReceiver.java || { echo "!! 0062 未按 append 分支写入"; exit 1; }
+          grep -q 'public static boolean insert(String text)' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 TextInput 缺少 insert"; exit 1; }
+          grep -q 'private static boolean insertWrite(EditText editText, String text)' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 TextInput 缺少 insertWrite"; exit 1; }
+          grep -q 'editable.insert(pos, value)' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 未在光标位置插入"; exit 1; }
+          grep -q 'editText.getSelectionStart()' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 未取光标位置"; exit 1; }
+          grep -q 'pendingAppend' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 暂存未区分 append 模式"; exit 1; }
+          grep -q 'if (append) insertWrite(editText, text);' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 暂存未按 append 模式写入"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1224,7 +1235,8 @@ jobs:
           - 0058：直播加载失败续换源、跨源线路标注来源接口名与按频道记住播放线路——两端 `LiveActivity.onErrorEvent` 对 `event.isUrl()` 直接换下一条线路（每条线路只计一次失败，不再同线路重试/切播放器），`getMaxError()` 随线路数放宽；`Channel` 记录跨源来源接口名（`getCrossSourceName()`/`addCrossUrl(url, source, liveName)`/`findLine()`），`LiveCross` 传 `live.getName()`，`getLineText()` 拼 ` · 直播2`；新增 `LiveLines` 按频道记住 `STATE_READY` 的线路（`live_lines`），`LiveConfig.find()` 与两端 `setGroup()/refreshGroup()`/`crossSource()` 恢复。
           - 0059：记住的跨源线路下次打开频道自动恢复——`LiveLines` 记忆追加来源接口名（`序号@@@地址@@@来源`），新增 `needsCross()`；`restore()` 跨源记忆地址找不到时不按序号误切；两端 `fetch()` 检测 `needsCross` → `restoreCross()` 用 `LiveCross.appendAsync()` 补线并 `findLine(rememberedUrl)` 定位到记住的地址起播，补不到时 `Channel.crossFailed` 标记避免重复解析、退回本接口第 1 条，重新选频道/换台重置。
           - 0060/0061：文本广播空文本整段写入清空输入框 + 外部统一加字母 a 前缀——`TextInput.replace()` 不再跳过空串、`hasPending` 支持空文本暂存；`TextInputReceiver` 剥掉最前面的一个 `a` 后调用 `TextInput.replace()`，发送 `a` 即清空输入框，不带前缀的旧调用仍兼容。
-          - 本仓库 `patches/kitkat/0001…0061` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0062：文本广播 append=true 在光标前插入——`TextInputReceiver.isAppend()` 兼容 boolean/字符串 `append=true`，剥掉前缀 `a` 后调用 `TextInput.insert()` 用 `Editable.insert(selectionStart, value)` 插入而不整段替换，`pendingAppend` 支持暂存追加。
+          - 本仓库 `patches/kitkat/0001…0062` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

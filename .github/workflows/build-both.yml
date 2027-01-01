@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 61 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 62 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -705,8 +705,8 @@ jobs:
           grep -q 'MeasureSpec.getMode(heightMeasureSpec)' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java || { echo "!! 0055 CustomRecyclerView maxHeight 测量未按真实模式判断"; exit 1; }
           grep -q 'size > maxHeight' app/src/main/java/com/fongmi/android/tv/ui/custom/CustomRecyclerView.java || { echo "!! 0055 CustomRecyclerView maxHeight 比较逻辑缺失"; exit 1; }
           for f in leanback mobile; do
-              grep -q 'binding.recycler.setMaxHeight(max)' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0055 $f 直播弹窗未限制列表高度"; exit 1; }
-              grep -q 'ResUtil.getScreenHeight() - ResUtil.dp2px(240)' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0055 $f 直播弹窗未按屏幕高度兜底"; exit 1; }
+              grep -q 'binding.recycler.setMaxHeight(recyclerMax)' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0055/0063 $f 直播弹窗未限制列表高度"; exit 1; }
+              grep -q 'recyclerMax = px(' app/src/$f/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0063 $f 直播弹窗缺少列表初始上限"; exit 1; }
               grep -q 'importUrlBtn' app/src/$f/res/layout/dialog_live.xml || { echo "!! 0055 $f 直播弹窗缺少订阅网址按钮"; exit 1; }
               grep -q 'importBtn' app/src/$f/res/layout/dialog_live.xml || { echo "!! 0055 $f 直播弹窗缺少本地导入按钮"; exit 1; }
           done
@@ -799,6 +799,19 @@ jobs:
           grep -q 'editText.getSelectionStart()' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 未取光标位置"; exit 1; }
           grep -q 'pendingAppend' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 暂存未区分 append 模式"; exit 1; }
           grep -q 'if (append) insertWrite(editText, text);' app/src/main/java/com/fongmi/android/tv/utils/TextInput.java || { echo "!! 0062 暂存未按 append 模式写入"; exit 1; }
+          # 0063: 直播源弹窗宽度/高度/按钮布局按屏幕分辨率自适应
+          for f in app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java; do
+            grep -q 'private void prepareButtons(int depth)' "$f" || { echo "!! 0063 $f 缺少按钮自适应"; exit 1; }
+            grep -q 'private void fitRecyclerHeight(int depth)' "$f" || { echo "!! 0063 $f 缺少按可用高度校正"; exit 1; }
+            grep -q 'getWindowVisibleDisplayFrame(rect)' "$f" || { echo "!! 0063 $f 未取窗口可见区域"; exit 1; }
+            grep -q 'avail - chrome - padV - buttonsH' "$f" || { echo "!! 0063 $f 未按实际占用计算列表上限"; exit 1; }
+            grep -q 'box.setOrientation(LinearLayout.VERTICAL)' "$f" || { echo "!! 0063 $f 窄屏未改按钮竖排"; exit 1; }
+            grep -q 'getLineCount() > 1' "$f" || { echo "!! 0063 $f 未判断按钮文字折行"; exit 1; }
+          done
+          grep -q 'int width = Math.max((int) (dm.widthPixels \* 0.4f), px(300));' app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0063 电视端弹窗宽度未做最小宽度适配"; exit 1; }
+          grep -q 'params.width = Math.min(width, dm.widthPixels - px(24));' app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0063 电视端弹窗宽度未限制在屏宽内"; exit 1; }
+          grep -q 'binding.getRoot().post(this::prepareButtons);' app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0063 电视端未在显示后校正"; exit 1; }
+          grep -q 'binding.getRoot().post(this::prepareButtons);' app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0063 手机端未在显示后校正"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1236,7 +1249,8 @@ jobs:
           - 0059：记住的跨源线路下次打开频道自动恢复——`LiveLines` 记忆追加来源接口名（`序号@@@地址@@@来源`），新增 `needsCross()`；`restore()` 跨源记忆地址找不到时不按序号误切；两端 `fetch()` 检测 `needsCross` → `restoreCross()` 用 `LiveCross.appendAsync()` 补线并 `findLine(rememberedUrl)` 定位到记住的地址起播，补不到时 `Channel.crossFailed` 标记避免重复解析、退回本接口第 1 条，重新选频道/换台重置。
           - 0060/0061：文本广播空文本整段写入清空输入框 + 外部统一加字母 a 前缀——`TextInput.replace()` 不再跳过空串、`hasPending` 支持空文本暂存；`TextInputReceiver` 剥掉最前面的一个 `a` 后调用 `TextInput.replace()`，发送 `a` 即清空输入框，不带前缀的旧调用仍兼容。
           - 0062：文本广播 append=true 在光标前插入——`TextInputReceiver.isAppend()` 兼容 boolean/字符串 `append=true`，剥掉前缀 `a` 后调用 `TextInput.insert()` 用 `Editable.insert(selectionStart, value)` 插入而不整段替换，`pendingAppend` 支持暂存追加。
-          - 本仓库 `patches/kitkat/0001…0062` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0063：直播源弹窗分辨率适配——两端 `LiveDialog` 显示后按窗口可见区域实测可用高、按钮区与根内边距动态校正 `CustomRecyclerView` 最大高度（`fitRecyclerHeight`），按钮文字折行时自动上下排列（`prepareButtons`）；电视端弹窗宽度改为屏宽 40% 且至少 300dp、不超过屏宽 - 24dp。
+          - 本仓库 `patches/kitkat/0001…0063` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

@@ -1,0 +1,293 @@
+From 1f6f897eaf8e58c2213007d572ce392da51ca367 Mon Sep 17 00:00:00 2001
+From: kitkat <kitkat@local>
+Date: Fri, 1 Jan 2027 23:36:27 +0800
+Subject: [PATCH] kitkat patch 0063: adapt live source dialog width/height and
+ button layout to any screen resolution
+
+---
+ .../android/tv/ui/dialog/LiveDialog.java      | 97 ++++++++++++++++++-
+ .../android/tv/ui/dialog/LiveDialog.java      | 91 ++++++++++++++++-
+ 2 files changed, 179 insertions(+), 9 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 233371e..608a79b 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -2,12 +2,17 @@ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
+ import android.content.Intent;
++import android.graphics.Rect;
+ import android.text.InputType;
++import android.util.DisplayMetrics;
+ import android.view.LayoutInflater;
+ import android.view.View;
++import android.view.ViewGroup;
+ import android.view.WindowManager;
+ import android.widget.EditText;
+ import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.TextView;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ 
+@@ -22,7 +27,6 @@ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.Notify;
+-import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+@@ -33,6 +37,8 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     private final LiveAdapter adapter;
+     private final Activity activity;
+     private final AlertDialog dialog;
++    // 0063: 当前列表最大高度（像素），按弹窗实际可用高度校正
++    private int recyclerMax;
+ 
+     public static LiveDialog create(Activity activity) {
+         return new LiveDialog(activity);
+@@ -117,19 +123,100 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         binding.recycler.setHasFixedSize(true);
+         binding.recycler.setItemAnimator(null);
+         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
+-        // 0055: 按屏幕高度限制列表高度，避免直播源很多时把底部「本地导入 / 订阅网络地址」按钮挤出弹窗
+-        int max = Math.min(ResUtil.dp2px(296), Math.max(ResUtil.dp2px(96), ResUtil.getScreenHeight() - ResUtil.dp2px(240)));
+-        binding.recycler.setMaxHeight(max);
++        // 0055/0063: 列表先按 296dp 上限设置，弹窗显示后再按实际可用高度校正（适配任意分辨率与字体缩放）
++        recyclerMax = px(296);
++        binding.recycler.setMaxHeight(recyclerMax);
+         binding.recycler.post(() -> binding.recycler.scrollToPosition(LiveConfig.getHomeIndex()));
+     }
+ 
+     private void setDialog() {
+         if (adapter.getItemCount() == 0) return;
++        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+         WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
+-        params.width = (int) (ResUtil.getScreenWidth() * 0.4f);
++        // 0063: 弹窗宽度随屏幕分辨率自适应：屏宽 40% 且至少 300dp、不超过屏宽 - 24dp，
++        // 避免低分辨率/竖屏下两个底部按钮被挤成多行把弹窗撑出屏幕
++        int width = Math.max((int) (dm.widthPixels * 0.4f), px(300));
++        params.width = Math.min(width, dm.widthPixels - px(24));
+         dialog.getWindow().setAttributes(params);
+         dialog.getWindow().setDimAmount(0);
+         dialog.show();
++        binding.getRoot().post(this::prepareButtons);
++    }
++
++    /** 0063: 按钮文字在当前宽度下折行时改为上下排列，保证「本地导入 / 订阅网络地址」文字完整显示 */
++    private void prepareButtons() {
++        prepareButtons(0);
++    }
++
++    private void prepareButtons(int depth) {
++        if (dialog.getWindow() == null) return;
++        View root = binding.getRoot();
++        if (binding.importBtn.getWidth() == 0) {
++            // 首次 post 可能早于弹窗首次布局，等布局完成再判断文字是否折行
++            if (depth < 4) root.post(() -> prepareButtons(depth + 1));
++            return;
++        }
++        View group = (View) binding.importBtn.getParent();
++        if (group instanceof LinearLayout) {
++            LinearLayout box = (LinearLayout) group;
++            boolean wrapped = binding.importBtn.getLineCount() > 1 || binding.importUrlBtn.getLineCount() > 1;
++            if (wrapped && box.getOrientation() == LinearLayout.HORIZONTAL) {
++                box.setOrientation(LinearLayout.VERTICAL);
++                for (TextView btn : new TextView[]{binding.importBtn, binding.importUrlBtn}) {
++                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) btn.getLayoutParams();
++                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
++                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
++                    lp.weight = 0;
++                    btn.setLayoutParams(lp);
++                }
++                LinearLayout.LayoutParams second = (LinearLayout.LayoutParams) binding.importUrlBtn.getLayoutParams();
++                second.setMarginStart(0);
++                second.topMargin = px(8);
++                binding.importUrlBtn.setLayoutParams(second);
++                box.post(this::prepareButtons);
++                return;
++            }
++        }
++        fitRecyclerHeight(0);
++    }
++
++    /** 0063: 按弹窗实际可用高度校正列表上限，保证底部两个按钮始终在屏幕内（任意分辨率/密度/字体缩放下都成立） */
++    private void fitRecyclerHeight(int depth) {
++        if (dialog.getWindow() == null) return;
++        View root = binding.getRoot();
++        root.post(() -> {
++            if (dialog.getWindow() == null) return;
++            View buttons = (View) binding.importBtn.getParent();
++            if (buttons.getHeight() == 0 || root.getHeight() == 0) {
++                if (depth < 4) fitRecyclerHeight(depth + 1);
++                return;
++            }
++            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
++            int avail = dm.heightPixels;
++            Rect rect = new Rect();
++            dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
++            if (rect.height() > 0) avail = Math.min(avail, rect.height());
++            int buttonsH = buttons.getHeight();
++            ViewGroup.LayoutParams blp = buttons.getLayoutParams();
++            if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
++            int padV = root.getPaddingTop() + root.getPaddingBottom();
++            int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
++            // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
++            chrome = Math.max(px(64), Math.min(chrome, px(160)));
++            int max = Math.max(px(72), Math.min(px(296), avail - chrome - padV - buttonsH - px(8)));
++            if (max != recyclerMax) {
++                recyclerMax = max;
++                binding.recycler.setMaxHeight(max);
++            }
++        });
++    }
++
++    private int px(int dp) {
++        return px(activity.getResources().getDisplayMetrics(), dp);
++    }
++
++    private static int px(DisplayMetrics dm, int dp) {
++        return (int) (dp * dm.density + 0.5f);
+     }
+ 
+     @Override
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 3ccf83b..f551155 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -2,11 +2,16 @@ package com.fongmi.android.tv.ui.dialog;
+ 
+ import android.app.Activity;
+ import android.content.Intent;
++import android.graphics.Rect;
+ import android.text.InputType;
++import android.util.DisplayMetrics;
+ import android.view.LayoutInflater;
+ import android.view.View;
++import android.view.ViewGroup;
+ import android.widget.EditText;
+ import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.TextView;
+ 
+ import androidx.appcompat.app.AlertDialog;
+ import androidx.fragment.app.Fragment;
+@@ -22,7 +27,6 @@ import com.fongmi.android.tv.ui.adapter.LiveAdapter;
+ import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+ import com.fongmi.android.tv.utils.FileChooser;
+ import com.fongmi.android.tv.utils.Notify;
+-import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.TextInput;
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+ 
+@@ -34,6 +38,8 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     private DialogLiveBinding binding;
+     private LiveAdapter adapter;
+     private AlertDialog dialog;
++    // 0063: 当前列表最大高度（像素），按弹窗实际可用高度校正
++    private int recyclerMax;
+ 
+     public static LiveDialog create(Activity activity) {
+         return new LiveDialog(activity);
+@@ -137,9 +143,9 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         binding.recycler.setItemAnimator(null);
+         binding.recycler.setHasFixedSize(true);
+         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
+-        // 0055: 按屏幕高度限制列表高度，避免直播源很多/横屏时把底部「本地导入 / 订阅网络地址」按钮挤出弹窗
+-        int max = Math.min(ResUtil.dp2px(264), Math.max(ResUtil.dp2px(96), ResUtil.getScreenHeight() - ResUtil.dp2px(240)));
+-        binding.recycler.setMaxHeight(max);
++        // 0055/0063: 列表先按 264dp 上限设置，弹窗显示后再按实际可用高度校正（适配任意分辨率与字体缩放）
++        recyclerMax = px(264);
++        binding.recycler.setMaxHeight(recyclerMax);
+         binding.recycler.post(() -> binding.recycler.scrollToPosition(LiveConfig.getHomeIndex()));
+     }
+ 
+@@ -147,6 +153,83 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         if (adapter.getItemCount() == 0) return;
+         dialog.getWindow().setDimAmount(0);
+         dialog.show();
++        binding.getRoot().post(this::prepareButtons);
++    }
++
++    /** 0063: 按钮文字在当前宽度下折行时改为上下排列，保证「本地导入 / 订阅网络地址」文字完整显示 */
++    private void prepareButtons() {
++        prepareButtons(0);
++    }
++
++    private void prepareButtons(int depth) {
++        if (dialog.getWindow() == null) return;
++        View root = binding.getRoot();
++        if (binding.importBtn.getWidth() == 0) {
++            // 首次 post 可能早于弹窗首次布局，等布局完成再判断文字是否折行
++            if (depth < 4) root.post(() -> prepareButtons(depth + 1));
++            return;
++        }
++        View group = (View) binding.importBtn.getParent();
++        if (group instanceof LinearLayout) {
++            LinearLayout box = (LinearLayout) group;
++            boolean wrapped = binding.importBtn.getLineCount() > 1 || binding.importUrlBtn.getLineCount() > 1;
++            if (wrapped && box.getOrientation() == LinearLayout.HORIZONTAL) {
++                box.setOrientation(LinearLayout.VERTICAL);
++                for (TextView btn : new TextView[]{binding.importBtn, binding.importUrlBtn}) {
++                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) btn.getLayoutParams();
++                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
++                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
++                    lp.weight = 0;
++                    btn.setLayoutParams(lp);
++                }
++                LinearLayout.LayoutParams second = (LinearLayout.LayoutParams) binding.importUrlBtn.getLayoutParams();
++                second.setMarginStart(0);
++                second.topMargin = px(8);
++                binding.importUrlBtn.setLayoutParams(second);
++                box.post(this::prepareButtons);
++                return;
++            }
++        }
++        fitRecyclerHeight(0);
++    }
++
++    /** 0063: 按弹窗实际可用高度校正列表上限，保证底部两个按钮始终在屏幕内（任意分辨率/密度/字体缩放下都成立） */
++    private void fitRecyclerHeight(int depth) {
++        if (dialog.getWindow() == null) return;
++        View root = binding.getRoot();
++        root.post(() -> {
++            if (dialog.getWindow() == null) return;
++            View buttons = (View) binding.importBtn.getParent();
++            if (buttons.getHeight() == 0 || root.getHeight() == 0) {
++                if (depth < 4) fitRecyclerHeight(depth + 1);
++                return;
++            }
++            DisplayMetrics dm = root.getResources().getDisplayMetrics();
++            int avail = dm.heightPixels;
++            Rect rect = new Rect();
++            dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
++            if (rect.height() > 0) avail = Math.min(avail, rect.height());
++            int buttonsH = buttons.getHeight();
++            ViewGroup.LayoutParams blp = buttons.getLayoutParams();
++            if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
++            int padV = root.getPaddingTop() + root.getPaddingBottom();
++            int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
++            // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
++            chrome = Math.max(px(64), Math.min(chrome, px(160)));
++            int max = Math.max(px(72), Math.min(px(264), avail - chrome - padV - buttonsH - px(8)));
++            if (max != recyclerMax) {
++                recyclerMax = max;
++                binding.recycler.setMaxHeight(max);
++            }
++        });
++    }
++
++    private int px(int dp) {
++        return px(binding.getRoot().getResources().getDisplayMetrics(), dp);
++    }
++
++    private static int px(DisplayMetrics dm, int dp) {
++        return (int) (dp * dm.density + 0.5f);
+     }
+ 
+     @Override
+-- 
+2.55.0.windows.3
+

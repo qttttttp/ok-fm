@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 65 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 67 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -842,6 +842,12 @@ jobs:
           grep -q 'getResultLiveData()' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0066 VodFragment 缺少首页 LiveData 暴露"; exit 1; }
           grep -q 'observeHomeResult()' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/TypeFragment.java || { echo "!! 0066 TypeFragment 缺少首页结果订阅"; exit 1; }
           grep -q 'final ExecutorService pool = Executors.newFixedThreadPool(2);' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0066 SiteViewModel 未固定本次线程池引用"; exit 1; }
+          # 0067: 点播首页空结果自动重试（np.protect 加固 spider 首次 TLS 前静默失败返回空）
+          grep -q 'home empty attempt=' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0067 SiteViewModel 缺少首页空结果重试"; exit 1; }
+          grep -q 'for (int attempt = 1; attempt <= 3; attempt++)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0067 SiteViewModel 缺少首页重试循环"; exit 1; }
+          # 0068: 电视端分类 tab 点击切换到对应分类页（不再弹选源对话框）
+          grep -q 'int position = mAdapter.indexOf(item);' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0068 电视端分类点击未按位置切页"; exit 1; }
+          grep -q 'mBinding.pager.setCurrentItem(position);' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0068 电视端分类点击未 setCurrentItem 切页"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1283,7 +1289,9 @@ jobs:
           - 0064：手机版直播弹窗导入/订阅按钮与点播首页修复——两端 `LiveDialog` 空源也弹窗、按钮位置按屏幕坐标闭环校正；手机端 `VodFragment` 在 `categories` 为空时保留全部分类，`PageAdapter` 不再复用旧参数 Fragment。
           - 0065：直播弹窗背景四向 inset 置 0 完整包裹底部按钮、按实测非列表高度限高；手机端 `VodAdapter` 插入位置修正，`VodFragment` 同步移除旧分类页后重建全新 `PageAdapter`。
           - 0066：手机直播弹窗对齐电视端（MaterialComponents 弹窗主题 + 首帧前高度预算 + 电视宽度公式）；手机点播页首次 `initData` 主动加载首页、同站请求去重、首页 Tab 订阅父页 LiveData，`SiteViewModel` 修复跨池提交竞态。
-          - 本仓库 `patches/kitkat/0001…0066` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0067：点播首页空结果自动重试——`SiteViewModel.loadHome` type==3 分支对空列表重试至多 2 次（间隔 500ms），规避 np.protect 加固 spider 首次 TLS 前静默失败返回空。
+          - 0068：电视端分类 tab 点击直接 `setCurrentItem` 切到对应分类页（不再误弹选择主页源对话框）。
+          - 本仓库 `patches/kitkat/0001…0068` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

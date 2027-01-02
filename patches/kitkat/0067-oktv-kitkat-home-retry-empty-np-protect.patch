@@ -1,0 +1,51 @@
+From 9de452683a8f29db227973ab06223a288fa4f31e Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 13:44:48 +0800
+Subject: [PATCH] kitkat patch 0067: retry np-protect spider homeContent on
+ empty list (fix first-open blank vod home)
+
+---
+ .../android/tv/model/SiteViewModel.java       | 27 ++++++++++++++-----
+ 1 file changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index bba3261..102e443 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -120,13 +120,26 @@ public class SiteViewModel extends ViewModel {
+     private Result loadHome(Site site) throws Exception {
+         if (site.getType() == 3) {
+             Spider spider = getSpider(site, true);
+-            String homeContent = spider.homeContent(true);
+-            SpiderDebug.log(homeContent);
+-            Result result = Result.fromJson(homeContent);
+-            if (result.getList().size() > 0) return result;
+-            String homeVideoContent = spider.homeVideoContent();
+-            SpiderDebug.log(homeVideoContent);
+-            result.setList(Result.fromJson(homeVideoContent).getList());
++            // 0067: np.protect 加固 spider（如 DoubanSearch）首次网络调用可能在 TLS 层前静默失败返回空 list
++            // （其 homeList 内部 catch 异常返回空 ArrayList，不向上抛），缓存实例 warm up 后重试通常即可成功。
++            // 电视/手机两端点播首页都走这里，对「首页列表为空」重试至多 2 次，避免首次打开点播页空白。
++            String homeContent = "";
++            String homeVideoContent = "";
++            Result result = null;
++            for (int attempt = 1; attempt <= 3; attempt++) {
++                homeContent = spider.homeContent(true);
++                SpiderDebug.log(homeContent);
++                result = Result.fromJson(homeContent);
++                if (!result.getList().isEmpty()) return result;
++                homeVideoContent = spider.homeVideoContent();
++                SpiderDebug.log(homeVideoContent);
++                result.setList(Result.fromJson(homeVideoContent).getList());
++                if (!result.getList().isEmpty()) return result;
++                if (attempt < 3) {
++                    LogFile.d("SiteViewModel", "home empty attempt=" + attempt + " list=" + result.getList().size() + " types=" + result.getTypes().size() + " spider=" + spider.getClass().getName() + " len=" + homeContent.length() + "/" + homeVideoContent.length() + ", retry");
++                    Thread.sleep(500);
++                }
++            }
+             // 0043: 首页空列表时记录原始返回长度与 spider 实例，区分「加固壳静默失败返回空」与「站点本身无内容」
+             if (result.getList().isEmpty()) LogFile.d("SiteViewModel", "home empty raw len=" + homeContent.length() + "/" + homeVideoContent.length() + " spider=" + spider.getClass().getName());
+             return result;
+-- 
+2.55.0.windows.3
+

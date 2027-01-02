@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 六十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 六十七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -82,9 +82,11 @@
 | `0064-oktv-kitkat-mobile-live-buttons-vod-home.patch` | 4（修改 4） | 手机版直播源弹窗导入/订阅按钮与点播首页列表修复：两端 `LiveDialog` 去掉空直播源列表不弹窗的拦截（空源也能打开弹窗导入/订阅），列表高度在预算基础上按按钮实测屏幕坐标闭环微调（`fitRecyclerHeight`），手机端弹窗宽度自适应加宽（上限 420dp）、根内边距调为 16dp；手机端 `VodFragment.handle` 在 `categories` 为空或未匹配时保留蜘蛛全部首页分类，ViewPager `PageAdapter` 改为 `POSITION_NONE` 并用 `super.destroyItem` 销毁旧页，切站后不再复用旧参数 Fragment |
 | `0065-oktv-kitkat-dialog-inset-vod-pager.patch` | 4（修改 4） | 直播弹窗背景 inset 与手机豆瓣列表二次修复：两端 `LiveDialog` 四向 `backgroundInset` 全部置 0（消除 Material3 背景缩进导致底部按钮画在弹窗卡片外的问题），`show()` 后显式 `setLayout(width, WRAP_CONTENT)` 并按实测非列表总高度计算列表上限、保留按钮底边屏幕坐标闭环复核；手机端 `VodAdapter.addAll` 插入位置修正为 `mItems.size()`（原 `+1` 使首插全部错位），`VodFragment` 改为同步移除全部旧 `TypeFragment` 后再挂全新 `PageAdapter`（消除旧 tag 找回旧参数 Fragment） |
 | `0066-oktv-kitkat-live-dialog-tv-align-vod-first-load.patch` | 6（修改 6） | 手机直播弹窗整体对齐电视端 + 点播页首次空白根治：手机 `LiveDialog` 复用电视端 builder 参数顺序、宽度公式、`SpaceItemDecoration(1,16)`、296dp 列表结构与 `setDialog()` 流程，弹窗主题显式指定 `LiveSourceDialog`（parent `Theme.MaterialComponents.Light.Dialog.Alert`，与电视端 MaterialComponents 弹窗一致，摆脱手机 Material3 弹窗样式差异），首帧前即按可视高扣除 140dp 预留计算列表上限；手机点播页补 `initData()` 首次主动 `homeContent()`（同站请求中去重、空 home key 等配置完成广播），首页推荐 Tab 订阅父页 `getResultLiveData()`（数据晚到自动刷新），`SiteViewModel.execute` 改用局部 final 线程池引用避免跨池提交取消 |
+| `0067-oktv-kitkat-home-retry-empty-np-protect.patch` | 1（修改 1） | 电视/手机两端点播首页首次空白根治：`SiteViewModel.loadHome` 的 type==3（spider jar）分支对「首页列表为空」自动重试至多 2 次（间隔 500ms），规避 np.protect 加固 spider（如 DoubanSearch）首次网络调用在 TLS 层前静默失败返回空 list（其 `homeList` 内部 catch 异常返回空 ArrayList、不向上抛）的问题；缓存实例 warm up 后重试即可成功，不再出现「首次打开没列表、切源两次才出来」 |
+| `0068-oktv-kitkat-tv-category-tab-click-switch.patch` | 1（修改 1） | 电视端触摸点击分类 tab 误弹「选择主页源」对话框修复：`HomeActivity.onItemClick(Class)` 上游原实现按「第 0 页弹 SiteDialog / 分类页切换筛选」处理，触摸屏点任一分类都弹选源对话框；改为 `mAdapter.indexOf(item)` 定位后 `mBinding.pager.setCurrentItem(position)` 直接切到对应分类页（与手机端一致） |
 
 
-六十五个补丁按 0001 → 0002 → … → 0066 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+六十七个补丁按 0001 → 0002 → … → 0068 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066、0067、0068 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一、七十二、七十三节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1220,6 +1222,7 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0064 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：30 executed / 499 up-to-date，13m21s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,073,124 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端计数 `LiveDialog`=78/78/51 / `fitRecyclerHeight`=4 / `VodFragment`=103/103/145；签名手机 APK dex 中确认含 `home result list=` 与 `getItemPosition`；`git apply --check` 在 `wf0064apply`（0063 应用基线 + 0064）零冲突，运行 `check0063.sh` 与 `check0064.sh` 均输出「结构校验通过」，workflow 0064 断言块单独运行通过；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（50b0e021 / f66c52a6 / 71f095f2）|
 | 0065 三端完整打包与产物核验 | 编译 1m07s 通过；三端 `assembleLeanbackUniversalArmeabi_v7aRelease` / `assembleMobileUniversalArmeabi_v7aRelease` / `assembleLeanbackPyUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（13m27s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；本次手机端 mapping 中 `LiveDialog -> h3.B` 含 `setBackgroundInsetStart/Top/End/Bottom` 四处调用映射、`VodFragment -> i3.v` 含 `rebuildPages` 映射，且 `Lh3/B;`、`Li3/v;` 两个类已核实存在于签名手机 APK `classes.dex`；0065 补丁在 0064 应用基线上 `git apply --check` 零冲突，`check0065.sh` 输出「结构校验通过」，workflow 0064+0065 断言单独执行通过，双份 workflow YAML 三个 job 解析正常；签名包 SHA256：leanback `bd4e1cdc…`（31,201,881 B）、leanbackPy `4235b2b7…`（43,028,498 B）、mobile `b6f33a47…`（43,073,124 B） |
 | 0066 三端完整打包与产物核验 | 编译 50s 通过；三端 assemble BUILD SUCCESSFUL（13m23s，529 tasks：31 executed / 498 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机端 mapping 确认 `LiveDialog` 含 `initialMaxHeight`/`availableHeight` 映射、`TypeFragment` 含 `observeHomeResult` 映射，签名手机 APK `classes.dex` 检出请求去重日志字面量，`aapt2` 确认 `LiveSourceDialog` 样式资源已打包；0066 补丁在 0065 应用基线（`wf0066inc`）上 `git apply --check` 零冲突、应用后 6 个文件与 `patchgen8`/`verify16` 字节一致、无 `.rej`/`.orig`；`check0066.sh` 在完整源码树输出「结构校验通过」，workflow 0064+0065+0066 断言（`wf0066_assert.sh`）通过，旧 0063/0064 冲突断言已同步更新；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `fb68d333…`（31201881 B）、leanbackPy `bdd12fbf…`（43028498 B）、mobile `410d785d…`（43073124 B） |
+| 0068 三端完整打包与产物核验 | 编译 1m26s 通过；三端 assemble BUILD SUCCESSFUL（22m17s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机/电视两端 APK dex 均检出 0067 重试日志字面量 `home empty attempt=`，0068 电视端 `HomeActivity.onItemClick` 切页改动经编译与基线 apply 确认；0067、0068 补丁在 `wf0066up`（纯上游 2362d684 顺序应用至 0067/0068）上 `git apply --check` 零冲突、应用后文件与 `patchgen8` 字节一致、无 `.rej`/`.orig`；`check0068.sh` 输出「结构校验通过」，`wf0068_assert.sh` 在应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `ac75bdf2…`（31205977 B）、leanbackPy `b51a30f8…`（43028498 B）、mobile `5f4413b1…`（43073124 B） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1658,7 +1661,24 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
      - `SiteViewModel.execute` 改为 `final ExecutorService pool = Executors.newFixedThreadPool(2); executor = pool; pool.execute(...)`，内部统一 `pool.submit(callable)`，每次请求严格在自己的池子里提交。
      - 保留同步移除全部旧 `TypeFragment` 再挂新 `PageAdapter` 的 `rebuildPages()`（`FragmentStatePagerAdapter` 不支持覆写 `getItemId`，tag 只按 position，显式移除最稳妥）。
 
-## 七十二、Android 4.4 上的已知边界
+## 七十二、0067：点播首页首次空白根治（1 个文件，修改 1）
+
+需求：0066 装机后反馈「首次打开点播页还是没列表」，并补充「电视端也一样（之前测试有误）」。两端都「切几次源后才出列表」。
+
+- **根因（电视/手机两端共享 `SiteViewModel`，问题在共享层而非手机端 Fragment）**：
+  1. 两端点播首页都走 `mViewModel.homeContent()` → `loadHome()`；豆瓣搜索 `cy_douban_search` 为 type==3，经 `getSpider` 从 `spider.jar` 加载 `DoubanSearch` 类。
+  2. `DoubanSearch` 经 np.protect 加固。反汇编 `DoubanSearch.homeList` 的字节码可见：内部网络请求全部通过 `Lnp/protect/…;.n()` 反射调用，且方法带 `catches: 0x0002-0x0078 -> Ljava/lang/Exception; -> 0x0079`，`0x0079` 处直接 `new ArrayList + return`——**任何网络异常（含加固壳首次 TLS 握手前静默失败）都被吞掉返回空列表，不向上抛**。
+  3. 这与 `JarLoader` 0044 记录的历史问题同源：np.protect 加固 spider 首次 `newInstance+init` 后，网络请求在到达 TLS 层前静默失败（约 2×1s 重试后返回空），表现为「第一次调用返回空、缓存实例 warm up 后第二次调用才成功」。首次进点播页是进程内第一次调 `homeContent`，故空；切源 `setSite` → `homeContent` 是第二次及以后，spider 实例已 warm up，故出列表。
+- **修复**：`SiteViewModel.loadHome` 的 type==3 分支改为 `for (attempt=1; attempt<=3; attempt++)` 循环，每次 `homeContent(true)` + `homeVideoContent()`，列表非空即返回；否则 `Thread.sleep(500)` 后重试（至多 2 次）。保留 0043 的空结果诊断日志，新增 `home empty attempt=` 重试日志。因两端共享该代码，一次修复同时覆盖电视端与手机端。对「确实无内容的站点」最多多 1s 延迟，不会无限重试。
+
+## 七十三、0068：电视端分类 tab 点击切页（1 个文件，修改 1）
+
+需求：电视端「触摸方式点击所有分类时弹出的是选择主页源的页面」。
+
+- **根因**：`HomeActivity.onItemClick(Class item)`（`TypePresenter` 分类 tab 点击回调）的上游原始实现为 `if (pager.getCurrentItem()==0) SiteDialog.create(this).show(); else updateFilter(item);`——把「点击分类 tab」误当成「首页选源 / 分类页切换筛选」。遥控器交互下切页靠方向键/焦点移动不经过该回调，故未暴露；触摸屏点击分类 tab 必然触发 `onItemClick`，于是首页下点任何分类都弹「选择主页源」（SiteDialog）。
+- **修复**：改为 `int position = mAdapter.indexOf(item); if (position >= 0) mBinding.pager.setCurrentItem(position);`，点击分类 tab 直接切到对应分类页，与手机端 `VodFragment` 分类点击行为一致。`updateFilter` 仍保留在 `dispatchKeyEvent` 的菜单键路径，筛选功能不受影响。
+
+## 七十四、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1712,3 +1732,5 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 50. **手机版直播弹窗与点播首页兼容（0064）**：两端直播源弹窗在列表为空时也照常显示导入/订阅按钮；按钮位置按屏幕坐标实测闭环校正；手机端点播首页在站点未配置 `categories` 时保留全部分类，首页列表非空显示「推荐」页，为空但有分类时显示分类页并自动加载首个分类。
 51. **弹窗背景内边距与手机点播页重建（0065）**：直播源弹窗背景四向 inset 置 0，背景完整包裹列表与底部导入/订阅按钮，按钮底边超出窗口或屏幕可视下沿时自动压缩列表复测；手机端首页结果更新/切站时先同步移除旧 `TypeFragment` 再建新 `PageAdapter`，豆瓣等未配 `categories` 的站点首次切换即按当前站点参数加载首页推荐或首个分类。
 52. **手机直播弹窗电视端化与点播首屏加载（0066）**：手机直播源弹窗改用电视同款 MaterialComponents Alert 弹窗主题并复用电视端布局与宽度/窗口参数流程，首帧前列表上限即按屏幕可视高度扣除预留计算，弹窗不再超出屏幕；手机点播页首次进入由 `initData()` 主动加载首页并对同站请求去重，首页推荐 Tab 订阅父页 LiveData 自动刷新，`SiteViewModel` 请求固定使用本次线程池引用。
+53. **点播首页首次空白根治（0067）**：电视/手机两端点播首页首次空白、切源两次才出的根因在共享的 `SiteViewModel.loadHome`——np.protect 加固 spider（如 DoubanSearch）首次 `homeContent` 网络调用在 TLS 层前静默失败返回空 list，改为对空结果自动重试至多 2 次（间隔 500ms），缓存实例 warm up 后即可成功，两端一次修复。
+54. **电视端分类 tab 点击切页（0068）**：`HomeActivity.onItemClick(Class)` 上游误把「点击分类」当「首页选源/切筛选」，触摸屏点分类弹选源对话框；改为按 `indexOf` 定位后 `setCurrentItem` 切到对应分类页。

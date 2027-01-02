@@ -1,0 +1,33 @@
+From aceba4bd8ad1215749894dacd50925c05b386141 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 13:54:51 +0800
+Subject: [PATCH] kitkat patch 0068: TV category tab click switches page
+ instead of site dialog
+
+---
+ .../com/fongmi/android/tv/ui/activity/HomeActivity.java  | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 4ed63eb..e60fe02 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -284,11 +284,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
+ 
+     @Override
+     public void onItemClick(Class item) {
+-        if (mBinding.pager.getCurrentItem() == 0) {
+-            SiteDialog.create(this).show();
+-        } else {
+-            updateFilter(item);
+-        }
++        // 0068: 点击分类 tab 直接切换到对应分类页。上游原实现误把「点击分类」当作「首页选源/分类页切换筛选」，
++        // 触摸屏下点击任一分类都弹出选择主页源对话框，改为按 item 在分类条中的位置 setCurrentItem 切页。
++        int position = mAdapter.indexOf(item);
++        if (position >= 0) mBinding.pager.setCurrentItem(position);
+     }
+ 
+     @Override
+-- 
+2.55.0.windows.3
+

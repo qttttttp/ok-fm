@@ -1,0 +1,684 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 19:10:00 +0800
+Subject: [PATCH] kitkat patch 0071: remember home site and bind current site to drama/music/anime from home
+
+---
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index b12beb4..a3641eb 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -39,6 +39,9 @@
+     private Parse parse;
+     private String wall;
+     private Site home;
++    // 0071: 临时兜底源与外部固定页源，均不覆盖用户持久化的 home
++    private Site tempHome;
++    private Site portalHome;
+ 
+     private static class Loader {
+         static volatile VodConfig INSTANCE = new VodConfig();
+@@ -61,7 +64,7 @@
+     }
+ 
+     public static int getHomeIndex() {
+-        return get().getSites().indexOf(get().getHome());
++        return get().getSites().indexOf(get().getSavedHome());
+     }
+ 
+     public static boolean hasUrl() {
+@@ -79,6 +82,8 @@
+     public VodConfig init() {
+         this.wall = null;
+         this.home = null;
++        this.tempHome = null;
++        this.portalHome = null;
+         this.parse = null;
+         this.config = Config.vod();
+         this.ads = new ArrayList<>();
+@@ -99,6 +104,8 @@
+     public VodConfig clear() {
+         this.wall = null;
+         this.home = null;
++        this.tempHome = null;
++        this.portalHome = null;
+         this.parse = null;
+         this.ads.clear();
+         this.doh.clear();
+@@ -334,6 +341,13 @@
+     }
+ 
+     public Site getHome() {
++        // 0071: 当前生效站点优先级：页面固定源 > 自动兜底临时源 > 用户持久化的首页站点
++        Site active = portalHome != null ? portalHome : tempHome;
++        return active != null ? active : (home == null ? new Site() : home);
++    }
++
++    /** 0071: 用户持久化保存的首页站点，临时兜底或页面固定源都不会改写它 */
++    public Site getSavedHome() {
+         return home == null ? new Site() : home;
+     }
+ 
+@@ -359,6 +373,9 @@
+     }
+ 
+     public void setHome(Site home) {
++        // 0071: 用户显式修改首页站点后清除临时兜底与固定页源，立即以新站点为准
++        this.tempHome = null;
++        this.portalHome = null;
+         this.home = home;
+         this.home.setActivated(true);
+         config.home(home.getKey()).save();
+@@ -367,9 +384,22 @@
+ 
+     // 0020: 首页站点爬虫加载失败时的内存级临时切换，不写回配置，下次启动仍按用户原首页加载
+     public void setHomeTemp(Site home) {
+-        this.home = home;
+-        this.home.setActivated(true);
+-        for (Site item : getSites()) item.setActivated(home);
++        setTempHome(home);
++    }
++
++    /** 0071: 自动兜底临时源只用于本次首页展示，不改写 home 与站点的 activated 高亮 */
++    public void setTempHome(Site home) {
++        this.tempHome = home;
++    }
++
++    /** 0071: 外部固定页（听歌 / 短剧 / 动漫）指定的站点 */
++    public void setPortalHome(Site home) {
++        this.portalHome = home;
++    }
++
++    /** 0071: 每次主动加载首页前清除上次自动兜底，重新尝试用户保存的首页站点 */
++    public void clearTempHome() {
++        this.tempHome = null;
+     }
+ 
+     private void setWall(String wall) {
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java b/app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java
+index dc6552a..787e345 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java
+@@ -25,13 +25,17 @@
+ 
+     public static final String SLOT_MUSIC = "music";
+     public static final String SLOT_DRAMA = "drama";
++    // 0071: 新增动漫站点槽位
++    public static final String SLOT_ANIME = "anime";
+ 
+     public static final String PREF_MUSIC = "portal_music_site";
+     public static final String PREF_DRAMA = "portal_drama_site";
++    public static final String PREF_ANIME = "portal_anime_site";
+ 
+     private static final String TAG = "PortalSite";
+ 
+     private static String prefKey(String slot) {
++        if (SLOT_ANIME.equals(slot)) return PREF_ANIME;
+         return SLOT_DRAMA.equals(slot) ? PREF_DRAMA : PREF_MUSIC;
+     }
+ 
+@@ -53,7 +57,44 @@
+     }
+ 
+     public static String getTitle(String slot) {
++        if (SLOT_ANIME.equals(slot)) return ResUtil.getString(R.string.portal_bind_anime);
+         return ResUtil.getString(SLOT_MUSIC.equals(slot) ? R.string.setting_music_site : R.string.setting_drama_site);
++    }
++
++    /**
++     * 0071: 在首页一键把当前首页站点设为短剧 / 音乐 / 动漫站点；再次点击已绑定项可取消绑定。
++     * 与旧的「设置 → 自定义」从全量站点列表中挑选不同，这里直接取用户当前站点。
++     */
++    public static void bindCurrent(Activity activity) {
++        Site current = VodConfig.get().getSavedHome();
++        if (current.getKey().isEmpty()) {
++            Notify.show(R.string.portal_bind_no_site);
++            return;
++        }
++        String name = current.getName().isEmpty() ? current.getKey() : current.getName();
++        String[] slots = {SLOT_DRAMA, SLOT_MUSIC, SLOT_ANIME};
++        int[] labels = {R.string.portal_bind_drama, R.string.portal_bind_music, R.string.portal_bind_anime};
++        String[] items = new String[slots.length];
++        int checked = -1;
++        for (int i = 0; i < slots.length; i++) {
++            String label = ResUtil.getString(labels[i]);
++            String key = getKey(slots[i]);
++            if (key.equals(current.getKey())) checked = i;
++            items[i] = label + (key.isEmpty() ? "（" + ResUtil.getString(R.string.portal_bind_empty) + "）" : "：" + getLabel(slots[i]));
++        }
++        final int selected = checked;
++        new MaterialAlertDialogBuilder(activity)
++                .setTitle(ResUtil.getString(R.string.portal_bind_title) + "「" + name + "」")
++                .setSingleChoiceItems(items, selected, (dialog, which) -> {
++                    boolean unbind = selected == which;
++                    putKey(slots[which], unbind ? "" : current.getKey());
++                    dialog.dismiss();
++                    Notify.show(unbind
++                            ? ResUtil.getString(R.string.portal_bind_cancel, ResUtil.getString(labels[which]))
++                            : ResUtil.getString(R.string.portal_bind_done, name, ResUtil.getString(labels[which])));
++                })
++                .setNegativeButton(R.string.dialog_negative, null)
++                .show();
+     }
+ 
+     /** 在设置里从接口站点列表中选一个固定源 */
+@@ -84,7 +125,8 @@
+             if (!TextUtils.isEmpty(key)) App.post(() -> Notify.show(ResUtil.getString(R.string.portal_site_missing_hint, key)));
+             return false;
+         }
+-        VodConfig.get().setHomeTemp(site);
++        // 0071: 固定页源与自动兜底分开存放，不改变用户保存的首页站点
++        VodConfig.get().setPortalHome(site);
+         LogFile.i(TAG, "apply ok slot=" + slot + " key=" + site.getKey() + " name=" + site.getName());
+         return true;
+     }
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 52c4b03..1fae47f 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -108,6 +108,8 @@
+         // 0070: 每次首页请求前清空上次兜底来源，避免旧提示残留
+         fallbackFrom = null;
+         execute(result, () -> {
++            // 0071: 每次主动加载首页先清除上次自动兜底，重新尝试用户保存的首页站点
++            VodConfig.get().clearTempHome();
+             Site site = VodConfig.get().getHome();
+             LogFile.d("SiteViewModel", "home site=" + site.getKey() + " api=" + site.getApi() + " type=" + site.getType() + " jar=" + brief(site.getJar()));
+             try {
+@@ -215,7 +217,8 @@
+     }
+ 
+     private Result pickHome(Site site, Site failed, Result result) {
+-        VodConfig.get().setHomeTemp(site);
++        // 0071: setTempHome 只影响本次首页展示，不改写用户持久化的首页站点与选源高亮
++        VodConfig.get().setTempHome(site);
+         String failedName = failed.getName().isEmpty() ? failed.getKey() : failed.getName();
+         String siteName = site.getName().isEmpty() ? site.getKey() : site.getName();
+         // 0070: 记录来源站点，供两端标题栏显示「从 X 自动跳转至 Y」小字
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 170d1fc..5a87441 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -445,6 +445,16 @@
+     <string name="portal_site_missing">源不在当前接口</string>
+     <string name="portal_site_missing_hint">固定源 %s 不在当前接口中，已回退默认首页</string>
+     <string name="portal_site_fixed">此页面固定使用指定源，不可切换</string>
++    <!-- 0071: 首页一键把当前站点设为短剧 / 音乐 / 动漫站点 -->
++    <string name="portal_bind_button">专页源</string>
++    <string name="portal_bind_title">将当前站点设为</string>
++    <string name="portal_bind_drama">短剧站点</string>
++    <string name="portal_bind_music">音乐站点</string>
++    <string name="portal_bind_anime">动漫站点</string>
++    <string name="portal_bind_empty">未设置</string>
++    <string name="portal_bind_no_site">当前没有可用的首页站点</string>
++    <string name="portal_bind_done">已将「%1$s」设为%2$s</string>
++    <string name="portal_bind_cancel">已取消%1$s</string>
+     <!-- 0049: 直播(导入) 源 -->
+     <string name="live_import_button">本地导入 txt / m3u / m3u8</string>
+     <string name="live_import_url_button">订阅网络地址</string>
+diff --git a/app/src/mobile/res/layout/fragment_vod.xml b/app/src/mobile/res/layout/fragment_vod.xml
+index 9c92e40..362a037 100644
+--- a/app/src/mobile/res/layout/fragment_vod.xml
++++ b/app/src/mobile/res/layout/fragment_vod.xml
+@@ -105,6 +105,21 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="?attr/selectableItemBackgroundBorderless"
+                 android:src="@drawable/ic_action_keep" />
++
++            <!-- 0071: 在首页把当前站点设为短剧 / 音乐 / 动漫站点 -->
++            <TextView
++                android:id="@+id/portalSite"
++                android:layout_width="wrap_content"
++                android:layout_height="24dp"
++                android:layout_marginEnd="8dp"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:gravity="center"
++                android:paddingStart="4dp"
++                android:paddingEnd="4dp"
++                android:singleLine="true"
++                android:text="@string/portal_bind_button"
++                android:textColor="@color/white"
++                android:textSize="11sp" />
+ 
+             <ImageView
+                 android:id="@+id/history"
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+index 973cc18..3ea3563 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+@@ -28,6 +28,7 @@
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
++import com.fongmi.android.tv.api.config.PortalSite;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.bean.Class;
+ import com.fongmi.android.tv.bean.Config;
+@@ -47,6 +48,7 @@
+ import com.fongmi.android.tv.ui.activity.CollectActivity;
+ import com.fongmi.android.tv.ui.activity.HistoryActivity;
+ import com.fongmi.android.tv.ui.activity.KeepActivity;
++import com.fongmi.android.tv.ui.activity.AnimeActivity;
+ import com.fongmi.android.tv.ui.activity.MusicActivity;
+ import com.fongmi.android.tv.ui.activity.ShortDramaActivity;
+ import com.fongmi.android.tv.ui.activity.VideoActivity;
+@@ -134,6 +136,7 @@
+         mBinding.search.setOnClickListener(this::onSearch);
+         mBinding.searchIcon.setOnClickListener(this::onSearchIcon);
+         mBinding.history.setOnClickListener(this::onHistory);
++        mBinding.portalSite.setOnClickListener(this::onPortalSite);
+         mBinding.pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
+             @Override
+             public void onPageSelected(int position) {
+@@ -280,6 +283,11 @@
+         SiteDialog.create(this).change().show();
+     }
+ 
++    // 0071: 首页一键把当前站点设为短剧 / 音乐 / 动漫站点
++    private void onPortalSite(View view) {
++        PortalSite.bindCurrent(getActivity());
++    }
++
+     private boolean onRefresh(View view) {
+         FileUtil.clearCache(new Callback() {
+             @Override
+@@ -473,7 +481,7 @@
+ 
+     @Override
+     public void setSite(Site item) {
+-        if (getActivity() instanceof MusicActivity || getActivity() instanceof ShortDramaActivity) {
++        if (getActivity() instanceof MusicActivity || getActivity() instanceof ShortDramaActivity || getActivity() instanceof AnimeActivity) {
+             Notify.show(R.string.portal_site_fixed);
+             return;
+         }
+diff --git a/app/src/mobile/res/layout/fragment_setting_custom.xml b/app/src/mobile/res/layout/fragment_setting_custom.xml
+index 7ca618a..3912a41 100644
+--- a/app/src/mobile/res/layout/fragment_setting_custom.xml
++++ b/app/src/mobile/res/layout/fragment_setting_custom.xml
+@@ -260,60 +260,7 @@
+             </LinearLayout>
+ 
+ 
+-            <!-- 0048: 外部可直接打开的听歌页 / 短剧页固定源 -->
+-            <LinearLayout
+-                android:id="@+id/musicSite"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:layout_marginTop="16dp"
+-                android:background="@drawable/shape_item"
+-                android:orientation="horizontal">
+-
+-                <TextView
+-                    android:layout_width="wrap_content"
+-                    android:layout_height="wrap_content"
+-                    android:layout_marginEnd="16dp"
+-                    android:text="@string/setting_music_site"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp" />
+-
+-                <TextView
+-                    android:id="@+id/musicSiteText"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:gravity="end"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp"
+-                    tools:text="未设置" />
+-
+-            </LinearLayout>
+-
+-            <LinearLayout
+-                android:id="@+id/dramaSite"
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:layout_marginTop="16dp"
+-                android:background="@drawable/shape_item"
+-                android:orientation="horizontal">
+-
+-                <TextView
+-                    android:layout_width="wrap_content"
+-                    android:layout_height="wrap_content"
+-                    android:layout_marginEnd="16dp"
+-                    android:text="@string/setting_drama_site"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp" />
+-
+-                <TextView
+-                    android:id="@+id/dramaSiteText"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:gravity="end"
+-                    android:textColor="@color/white"
+-                    android:textSize="16sp"
+-                    tools:text="未设置" />
+-
+-            </LinearLayout>
++            <!-- 0071: 短剧 / 音乐 / 动漫站点添加入口已移至首页「专页源」 -->
+ 
+             <LinearLayout
+                 android:id="@+id/configCache"
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingCustomFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingCustomFragment.java
+index 8fa727e..f4ed341 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingCustomFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/SettingCustomFragment.java
+@@ -11,7 +11,6 @@
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+-import com.fongmi.android.tv.api.config.PortalSite;
+ import com.fongmi.android.tv.databinding.FragmentSettingCustomBinding;
+ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.ui.base.BaseFragment;
+@@ -54,8 +53,6 @@
+         mBinding.removeAdText.setText(getSwitch(Setting.isRemoveAd()));
+         mBinding.languageText.setText((lang = ResUtil.getStringArray(R.array.select_language))[Setting.getLanguage()]);
+         mBinding.configCacheText.setText((configCache = ResUtil.getStringArray(R.array.select_config_cache))[Setting.getConfigCache()]);
+-        mBinding.musicSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_MUSIC));
+-        mBinding.dramaSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_DRAMA));
+     }
+ 
+     @Override
+@@ -70,8 +67,6 @@
+         mBinding.removeAd.setOnClickListener(this::setRemoveAd);
+         mBinding.language.setOnClickListener(this::setLanguage);
+         mBinding.configCache.setOnClickListener(this::setConfigCache);
+-        mBinding.musicSite.setOnClickListener(this::setMusicSite);
+-        mBinding.dramaSite.setOnClickListener(this::setDramaSite);
+         mBinding.reset.setOnClickListener(this::onReset);
+     }
+ 
+@@ -144,14 +139,6 @@
+         mBinding.configCacheText.setText(configCache[index]);
+     }
+ 
+-    private void setMusicSite(View view) {
+-        PortalSite.pick(getActivity(), PortalSite.SLOT_MUSIC, () -> mBinding.musicSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_MUSIC)));
+-    }
+-
+-    private void setDramaSite(View view) {
+-        PortalSite.pick(getActivity(), PortalSite.SLOT_DRAMA, () -> mBinding.dramaSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_DRAMA)));
+-    }
+-
+     private void onReset(View view) {
+         new MaterialAlertDialogBuilder(getActivity()).setTitle(R.string.dialog_reset_app).setMessage(R.string.dialog_reset_app_data).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> reset()).show();
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java
+new file mode 100644
+index 0000000..3c6ed21
+--- /dev/null
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java
+@@ -0,0 +1,19 @@
++package com.fongmi.android.tv.ui.activity;
++
++import android.app.Activity;
++import android.content.Intent;
++
++import com.fongmi.android.tv.api.config.PortalSite;
++
++/** 0071: 外部可直接打开的动漫页，固定使用首页「专页源 → 动漫站点」绑定的站点 */
++public class AnimeActivity extends MainActivity {
++
++    public static void start(Activity activity) {
++        activity.startActivity(new Intent(activity, AnimeActivity.class));
++    }
++
++    @Override
++    protected void onConfigLoaded() {
++        PortalSite.apply(PortalSite.SLOT_ANIME);
++    }
++}
+diff --git a/app/src/mobile/AndroidManifest.xml b/app/src/mobile/AndroidManifest.xml
+index 3c23983..a84a192 100644
+--- a/app/src/mobile/AndroidManifest.xml
++++ b/app/src/mobile/AndroidManifest.xml
+@@ -148,6 +148,20 @@
+             </intent-filter>
+         </service>
+ 
++        <!-- 0071: 外部可直接打开的动漫页固定源 -->
++        <activity
++            android:name=".ui.activity.AnimeActivity"
++            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
++            android:exported="true"
++            android:launchMode="singleTop"
++            android:screenOrientation="fullUser">
++            <intent-filter>
++                <action android:name="com.fongmi.android.tv.anime" />
++                <action android:name="${applicationId}.anime" />
++                <category android:name="android.intent.category.DEFAULT" />
++            </intent-filter>
++        </activity>
++
+         <!-- 0048: 外部可直接打开的两个固定源点播页（听歌 / 短剧），复用点播接口，仅从接口 sites 中固定选源 -->
+         <activity
+             android:name=".ui.activity.MusicActivity"
+diff --git a/app/src/leanback/res/layout/activity_home.xml b/app/src/leanback/res/layout/activity_home.xml
+index ee250cf..703c7e1 100644
+--- a/app/src/leanback/res/layout/activity_home.xml
++++ b/app/src/leanback/res/layout/activity_home.xml
+@@ -70,6 +70,19 @@
+             android:layout_height="wrap_content"
+             android:layout_weight="1"
+             android:orientation="vertical">
++            <!-- 0071: 在首页把当前站点设为短剧 / 音乐 / 动漫站点 -->
++            <TextView
++                android:id="@+id/portalSite"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:layout_gravity="right|center_vertical"
++                android:background="@drawable/selector_item"
++                android:focusable="true"
++                android:padding="4dp"
++                android:text="@string/portal_bind_button"
++                android:textColor="@color/white"
++                android:textSize="12sp" />
++
+             <TextView
+                 android:id="@+id/clock"
+                 android:layout_width="wrap_content"
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 1b5df20..6e4dc28 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -30,6 +30,7 @@
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+ import com.fongmi.android.tv.api.config.LiveConfig;
++import com.fongmi.android.tv.api.config.PortalSite;
+ import com.fongmi.android.tv.api.config.VodConfig;
+ import com.fongmi.android.tv.api.config.WallConfig;
+ import com.fongmi.android.tv.bean.Button;
+@@ -125,6 +126,7 @@
+     @Override
+     protected void initEvent() {
+         mBinding.title.setListener(this);
++        mBinding.portalSite.setOnClickListener(this::onPortalSite);
+         mBinding.pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
+             @Override
+             public void onPageSelected(int position) {
+@@ -137,6 +139,11 @@
+                 onChildSelected(child);
+             }
+         });
++    }
++
++    // 0071: 首页一键把当前站点设为短剧 / 音乐 / 动漫站点
++    private void onPortalSite(View view) {
++        PortalSite.bindCurrent(this);
+     }
+ 
+     private void checkAction(Intent intent) {
+diff --git a/app/src/leanback/res/layout/activity_setting_custom.xml b/app/src/leanback/res/layout/activity_setting_custom.xml
+index 03200d9..44a881f 100644
+--- a/app/src/leanback/res/layout/activity_setting_custom.xml
++++ b/app/src/leanback/res/layout/activity_setting_custom.xml
+@@ -587,63 +587,7 @@
+             android:layout_marginTop="16dp"
+             android:orientation="horizontal">
+ 
+-            <LinearLayout
+-                android:id="@+id/musicSite"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_marginEnd="16dp"
+-                android:layout_weight="1"
+-                android:background="@drawable/selector_item"
+-                android:focusable="true"
+-                android:orientation="horizontal">
+-
+-                <TextView
+-                    android:layout_width="wrap_content"
+-                    android:layout_height="wrap_content"
+-                    android:layout_marginEnd="16dp"
+-                    android:text="@string/setting_music_site"
+-                    android:textColor="@color/white"
+-                    android:textSize="18sp" />
+-
+-                <TextView
+-                    android:id="@+id/musicSiteText"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:gravity="end"
+-                    android:textColor="@color/white"
+-                    android:textSize="18sp"
+-                    tools:text="未设置" />
+-
+-            </LinearLayout>
+-
+-            <LinearLayout
+-                android:id="@+id/dramaSite"
+-                android:layout_width="0dp"
+-                android:layout_height="wrap_content"
+-                android:layout_weight="1"
+-                android:background="@drawable/selector_item"
+-                android:focusable="true"
+-                android:orientation="horizontal">
+-
+-                <TextView
+-                    android:layout_width="wrap_content"
+-                    android:layout_height="wrap_content"
+-                    android:layout_marginEnd="16dp"
+-                    android:text="@string/setting_drama_site"
+-                    android:textColor="@color/white"
+-                    android:textSize="18sp" />
+-
+-                <TextView
+-                    android:id="@+id/dramaSiteText"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:gravity="end"
+-                    android:textColor="@color/white"
+-                    android:textSize="18sp"
+-                    tools:text="未设置" />
+-
+-            </LinearLayout>
+-
++            <!-- 0071: 短剧 / 音乐 / 动漫站点添加入口已移至首页「专页源」 -->
+         </LinearLayout>
+ 
+         <LinearLayout
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingCustomActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingCustomActivity.java
+index 465245b..5fab0a7 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingCustomActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/SettingCustomActivity.java
+@@ -10,7 +10,6 @@
+ import com.fongmi.android.tv.App;
+ import com.fongmi.android.tv.R;
+ import com.fongmi.android.tv.Setting;
+-import com.fongmi.android.tv.api.config.PortalSite;
+ import com.fongmi.android.tv.databinding.ActivitySettingCustomBinding;
+ import com.fongmi.android.tv.event.RefreshEvent;
+ import com.fongmi.android.tv.impl.CacheDirCallback;
+@@ -78,8 +77,6 @@
+         mBinding.languageText.setText((ResUtil.getStringArray(R.array.select_language))[Setting.getLanguage()]);
+         mBinding.parseWebviewText.setText((parseWebview = ResUtil.getStringArray(R.array.select_parse_webview))[Setting.getParseWebView()]);
+         mBinding.configCacheText.setText((configCache = ResUtil.getStringArray(R.array.select_config_cache))[Setting.getConfigCache()]);
+-        mBinding.musicSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_MUSIC));
+-        mBinding.dramaSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_DRAMA));
+     }
+ 
+     @Override
+@@ -103,8 +100,6 @@
+         mBinding.setLanguage.setOnClickListener(this::setLanguage);
+         mBinding.parseWebview.setOnClickListener(this::setParseWebview);
+         mBinding.configCache.setOnClickListener(this::setConfigCache);
+-        mBinding.musicSite.setOnClickListener(this::setMusicSite);
+-        mBinding.dramaSite.setOnClickListener(this::setDramaSite);
+         mBinding.cacheDir.setOnClickListener(this::setCacheDir);
+         mBinding.reset.setOnClickListener(this::onReset);
+     }
+@@ -227,14 +222,6 @@
+         mBinding.configCacheText.setText(configCache[index]);
+     }
+ 
+-    private void setMusicSite(View view) {
+-        PortalSite.pick(this, PortalSite.SLOT_MUSIC, () -> mBinding.musicSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_MUSIC)));
+-    }
+-
+-    private void setDramaSite(View view) {
+-        PortalSite.pick(this, PortalSite.SLOT_DRAMA, () -> mBinding.dramaSiteText.setText(PortalSite.getLabel(PortalSite.SLOT_DRAMA)));
+-    }
+-
+     private void onReset(View view) {
+         new MaterialAlertDialogBuilder(this).setTitle(R.string.dialog_reset_app).setMessage(R.string.dialog_reset_app_data).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> reset()).show();
+     }
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java
+new file mode 100644
+index 0000000..7067398
+--- /dev/null
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java
+@@ -0,0 +1,27 @@
++package com.fongmi.android.tv.ui.activity;
++
++import android.app.Activity;
++import android.content.Intent;
++
++import com.fongmi.android.tv.R;
++import com.fongmi.android.tv.api.config.PortalSite;
++import com.fongmi.android.tv.bean.Site;
++import com.fongmi.android.tv.utils.Notify;
++
++/** 0071: 外部可直接打开的动漫页，固定使用首页「专页源 → 动漫站点」绑定的站点 */
++public class AnimeActivity extends HomeActivity {
++
++    public static void start(Activity activity) {
++        activity.startActivity(new Intent(activity, AnimeActivity.class));
++    }
++
++    @Override
++    protected void onConfigLoaded() {
++        PortalSite.apply(PortalSite.SLOT_ANIME);
++    }
++
++    @Override
++    public void setSite(Site item) {
++        Notify.show(R.string.portal_site_fixed);
++    }
++}
+diff --git a/app/src/leanback/AndroidManifest.xml b/app/src/leanback/AndroidManifest.xml
+index 471d8c5..3b077ac 100644
+--- a/app/src/leanback/AndroidManifest.xml
++++ b/app/src/leanback/AndroidManifest.xml
+@@ -186,6 +186,20 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- 0071: 外部可直接打开的动漫页固定源 -->
++        <activity
++            android:name=".ui.activity.AnimeActivity"
++            android:configChanges="screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|orientation"
++            android:exported="true"
++            android:launchMode="singleTop"
++            android:screenOrientation="sensorLandscape">
++            <intent-filter>
++                <action android:name="com.fongmi.android.tv.anime" />
++                <action android:name="${applicationId}.anime" />
++                <category android:name="android.intent.category.DEFAULT" />
++            </intent-filter>
++        </activity>
++
+         <!-- 0048: 外部可直接打开的两个固定源点播页（听歌 / 短剧），源在「设置 → 自定义」中分别指定 -->
+         <activity
+             android:name=".ui.activity.MusicActivity"
+-- 
+2.55.0.windows.3

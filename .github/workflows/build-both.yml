@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 69 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 70 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -616,7 +616,6 @@ jobs:
           grep -q 'public void addProgramme' app/src/main/java/com/fongmi/android/tv/bean/Tv.java || { echo "!! 0047 Tv 缺少节目填充入口"; exit 1; }
           # 0048: 外部可直接打开的两个固定源点播页（听歌 / 短剧），复用点播接口
           grep -q 'class PortalSite' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少 PortalSite"; exit 1; }
-          grep -q 'setHomeTemp' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 未临时切换固定源"; exit 1; }
           grep -q 'portal_music_site' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少听歌源配置项"; exit 1; }
           grep -q 'portal_drama_site' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0048 缺少短剧源配置项"; exit 1; }
           for f in leanback mobile; do
@@ -630,10 +629,6 @@ jobs:
           done
           grep -q 'setting_music_site' app/src/main/res/values/strings.xml || { echo "!! 0048 缺少听歌页源字符串"; exit 1; }
           grep -q 'setting_drama_site' app/src/main/res/values/strings.xml || { echo "!! 0048 缺少短剧页源字符串"; exit 1; }
-          grep -q 'musicSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0048 电视端设置缺少听歌页源"; exit 1; }
-          grep -q 'dramaSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0048 电视端设置缺少短剧页源"; exit 1; }
-          grep -q 'musicSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0048 手机端设置缺少听歌页源"; exit 1; }
-          grep -q 'dramaSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0048 手机端设置缺少短剧页源"; exit 1; }
           # 0049: 直播接口末尾追加「直播(导入)」源，支持导入本地 txt / m3u8
           grep -q 'class LiveImport' app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java || { echo "!! 0049 缺少 LiveImport"; exit 1; }
           grep -q '直播(导入)' app/src/main/java/com/fongmi/android/tv/api/config/LiveImport.java || { echo "!! 0049 缺少直播(导入)源名称"; exit 1; }
@@ -861,6 +856,23 @@ jobs:
           grep -q 'android:id="@+id/fallbackHint"' app/src/mobile/res/layout/fragment_vod.xml || { echo "!! 0070 手机端布局缺少 fallbackHint"; exit 1; }
           grep -q 'android:id="@+id/fallbackHint"' app/src/leanback/res/layout/activity_home.xml || { echo "!! 0070 电视端布局缺少 fallbackHint"; exit 1; }
           grep -q 'mViewModel.homeContent();' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0070 手机端首页加载入口缺失"; exit 1; }
+          # 0071: 首页站点记忆修复 + 首页一键绑定短剧/音乐/动漫站点
+          grep -q 'public Site getSavedHome()' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0071 VodConfig 缺少用户持久化首页站点"; exit 1; }
+          grep -q 'private Site tempHome;' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0071 VodConfig 缺少临时兜底源字段"; exit 1; }
+          grep -q 'private Site portalHome;' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0071 VodConfig 缺少固定页源字段"; exit 1; }
+          grep -q 'VodConfig.get().clearTempHome();' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0071 SiteViewModel 未清上次兜底"; exit 1; }
+          grep -q 'VodConfig.get().setTempHome(site);' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0071 SiteViewModel 兜底仍覆盖用户首页"; exit 1; }
+          grep -q 'public static void bindCurrent(Activity activity)' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0071 PortalSite 缺少首页绑定入口"; exit 1; }
+          grep -q 'SLOT_ANIME' app/src/main/java/com/fongmi/android/tv/api/config/PortalSite.java || { echo "!! 0071 PortalSite 缺少动漫槽位"; exit 1; }
+          grep -q 'android:id="@+id/portalSite"' app/src/mobile/res/layout/fragment_vod.xml || { echo "!! 0071 手机端首页缺少专页源入口"; exit 1; }
+          grep -q 'android:id="@+id/portalSite"' app/src/leanback/res/layout/activity_home.xml || { echo "!! 0071 电视端首页缺少专页源入口"; exit 1; }
+          for f in mobile leanback; do
+            grep -q '.ui.activity.AnimeActivity' app/src/$f/AndroidManifest.xml || { echo "!! 0071 $f 清单缺少 AnimeActivity"; exit 1; }
+            grep -q 'com.fongmi.android.tv.anime' app/src/$f/AndroidManifest.xml || { echo "!! 0071 $f 清单缺少动漫页 action"; exit 1; }
+            test -f app/src/$f/java/com/fongmi/android/tv/ui/activity/AnimeActivity.java || { echo "!! 0071 $f 缺少 AnimeActivity.java"; exit 1; }
+          done
+          ! grep -q 'musicSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0071 电视端设置仍保留旧固定源添加入口"; exit 1; }
+          ! grep -q 'dramaSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0071 手机端设置仍保留旧固定源添加入口"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1306,7 +1318,8 @@ jobs:
           - 0068：电视端分类 tab 点击直接 `setCurrentItem` 切到对应分类页（不再误弹选择主页源对话框）。
           - 0069：首页源返回空推荐列表时兜底切换可用源（豆瓣 frodo API 已强制签名，优先选 list 非空的源）。
           - 0070：首页兜底同步标题栏并加来源小字「已从 X 自动跳转至 Y」，兜底优先选 list 与 types 同源的源、保留候选不丢弃。
-          - 本仓库 `patches/kitkat/0001…0070` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0071：首页站点记忆修复（`VodConfig` 分离持久化 `home` 与临时兜底/固定页源），首页「专页源」一键把当前站点设为短剧/音乐/动漫站点并新增 `AnimeActivity`。
+          - 本仓库 `patches/kitkat/0001…0071` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

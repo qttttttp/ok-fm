@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 六十九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 七十个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -86,9 +86,10 @@
 | `0068-oktv-kitkat-tv-category-tab-click-switch.patch` | 1（修改 1） | 电视端触摸点击分类 tab 误弹「选择主页源」对话框修复：`HomeActivity.onItemClick(Class)` 上游原实现按「第 0 页弹 SiteDialog / 分类页切换筛选」处理，触摸屏点任一分类都弹选源对话框；改为 `mAdapter.indexOf(item)` 定位后 `mBinding.pager.setCurrentItem(position)` 直接切到对应分类页（与手机端一致） |
 | `0069-oktv-kitkat-home-fallback-empty-list.patch` | 1（修改 1） | 首页源返回空推荐列表时兜底切换可用源：豆瓣 `frodo.douban.com` API 已强制 HMAC-SHA1 签名（`apiKey` 不再够，返回 `code=997 签名缺失`），`DoubanSearch` 等 spider 只有固定 apiKey、首页列表恒为空但**不抛异常**，旧 fallback 只在「抛异常」时触发故首页推荐区空白；改为 `homeContent()` 里 `loadHome` 返回 `list` 为空时同样走 `tryFallbackHome`，且兜底优先选「list 非空」的源（次选 types 非空），抽取 `pickHome` 复用临时切换+提示逻辑 |
 | `0070-oktv-kitkat-home-fallback-title-hint.patch` | 5（修改 5） | 首页兜底分类/标题/来源同源修复：方案 1 在兜底结果到达后同步手机端 `setSiteText()` 与电视端 `mBinding.title`，并在两端标题栏下方新增小字 `@+id/fallbackHint` 显示「已从 X 自动跳转至 Y」（`SiteViewModel.fallbackFrom` 内存态记录来源站点）；去掉 `VodFragment.homeContent()` 中异步结果到达前的提前 `rebuildPages()`，使 `Result.types`、`PageAdapter` key、`VodConfig.home` 同源；方案 2 改 `tryFallbackHome` 优先选 list 与 types 同时非空的源，并分别保留 typesSite/listSite 候选，不再因后续 list 非空源丢弃已记录的 typesSite |
+| `0071-oktv-kitkat-remember-home-and-portal-bind.patch` | 16（新增 2，修改 14） | 首页站点记忆修复 + 首页一键绑定专页源：`VodConfig` 区分用户持久化 `home` 与 `tempHome`/`portalHome`，`getHome()` 按「页面固定源 > 自动兜底临时源 > 用户首页」返回，`getSavedHome()` 与 `getHomeIndex()` 只认用户保存的站点；`SiteViewModel.homeContent()` 每次主动加载前 `clearTempHome()`，兜底只写 `setTempHome()` 不改 `home` 与 `activated`，设置页高亮与重启后仍保留用户选择；首页两端新增 `@+id/portalSite`「专页源」入口，`PortalSite.bindCurrent()` 一键把当前站点设为短剧/音乐/动漫站点（再次点击取消绑定），新增 `SLOT_ANIME` 与两端 `AnimeActivity`，并从设置页移除旧的「听歌页源/短剧页源」挑选入口 |
 
 
-六十九个补丁按 0001 → 0002 → … → 0070 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066、0067、0068、0069、0070 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一、七十二、七十三、七十四、七十五节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+七十个补丁按 0001 → 0002 → … → 0071 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066、0067、0068、0069、0070、0071 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一、七十二、七十三、七十四、七十五、七十六节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1227,6 +1228,7 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0068 三端完整打包与产物核验 | 编译 1m26s 通过；三端 assemble BUILD SUCCESSFUL（22m17s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机/电视两端 APK dex 均检出 0067 重试日志字面量 `home empty attempt=`，0068 电视端 `HomeActivity.onItemClick` 切页改动经编译与基线 apply 确认；0067、0068 补丁在 `wf0066up`（纯上游 2362d684 顺序应用至 0067/0068）上 `git apply --check` 零冲突、应用后文件与 `patchgen8` 字节一致、无 `.rej`/`.orig`；`check0068.sh` 输出「结构校验通过」，`wf0068_assert.sh` 在应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `ac75bdf2…`（31205977 B）、leanbackPy `b51a30f8…`（43028498 B）、mobile `5f4413b1…`（43073124 B） |
 | 0069 三端完整打包与产物核验 | 编译 1m10s 通过；三端 assemble BUILD SUCCESSFUL（任务数与耗时见构建日志）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；三端 APK dex 均检出 0069 兜底日志字面量 `home list empty key=`；0069 补丁在 `wf0066up`（纯上游 2362d684 顺序应用至 0068）上 `git apply --check` 零冲突、应用后文件与 `patchgen8` 字节一致、无 `.rej`/`.orig`；`check0069.sh` 输出「结构校验通过」，`wf0069_assert.sh` 在应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `15bd0382…`（31205977 B）、leanbackPy `8f9611ed…`（43028498 B）、mobile `227c74ec…`（43073124 B） |
 | 0070 三端完整打包与产物核验 | 编译 1m04s 通过；三端 assemble BUILD SUCCESSFUL（529 tasks：42 executed，10m03s）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；三端 APK dex 均检出 0070 来源提示字面量 `已从 ` / `自动跳转至`，`resources.arsc` 均检出 `fallbackHint`；补丁 0001–0070 在纯上游 `2362d68` 上顺序 `git apply --check` / `git apply` 全部零 fuzz、零 `.rej`/`.orig`，5 个改动文件与构建树内容一致；`check0070.sh` 输出「结构校验通过」，`wf0070_assert.sh` 应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `438ad35a…`（31205977 B）、leanbackPy `254ea3ce…`（43032594 B）、mobile `e19bd258…`（43073124 B） |
+| 0071 三端完整打包与产物核验 | 编译 1m00s 通过；三端 assemble BUILD SUCCESSFUL（529 tasks：45 executed，10m17s）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；三端 APK `resources.arsc` 均检出 `portalSite` 与 `专页源`/`短剧站点`/`音乐站点`/`动漫站点`/`将当前站点设为`，dex 检出 `AnimeActivity`，二进制 Manifest 检出 `AnimeActivity` 与 `anime` action；补丁 0001–0071 在纯上游 `2362d68` 上顺序 `git apply --check` / `git apply` 全部零 fuzz、零 `.rej`/`.orig`，16 个改动文件与构建树内容一致；`check0071.sh` 输出「结构校验通过」，`wf0071_assert.sh` 应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `ebae1af2…`（31205977 B）、leanbackPy `238abf94…`（43032594 B）、mobile `b312b91c…`（43077220 B） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1698,7 +1700,15 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 - **方案 1（同步 + 来源小字）**：`SiteViewModel` 新增 `volatile String fallbackFrom`，`homeContent()` 开头清空、`pickHome()` 记录来源站点名；手机端 `VodFragment.setAdapter()` 与电视端 `HomeActivity.setTypes()` 在兜底结果到达后重新调用标题栏设置，并按 `fallbackFrom` 显示/隐藏两端标题栏下方的小字 `@+id/fallbackHint`：「已从 X 自动跳转至 Y」；手机端去掉 `homeContent()` 中异步结果到达前的提前 `rebuildPages()`，统一由 `setAdapter()` 重建。
 - **方案 2（候选同源）**：`tryFallbackHome` 优先选 `list` 与 `types` 同时非空的源立即命中；否则分别保留 `typesSite` 与 `listSite` 候选，遍历结束后优先 `listSite`、次选 `typesSite`，不再因后续站点 `list` 非空而覆盖丢弃已记录的 `typesSite`。兜底仍为内存级 `setHomeTemp`，不写回配置，重启恢复。
 
-## 七十六、Android 4.4 上的已知边界
+## 七十六、0071：首页站点记忆修复与首页一键绑定短剧/音乐/动漫站点（16 个文件，新增 2，修改 14）
+
+需求：修改点播首页站点后「改完立即跳走、重启后也丢失」；同时把短剧站点和音乐站点的添加改到首页（把当前站点设为短剧或音乐），并新增动漫站点。
+
+- **首页站点记忆根因**：`setHome()` 确实把 `config.home(key).save()` 写入数据库（日志 `parseConfig ok home=cy_douban_search` 每次启动都能读回用户选择），但 0069/0070 的 `pickHome()` 调 `setHomeTemp()` 直接覆写内存 `VodConfig.home` 和全部站点的 `activated` 标记；`cy_douban_search` 的 frodo API 已失效，因此每次启动都会触发空列表兜底，选源弹窗高亮、标题栏与首页内容全指向兜底站，看起来像「没记住」。
+- **记忆修复**：`VodConfig` 新增 `tempHome`（自动兜底临时源）与 `portalHome`（外部固定页源），`getHome()` 按「portalHome > tempHome > 用户持久化 home」返回当前生效站点；新增 `getSavedHome()`（用户持久化的首页站点）并让 `getHomeIndex()` 与 `SiteDialog` 高亮只认它；`setHome()` 显式修改首页站点时清空两级临时源；`SiteViewModel.homeContent()` 每次主动加载前 `clearTempHome()` 重试用户选的站，兜底改调 `setTempHome()` 且不再改 `home` 与 `activated`。因此首页仍可展示兜底列表与「已从 X 自动跳转至 Y」提示，但用户设置与选源高亮始终记住所选站点。
+- **专页源改到首页**：两端首页顶栏新增 `@+id/portalSite`「专页源」按钮，点击调 `PortalSite.bindCurrent()`，把当前首页站点（取 `getSavedHome()`）一键绑定为短剧站点 / 音乐站点 / 动漫站点，弹窗同时显示各槽位当前绑定，再次点击已绑定项取消绑定；新增 `SLOT_ANIME` / `PREF_ANIME` 与两端 `AnimeActivity`（action `com.fongmi.android.tv.anime` / `${applicationId}.anime`）；设置页移除旧的「听歌页源」「短剧页源」挑选入口，旧已保存的 `Prefers` 绑定继续有效。
+
+## 七十七、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1756,3 +1766,4 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 54. **电视端分类 tab 点击切页（0068）**：`HomeActivity.onItemClick(Class)` 上游误把「点击分类」当「首页选源/切筛选」，触摸屏点分类弹选源对话框；改为按 `indexOf` 定位后 `setCurrentItem` 切到对应分类页。
 55. **首页源空列表兜底（0069）**：豆瓣 `frodo.douban.com` API 已强制 HMAC-SHA1 签名，`DoubanSearch` 首页列表恒空且不抛异常；`homeContent` 里 `loadHome` 返回空 list 也走 `tryFallbackHome`，且兜底优先选 list 非空的源（抽 `pickHome` 复用临时切换+提示）。
 56. **首页兜底同源与来源小字提示（0070）**：兜底结果到达后同步手机/电视标题栏，并在标题栏下方用 `@+id/fallbackHint` 小字显示「已从 X 自动跳转至 Y」；去掉异步结果到达前的提前 `rebuildPages()`；`tryFallbackHome` 优先选 list 与 types 同时非空的源、分别保留 typesSite/listSite 候选，使分类栏、列表、标题栏与子页 key 全部同源。
+57. **首页站点记忆修复与专页源首页绑定（0071）**：`VodConfig` 分离持久化 `home` 与 `tempHome`/`portalHome`，自动兜底不再覆盖用户保存的首页站点与选源高亮；两端首页新增「专页源」入口一键把当前站点设为短剧/音乐/动漫站点，新增动漫槽位与两端 `AnimeActivity`，设置页旧固定源挑选入口移除。

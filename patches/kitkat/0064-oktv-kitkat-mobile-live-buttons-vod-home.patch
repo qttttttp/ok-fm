@@ -1,0 +1,269 @@
+From 9c373557c9474add5b19cf49be4e9d741d03835e Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 09:02:34 +0800
+Subject: [PATCH] kitkat patch 0064: fix mobile live dialog import buttons and
+ vod home categories
+
+---
+ .../android/tv/ui/dialog/LiveDialog.java      | 65 +++++++++++------
+ .../android/tv/ui/dialog/LiveDialog.java      | 71 +++++++++++++------
+ .../android/tv/ui/fragment/VodFragment.java   | 14 +++-
+ app/src/mobile/res/layout/dialog_live.xml     |  2 +-
+ 4 files changed, 107 insertions(+), 45 deletions(-)
+
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 608a79b..fe238ae 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -130,7 +130,7 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     }
+ 
+     private void setDialog() {
+-        if (adapter.getItemCount() == 0) return;
++        // 0064: 直播源列表为空时也照常弹出弹窗，方便直接导入本地源或设置订阅地址
+         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+         WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
+         // 0063: 弹窗宽度随屏幕分辨率自适应：屏宽 40% 且至少 300dp、不超过屏宽 - 24dp，
+@@ -180,33 +180,54 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         fitRecyclerHeight(0);
+     }
+ 
+-    /** 0063: 按弹窗实际可用高度校正列表上限，保证底部两个按钮始终在屏幕内（任意分辨率/密度/字体缩放下都成立） */
++    /** 0063/0064: 按可用高度预算列表上限后，再实测按钮在屏幕上的位置做闭环微调，保证底部按钮始终在屏幕内 */
+     private void fitRecyclerHeight(int depth) {
+-        if (dialog.getWindow() == null) return;
++        fitRecyclerHeight(depth, 0);
++    }
++
++    private void fitRecyclerHeight(int depth, int adjust) {
++        if (dialog.getWindow() == null || !dialog.isShowing()) return;
+         View root = binding.getRoot();
+         root.post(() -> {
+-            if (dialog.getWindow() == null) return;
++            if (dialog.getWindow() == null || !dialog.isShowing()) return;
+             View buttons = (View) binding.importBtn.getParent();
+-            if (buttons.getHeight() == 0 || root.getHeight() == 0) {
+-                if (depth < 4) fitRecyclerHeight(depth + 1);
++            if (buttons.getHeight() == 0 || root.getHeight() == 0 || binding.importUrlBtn.getHeight() == 0) {
++                if (depth < 8) fitRecyclerHeight(depth + 1, adjust);
+                 return;
+             }
+-            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+-            int avail = dm.heightPixels;
+-            Rect rect = new Rect();
+-            dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
+-            if (rect.height() > 0) avail = Math.min(avail, rect.height());
+-            int buttonsH = buttons.getHeight();
+-            ViewGroup.LayoutParams blp = buttons.getLayoutParams();
+-            if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
+-            int padV = root.getPaddingTop() + root.getPaddingBottom();
+-            int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
+-            // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
+-            chrome = Math.max(px(64), Math.min(chrome, px(160)));
+-            int max = Math.max(px(72), Math.min(px(296), avail - chrome - padV - buttonsH - px(8)));
+-            if (max != recyclerMax) {
+-                recyclerMax = max;
+-                binding.recycler.setMaxHeight(max);
++            DisplayMetrics dm = root.getResources().getDisplayMetrics();
++            if (adjust == 0) {
++                int avail = dm.heightPixels;
++                Rect rect = new Rect();
++                dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
++                if (rect.height() > 0) avail = Math.min(avail, rect.height());
++                int buttonsH = buttons.getHeight();
++                ViewGroup.LayoutParams blp = buttons.getLayoutParams();
++                if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
++                int padV = root.getPaddingTop() + root.getPaddingBottom();
++                int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
++                // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
++                chrome = Math.max(px(64), Math.min(chrome, px(160)));
++                int max = Math.max(px(48), Math.min(px(296), avail - chrome - padV - buttonsH - px(8)));
++                if (max != recyclerMax) {
++                    recyclerMax = max;
++                    binding.recycler.setMaxHeight(max);
++                }
++            }
++            // 0064: 直接取按钮底部屏幕坐标与窗口/屏幕下沿比较，若仍被挤出可视区，按超出像素压缩列表
++            int[] btnLoc = new int[2];
++            int[] decLoc = new int[2];
++            binding.importUrlBtn.getLocationOnScreen(btnLoc);
++            dialog.getWindow().getDecorView().getLocationOnScreen(decLoc);
++            int btnBottom = btnLoc[1] + binding.importUrlBtn.getHeight();
++            int limitBottom = Math.min(decLoc[1] + dialog.getWindow().getDecorView().getHeight(), dm.heightPixels) - px(4);
++            if (btnBottom > limitBottom && adjust < 8) {
++                int next = Math.max(px(48), recyclerMax - (btnBottom - limitBottom) - px(4));
++                if (next < recyclerMax) {
++                    recyclerMax = next;
++                    binding.recycler.setMaxHeight(next);
++                    fitRecyclerHeight(depth + 1, adjust + 1);
++                }
+             }
+         });
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index f551155..be2fb5a 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -8,6 +8,7 @@ import android.util.DisplayMetrics;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.view.WindowManager;
+ import android.widget.EditText;
+ import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
+@@ -150,7 +151,14 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     }
+ 
+     private void setDialog() {
+-        if (adapter.getItemCount() == 0) return;
++        // 0064: 直播源列表为空时也要弹出弹窗，否则新装/未导入源的用户永远看不到「本地导入 / 订阅网络地址」按钮
++        DisplayMetrics dm = binding.getRoot().getResources().getDisplayMetrics();
++        int width = Math.min(dm.widthPixels - px(24), px(420));
++        if (width > 0) {
++            WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
++            params.width = width;
++            dialog.getWindow().setAttributes(params);
++        }
+         dialog.getWindow().setDimAmount(0);
+         dialog.show();
+         binding.getRoot().post(this::prepareButtons);
+@@ -193,33 +201,54 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         fitRecyclerHeight(0);
+     }
+ 
+-    /** 0063: 按弹窗实际可用高度校正列表上限，保证底部两个按钮始终在屏幕内（任意分辨率/密度/字体缩放下都成立） */
++    /** 0063/0064: 按可用高度预算列表上限后，再实测按钮在屏幕上的位置做闭环微调，保证底部按钮始终在屏幕内 */
+     private void fitRecyclerHeight(int depth) {
+-        if (dialog.getWindow() == null) return;
++        fitRecyclerHeight(depth, 0);
++    }
++
++    private void fitRecyclerHeight(int depth, int adjust) {
++        if (dialog.getWindow() == null || !dialog.isShowing()) return;
+         View root = binding.getRoot();
+         root.post(() -> {
+-            if (dialog.getWindow() == null) return;
++            if (dialog.getWindow() == null || !dialog.isShowing()) return;
+             View buttons = (View) binding.importBtn.getParent();
+-            if (buttons.getHeight() == 0 || root.getHeight() == 0) {
+-                if (depth < 4) fitRecyclerHeight(depth + 1);
++            if (buttons.getHeight() == 0 || root.getHeight() == 0 || binding.importUrlBtn.getHeight() == 0) {
++                if (depth < 8) fitRecyclerHeight(depth + 1, adjust);
+                 return;
+             }
+             DisplayMetrics dm = root.getResources().getDisplayMetrics();
+-            int avail = dm.heightPixels;
+-            Rect rect = new Rect();
+-            dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
+-            if (rect.height() > 0) avail = Math.min(avail, rect.height());
+-            int buttonsH = buttons.getHeight();
+-            ViewGroup.LayoutParams blp = buttons.getLayoutParams();
+-            if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
+-            int padV = root.getPaddingTop() + root.getPaddingBottom();
+-            int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
+-            // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
+-            chrome = Math.max(px(64), Math.min(chrome, px(160)));
+-            int max = Math.max(px(72), Math.min(px(264), avail - chrome - padV - buttonsH - px(8)));
+-            if (max != recyclerMax) {
+-                recyclerMax = max;
+-                binding.recycler.setMaxHeight(max);
++            if (adjust == 0) {
++                int avail = dm.heightPixels;
++                Rect rect = new Rect();
++                dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
++                if (rect.height() > 0) avail = Math.min(avail, rect.height());
++                int buttonsH = buttons.getHeight();
++                ViewGroup.LayoutParams blp = buttons.getLayoutParams();
++                if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
++                int padV = root.getPaddingTop() + root.getPaddingBottom();
++                int chrome = dialog.getWindow().getDecorView().getHeight() - root.getHeight();
++                // 弹窗窗口装饰（Material 对话框上下留白）：至少预留 64dp，实测更大时按实测（上限 160dp）
++                chrome = Math.max(px(64), Math.min(chrome, px(160)));
++                int max = Math.max(px(48), Math.min(px(264), avail - chrome - padV - buttonsH - px(8)));
++                if (max != recyclerMax) {
++                    recyclerMax = max;
++                    binding.recycler.setMaxHeight(max);
++                }
++            }
++            // 0064: 直接取按钮底部屏幕坐标与窗口/屏幕下沿比较，若仍被挤出可视区（如弹窗内嵌套滚动容器裁切），按超出像素压缩列表
++            int[] btnLoc = new int[2];
++            int[] decLoc = new int[2];
++            binding.importUrlBtn.getLocationOnScreen(btnLoc);
++            dialog.getWindow().getDecorView().getLocationOnScreen(decLoc);
++            int btnBottom = btnLoc[1] + binding.importUrlBtn.getHeight();
++            int limitBottom = Math.min(decLoc[1] + dialog.getWindow().getDecorView().getHeight(), dm.heightPixels) - px(4);
++            if (btnBottom > limitBottom && adjust < 8) {
++                int next = Math.max(px(48), recyclerMax - (btnBottom - limitBottom) - px(4));
++                if (next < recyclerMax) {
++                    recyclerMax = next;
++                    binding.recycler.setMaxHeight(next);
++                    fitRecyclerHeight(depth + 1, adjust + 1);
++                }
+             }
+         });
+     }
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+index 1b5dd77..e2c5133 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+@@ -60,6 +60,7 @@ import com.fongmi.android.tv.utils.FileUtil;
+ import com.fongmi.android.tv.utils.Notify;
+ import com.fongmi.android.tv.utils.ResUtil;
+ import com.fongmi.android.tv.utils.UrlUtil;
++import com.github.catvod.utils.LogFile;
+ import com.github.catvod.net.OkHttp;
+ import com.google.common.net.HttpHeaders;
+ import com.permissionx.guolindev.PermissionX;
+@@ -184,7 +185,9 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     private Result handle(Result result) {
+         List<Class> types = new ArrayList<>();
+         for (Class type : result.getTypes()) if (result.getFilters().containsKey(type.getTypeId())) type.setFilters(result.getFilters().get(type.getTypeId()));
+-        for (String cate : getSite().getCategories()) for (Class type : result.getTypes()) if (cate.equals(type.getTypeName())) types.add(type);
++        // 0064: 站点未配置 categories 或一个都没匹配上时保留蜘蛛返回的全部分类，不再把类型过滤成空列表（如豆瓣搜索等接口 categories 为空）
++        if (!getSite().getCategories().isEmpty()) for (String cate : getSite().getCategories()) for (Class type : result.getTypes()) if (cate.equals(type.getTypeName())) types.add(type);
++        if (types.isEmpty()) types.addAll(result.getTypes());
+         result.setTypes(types);
+         return result;
+     }
+@@ -192,6 +195,7 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     private void setAdapter(Result result) {
+         mAdapter.addAll(handle(result));
+         mBinding.pager.getAdapter().notifyDataSetChanged();
++        LogFile.d("VodFragment", "home result list=" + result.getList().size() + " types=" + result.getTypes().size() + " tabs=" + mAdapter.getItemCount());
+         setFabVisible(0);
+         hideProgress();
+         checkRetry();
+@@ -461,8 +465,16 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+             return mAdapter.getItemCount();
+         }
+ 
++        // 0064: 切站/刷新首页后让 ViewPager 按当前站点与分类参数重建对应页，
++        // 避免复用旧 Fragment（旧 arguments 里的 key/typeId 不更新导致加载旧分类或空白）
++        @Override
++        public int getItemPosition(@NonNull Object object) {
++            return POSITION_NONE;
++        }
++
+         @Override
+         public void destroyItem(@NonNull ViewGroup container, int position, @NonNull Object object) {
++            super.destroyItem(container, position, object);
+         }
+     }
+ }
+diff --git a/app/src/mobile/res/layout/dialog_live.xml b/app/src/mobile/res/layout/dialog_live.xml
+index 3648ba8..0990b84 100644
+--- a/app/src/mobile/res/layout/dialog_live.xml
++++ b/app/src/mobile/res/layout/dialog_live.xml
+@@ -4,7 +4,7 @@
+     android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+     android:orientation="vertical"
+-    android:padding="24dp">
++    android:padding="16dp">
+ 
+     <com.fongmi.android.tv.ui.custom.CustomRecyclerView
+         android:id="@+id/recycler"
+-- 
+2.55.0.windows.3
+

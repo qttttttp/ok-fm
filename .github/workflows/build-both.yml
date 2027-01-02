@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 63 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 64 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -820,9 +820,18 @@ jobs:
           done
           grep -q 'px(420)' app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java || { echo "!! 0064 手机端弹窗宽度未自适应"; exit 1; }
           grep -q 'if (types.isEmpty()) types.addAll(result.getTypes());' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0064 手机端首页分类空时未回退全部分类"; exit 1; }
-          grep -q 'public int getItemPosition(@NonNull Object object)' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0064 手机端 ViewPager 未处理切页参数更新"; exit 1; }
           grep -q 'super.destroyItem(container, position, object);' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0064 手机端 ViewPager 未正确销毁旧 Fragment"; exit 1; }
           grep -q 'android:padding="16dp"' app/src/mobile/res/layout/dialog_live.xml || { echo "!! 0064 手机端直播弹窗内边距未调整"; exit 1; }
+          # 0065: 弹窗背景四向 inset 置 0 包裹按钮 + 手机端同步移除旧 Fragment 与适配器位置修正
+          for f in app/src/leanback/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java; do
+            grep -q '.setBackgroundInsetTop(0)' "$f" || { echo "!! 0065 $f 未去除弹窗背景顶部 inset"; exit 1; }
+            grep -q '.setBackgroundInsetBottom(0)' "$f" || { echo "!! 0065 $f 未去除弹窗背景底部 inset"; exit 1; }
+            grep -q 'setLayout(' "$f" || { echo "!! 0065 $f 未显式按内容自适应窗口高度"; exit 1; }
+          done
+          grep -q 'int position = mItems.size();' app/src/mobile/java/com/fongmi/android/tv/ui/adapter/VodAdapter.java || { echo "!! 0065 VodAdapter 插入起始位置未修正"; exit 1; }
+          ! grep -q 'int position = mItems.size() + 1;' app/src/mobile/java/com/fongmi/android/tv/ui/adapter/VodAdapter.java || { echo "!! 0065 VodAdapter 仍有 +1 偏移"; exit 1; }
+          grep -q 'private void rebuildPages()' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0065 VodFragment 缺少 rebuildPages"; exit 1; }
+          grep -q 'tx.commitNowAllowingStateLoss();' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0065 VodFragment 未同步移除旧 TypeFragment"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1262,7 +1271,8 @@ jobs:
           - 0062：文本广播 append=true 在光标前插入——`TextInputReceiver.isAppend()` 兼容 boolean/字符串 `append=true`，剥掉前缀 `a` 后调用 `TextInput.insert()` 用 `Editable.insert(selectionStart, value)` 插入而不整段替换，`pendingAppend` 支持暂存追加。
           - 0063：直播源弹窗分辨率适配——两端 `LiveDialog` 显示后按窗口可见区域实测可用高、按钮区与根内边距动态校正 `CustomRecyclerView` 最大高度（`fitRecyclerHeight`），按钮文字折行时自动上下排列（`prepareButtons`）；电视端弹窗宽度改为屏宽 40% 且至少 300dp、不超过屏宽 - 24dp。
           - 0064：手机版直播弹窗导入/订阅按钮与点播首页修复——两端 `LiveDialog` 空源也弹窗、按钮位置按屏幕坐标闭环校正；手机端 `VodFragment` 在 `categories` 为空时保留全部分类，`PageAdapter` 不再复用旧参数 Fragment。
-          - 本仓库 `patches/kitkat/0001…0064` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0065：直播弹窗背景四向 inset 置 0 完整包裹底部按钮、按实测非列表高度限高；手机端 `VodAdapter` 插入位置修正，`VodFragment` 同步移除旧分类页后重建全新 `PageAdapter`。
+          - 本仓库 `patches/kitkat/0001…0065` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

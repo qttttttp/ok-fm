@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 16:55:00 +0800
+Subject: [PATCH] kitkat patch 0070: sync home fallback title with source hint
+
+---
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index c050e44..52c4b03 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -82,6 +82,8 @@
+     public MutableLiveData<Result> action;
+     public MutableLiveData<Danmu> danmaku;
+     public MutableLiveData<Result> download;
++    // 0070: 首页兜底来源站点名（仅内存态，供两端标题栏显示「从哪个站点跳转而来」）
++    public volatile String fallbackFrom;
+     private ExecutorService executor;
+ 
+     public SiteViewModel() {
+@@ -103,6 +105,8 @@
+     }
+ 
+     public void homeContent() {
++        // 0070: 每次首页请求前清空上次兜底来源，避免旧提示残留
++        fallbackFrom = null;
+         execute(result, () -> {
+             Site site = VodConfig.get().getHome();
+             LogFile.d("SiteViewModel", "home site=" + site.getKey() + " api=" + site.getApi() + " type=" + site.getType() + " jar=" + brief(site.getJar()));
+@@ -171,8 +175,12 @@
+         int tried = 0;
+         // 0069: 首页推荐依赖 result.getList()。优先选「list 非空」的源兜底；若无，再退而选「types 非空」的源，
+         // 避免兜底到一个同样只有分类、无推荐列表的源（豆瓣 frodo API 强制签名后 list 恒空）。
++        // 0070: 不再因后续「list 非空但无分类」的源而丢弃已记录的 typesSite；优先选 list 与 types 同时非空的源，
++        // 保证分类栏、推荐列表、标题栏与子页 key 全部来自同一个站点。
+         Site typesSite = null;
+         Result typesResult = null;
++        Site listSite = null;
++        Result listResult = null;
+         for (Site site : VodConfig.get().getSites()) {
+             if (tried >= 4) break;
+             if (Thread.currentThread().isInterrupted()) break;
+@@ -185,8 +193,15 @@
+             try {
+                 Result result = loadHome(site);
+                 if (result.getList().isEmpty() && result.getTypes().isEmpty()) continue;
+-                if (!result.getList().isEmpty()) return pickHome(site, failed, result);
+-                if (typesSite == null) {
++                // 0070: list 与 types 同时非空时立即命中，分类与列表同源
++                if (!result.getList().isEmpty() && !result.getTypes().isEmpty()) return pickHome(site, failed, result);
++                // 0070: 两类候选分别保留，不再覆盖丢弃已记录的 typesSite
++                if (!result.getList().isEmpty()) {
++                    if (listSite == null) {
++                        listSite = site;
++                        listResult = result;
++                    }
++                } else if (typesSite == null) {
+                     typesSite = site;
+                     typesResult = result;
+                 }
+@@ -194,6 +209,7 @@
+                 LogFile.e("SiteViewModel", "home fallback failed site=" + site.getKey(), e);
+             }
+         }
++        if (listSite != null) return pickHome(listSite, failed, listResult);
+         if (typesSite != null) return pickHome(typesSite, failed, typesResult);
+         return null;
+     }
+@@ -202,6 +218,8 @@
+         VodConfig.get().setHomeTemp(site);
+         String failedName = failed.getName().isEmpty() ? failed.getKey() : failed.getName();
+         String siteName = site.getName().isEmpty() ? site.getKey() : site.getName();
++        // 0070: 记录来源站点，供两端标题栏显示「从 X 自动跳转至 Y」小字
++        fallbackFrom = failedName;
+         String msg = "首页站点 " + failedName + " 不可用，已临时切换到 " + siteName;
+         LogFile.d("SiteViewModel", "home fallback ok: " + msg + " failed=" + failed.getKey() + " site=" + site.getKey());
+         App.post(() -> Notify.show(msg));
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+index 638ed28..973cc18 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+@@ -208,6 +208,9 @@
+         mLoadingSiteKey = null;
+         mResult = result;
+         handle(result);
++        // 0070: 兜底可能在异步加载中改了 VodConfig.home，结果到达后同步标题栏与来源小字
++        setSiteText();
++        updateFallbackHint();
+         mAdapter.clear();
+         mAdapter.addAll(result);
+         // 0066: 同步移除全部旧 TypeFragment 后重建 PageAdapter（FragmentStatePagerAdapter 的 tag 仅按 position，
+@@ -345,7 +348,20 @@
+         showProgress();
+         if (mAdapter.getItemCount() == 0) setFabVisible(0);
+         mViewModel.homeContent();
+-        rebuildPages();
++        // 0070: 不再在异步结果到达前用旧站点 key 提前重建分页，统一由 setAdapter 结果重建
++    }
++
++    /** 0070: 首页发生兜底时在标题栏下方显示来源站点小字，未发生兜底时隐藏 */
++    private void updateFallbackHint() {
++        String from = mViewModel == null ? null : mViewModel.fallbackFrom;
++        if (from == null || from.isEmpty()) {
++            mBinding.fallbackHint.setVisibility(View.GONE);
++            return;
++        }
++        String current = getSite().getName();
++        if (current.isEmpty()) current = getSite().getKey();
++        mBinding.fallbackHint.setText("已从 " + from + " 自动跳转至 " + current);
++        mBinding.fallbackHint.setVisibility(View.VISIBLE);
+     }
+ 
+     private void setLogo() {
+diff --git a/app/src/mobile/res/layout/fragment_vod.xml b/app/src/mobile/res/layout/fragment_vod.xml
+index 03e6ba7..9c92e40 100644
+--- a/app/src/mobile/res/layout/fragment_vod.xml
++++ b/app/src/mobile/res/layout/fragment_vod.xml
+@@ -115,6 +115,19 @@
+ 
+         </LinearLayout>
+ 
++        <!-- 0070: 首页兜底来源小字提示（从哪个站点跳转而来） -->
++        <TextView
++            android:id="@+id/fallbackHint"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:gravity="end"
++            android:paddingStart="16dp"
++            android:paddingEnd="16dp"
++            android:singleLine="true"
++            android:textColor="@color/white"
++            android:textSize="10sp"
++            android:visibility="gone"
++            tools:text="已从 初忆┃豆瓣搜索 自动跳转至 初忆┃豆瓣荐片" />
+ 
+         <androidx.recyclerview.widget.RecyclerView
+             android:id="@+id/type"
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index e60fe02..1b5df20 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -213,6 +213,10 @@
+     }
+ 
+     public void setTypes(Result result) {
++        // 0070: 兜底可能在异步加载中改了 VodConfig.home，结果到达后同步标题栏与来源小字
++        String title = getHome().getName();
++        mBinding.title.setText(title.isEmpty() ? ResUtil.getString(R.string.app_name) : title);
++        updateFallbackHint();
+         result.setTypes(getTypes(result));
+         for (Map.Entry<String, List<Filter>> entry : result.getFilters().entrySet()) Prefers.put("filter_" + getKey() + "_" + entry.getKey(), App.gson().toJson(entry.getValue()));
+         for (Class item : result.getTypes()) item.setFilters(getFilter(item.getTypeId()));
+@@ -223,6 +227,19 @@
+         getHomeFragment().addVideo(result);
+         getHomeFragment().mBinding.progressLayout.showContent();
+         App.post(() -> setFocus(), 200);
++    }
++
++    /** 0070: 首页发生兜底时在标题栏下方显示来源站点小字，未发生兜底时隐藏 */
++    private void updateFallbackHint() {
++        String from = mViewModel == null ? null : mViewModel.fallbackFrom;
++        if (from == null || from.isEmpty()) {
++            mBinding.fallbackHint.setVisibility(View.GONE);
++            return;
++        }
++        String current = getHome().getName();
++        if (current.isEmpty()) current = getHome().getKey();
++        mBinding.fallbackHint.setText("已从 " + from + " 自动跳转至 " + current);
++        mBinding.fallbackHint.setVisibility(View.VISIBLE);
+     }
+ 
+     private void setPager() {
+diff --git a/app/src/leanback/res/layout/activity_home.xml b/app/src/leanback/res/layout/activity_home.xml
+index 1dc5337..ee250cf 100644
+--- a/app/src/leanback/res/layout/activity_home.xml
++++ b/app/src/leanback/res/layout/activity_home.xml
+@@ -82,6 +82,20 @@
+ 
+     </LinearLayout>
+ 
++    <!-- 0070: 首页兜底来源小字提示（从哪个站点跳转而来） -->
++    <TextView
++        android:id="@+id/fallbackHint"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:gravity="end"
++        android:paddingStart="24dp"
++        android:paddingEnd="24dp"
++        android:singleLine="true"
++        android:textColor="@color/white"
++        android:textSize="11sp"
++        android:visibility="gone"
++        tools:text="已从 初忆┃豆瓣搜索 自动跳转至 初忆┃豆瓣荐片" />
++
+     <LinearLayout
+         android:layout_width="match_parent"
+         android:layout_height="match_parent"
+-- 
+2.55.0.windows.3

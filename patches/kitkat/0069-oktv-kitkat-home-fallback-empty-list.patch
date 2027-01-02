@@ -1,0 +1,82 @@
+From b1b27995a3f803b155a2a15da624d79e5b5511ca Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 15:39:56 +0800
+Subject: [PATCH] kitkat patch 0069: fallback home source when it returns empty
+ list (douban frodo api signature enforced)
+
+---
+ .../android/tv/model/SiteViewModel.java       | 37 +++++++++++++++----
+ 1 file changed, 29 insertions(+), 8 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 102e443..c050e44 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -107,7 +107,15 @@ public class SiteViewModel extends ViewModel {
+             Site site = VodConfig.get().getHome();
+             LogFile.d("SiteViewModel", "home site=" + site.getKey() + " api=" + site.getApi() + " type=" + site.getType() + " jar=" + brief(site.getJar()));
+             try {
+-                return loadHome(site);
++                Result home = loadHome(site);
++                // 0069: 首页源返回空推荐列表（不抛异常，如豆瓣 frodo API 已强制 HMAC-SHA1 签名，
++                // spider 只带 apikey 会得到 code=997 空列表）时同样走兜底切换可用源，避免首页推荐区空白。
++                if (home.getList().isEmpty()) {
++                    LogFile.d("SiteViewModel", "home list empty key=" + site.getKey() + ", try fallback");
++                    Result fallback = tryFallbackHome(site);
++                    if (fallback != null) return fallback;
++                }
++                return home;
+             } catch (Throwable e) {
+                 LogFile.e("SiteViewModel", "home site failed key=" + site.getKey(), e);
+                 Result fallback = tryFallbackHome(site);
+@@ -161,6 +169,10 @@ public class SiteViewModel extends ViewModel {
+     // 找到可用站点后临时切换首页并提示用户，避免首页直接空白。
+     private Result tryFallbackHome(Site failed) {
+         int tried = 0;
++        // 0069: 首页推荐依赖 result.getList()。优先选「list 非空」的源兜底；若无，再退而选「types 非空」的源，
++        // 避免兜底到一个同样只有分类、无推荐列表的源（豆瓣 frodo API 强制签名后 list 恒空）。
++        Site typesSite = null;
++        Result typesResult = null;
+         for (Site site : VodConfig.get().getSites()) {
+             if (tried >= 4) break;
+             if (Thread.currentThread().isInterrupted()) break;
+@@ -173,20 +185,29 @@ public class SiteViewModel extends ViewModel {
+             try {
+                 Result result = loadHome(site);
+                 if (result.getList().isEmpty() && result.getTypes().isEmpty()) continue;
+-                VodConfig.get().setHomeTemp(site);
+-                String failedName = failed.getName().isEmpty() ? failed.getKey() : failed.getName();
+-                String siteName = site.getName().isEmpty() ? site.getKey() : site.getName();
+-                String msg = "首页站点 " + failedName + " 不可用，已临时切换到 " + siteName;
+-                LogFile.d("SiteViewModel", "home fallback ok: " + msg + " failed=" + failed.getKey() + " site=" + site.getKey());
+-                App.post(() -> Notify.show(msg));
+-                return result;
++                if (!result.getList().isEmpty()) return pickHome(site, failed, result);
++                if (typesSite == null) {
++                    typesSite = site;
++                    typesResult = result;
++                }
+             } catch (Throwable e) {
+                 LogFile.e("SiteViewModel", "home fallback failed site=" + site.getKey(), e);
+             }
+         }
++        if (typesSite != null) return pickHome(typesSite, failed, typesResult);
+         return null;
+     }
+ 
++    private Result pickHome(Site site, Site failed, Result result) {
++        VodConfig.get().setHomeTemp(site);
++        String failedName = failed.getName().isEmpty() ? failed.getKey() : failed.getName();
++        String siteName = site.getName().isEmpty() ? site.getKey() : site.getName();
++        String msg = "首页站点 " + failedName + " 不可用，已临时切换到 " + siteName;
++        LogFile.d("SiteViewModel", "home fallback ok: " + msg + " failed=" + failed.getKey() + " site=" + site.getKey());
++        App.post(() -> Notify.show(msg));
++        return result;
++    }
++
+     private boolean jarCached(String jar) {
+         try {
+             if (jar == null || jar.isEmpty()) return false;
+-- 
+2.55.0.windows.3
+

@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 67 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 69 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -848,6 +848,19 @@ jobs:
           # 0068: 电视端分类 tab 点击切换到对应分类页（不再弹选源对话框）
           grep -q 'int position = mAdapter.indexOf(item);' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0068 电视端分类点击未按位置切页"; exit 1; }
           grep -q 'mBinding.pager.setCurrentItem(position);' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0068 电视端分类点击未 setCurrentItem 切页"; exit 1; }
+          # 0069: 首页源返回空列表时兜底切换可用源（豆瓣 frodo API 已强制签名）
+          grep -q 'Result home = loadHome(site);' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0069 SiteViewModel 缺少首页空列表兜底"; exit 1; }
+          grep -q 'private Result pickHome(Site site, Site failed, Result result)' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0069 SiteViewModel 缺少 pickHome 方法"; exit 1; }
+          # 0070: 首页兜底标题栏同步 + 来源小字提示 + 候选同源
+          grep -q 'public volatile String fallbackFrom;' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0070 SiteViewModel 缺少兜底来源字段"; exit 1; }
+          grep -q 'if (!result.getList().isEmpty() && !result.getTypes().isEmpty()) return pickHome(site, failed, result);' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0070 兜底未优先选 list 与 types 同时非空的源"; exit 1; }
+          grep -q 'if (listSite != null) return pickHome(listSite, failed, listResult);' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0070 兜底丢弃了已记录的候选"; exit 1; }
+          grep -q 'fallbackFrom = failedName;' app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java || { echo "!! 0070 pickHome 未记录来源站点"; exit 1; }
+          grep -q 'private void updateFallbackHint()' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0070 手机端缺少来源小字提示"; exit 1; }
+          grep -q 'private void updateFallbackHint()' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0070 电视端缺少来源小字提示"; exit 1; }
+          grep -q 'android:id="@+id/fallbackHint"' app/src/mobile/res/layout/fragment_vod.xml || { echo "!! 0070 手机端布局缺少 fallbackHint"; exit 1; }
+          grep -q 'android:id="@+id/fallbackHint"' app/src/leanback/res/layout/activity_home.xml || { echo "!! 0070 电视端布局缺少 fallbackHint"; exit 1; }
+          grep -q 'mViewModel.homeContent();' app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java || { echo "!! 0070 手机端首页加载入口缺失"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1291,7 +1304,9 @@ jobs:
           - 0066：手机直播弹窗对齐电视端（MaterialComponents 弹窗主题 + 首帧前高度预算 + 电视宽度公式）；手机点播页首次 `initData` 主动加载首页、同站请求去重、首页 Tab 订阅父页 LiveData，`SiteViewModel` 修复跨池提交竞态。
           - 0067：点播首页空结果自动重试——`SiteViewModel.loadHome` type==3 分支对空列表重试至多 2 次（间隔 500ms），规避 np.protect 加固 spider 首次 TLS 前静默失败返回空。
           - 0068：电视端分类 tab 点击直接 `setCurrentItem` 切到对应分类页（不再误弹选择主页源对话框）。
-          - 本仓库 `patches/kitkat/0001…0068` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0069：首页源返回空推荐列表时兜底切换可用源（豆瓣 frodo API 已强制签名，优先选 list 非空的源）。
+          - 0070：首页兜底同步标题栏并加来源小字「已从 X 自动跳转至 Y」，兜底优先选 list 与 types 同源的源、保留候选不丢弃。
+          - 本仓库 `patches/kitkat/0001…0070` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 

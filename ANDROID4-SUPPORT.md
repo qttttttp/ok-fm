@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 六十七个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 六十九个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -84,9 +84,11 @@
 | `0066-oktv-kitkat-live-dialog-tv-align-vod-first-load.patch` | 6（修改 6） | 手机直播弹窗整体对齐电视端 + 点播页首次空白根治：手机 `LiveDialog` 复用电视端 builder 参数顺序、宽度公式、`SpaceItemDecoration(1,16)`、296dp 列表结构与 `setDialog()` 流程，弹窗主题显式指定 `LiveSourceDialog`（parent `Theme.MaterialComponents.Light.Dialog.Alert`，与电视端 MaterialComponents 弹窗一致，摆脱手机 Material3 弹窗样式差异），首帧前即按可视高扣除 140dp 预留计算列表上限；手机点播页补 `initData()` 首次主动 `homeContent()`（同站请求中去重、空 home key 等配置完成广播），首页推荐 Tab 订阅父页 `getResultLiveData()`（数据晚到自动刷新），`SiteViewModel.execute` 改用局部 final 线程池引用避免跨池提交取消 |
 | `0067-oktv-kitkat-home-retry-empty-np-protect.patch` | 1（修改 1） | 电视/手机两端点播首页首次空白根治：`SiteViewModel.loadHome` 的 type==3（spider jar）分支对「首页列表为空」自动重试至多 2 次（间隔 500ms），规避 np.protect 加固 spider（如 DoubanSearch）首次网络调用在 TLS 层前静默失败返回空 list（其 `homeList` 内部 catch 异常返回空 ArrayList、不向上抛）的问题；缓存实例 warm up 后重试即可成功，不再出现「首次打开没列表、切源两次才出来」 |
 | `0068-oktv-kitkat-tv-category-tab-click-switch.patch` | 1（修改 1） | 电视端触摸点击分类 tab 误弹「选择主页源」对话框修复：`HomeActivity.onItemClick(Class)` 上游原实现按「第 0 页弹 SiteDialog / 分类页切换筛选」处理，触摸屏点任一分类都弹选源对话框；改为 `mAdapter.indexOf(item)` 定位后 `mBinding.pager.setCurrentItem(position)` 直接切到对应分类页（与手机端一致） |
+| `0069-oktv-kitkat-home-fallback-empty-list.patch` | 1（修改 1） | 首页源返回空推荐列表时兜底切换可用源：豆瓣 `frodo.douban.com` API 已强制 HMAC-SHA1 签名（`apiKey` 不再够，返回 `code=997 签名缺失`），`DoubanSearch` 等 spider 只有固定 apiKey、首页列表恒为空但**不抛异常**，旧 fallback 只在「抛异常」时触发故首页推荐区空白；改为 `homeContent()` 里 `loadHome` 返回 `list` 为空时同样走 `tryFallbackHome`，且兜底优先选「list 非空」的源（次选 types 非空），抽取 `pickHome` 复用临时切换+提示逻辑 |
+| `0070-oktv-kitkat-home-fallback-title-hint.patch` | 5（修改 5） | 首页兜底分类/标题/来源同源修复：方案 1 在兜底结果到达后同步手机端 `setSiteText()` 与电视端 `mBinding.title`，并在两端标题栏下方新增小字 `@+id/fallbackHint` 显示「已从 X 自动跳转至 Y」（`SiteViewModel.fallbackFrom` 内存态记录来源站点）；去掉 `VodFragment.homeContent()` 中异步结果到达前的提前 `rebuildPages()`，使 `Result.types`、`PageAdapter` key、`VodConfig.home` 同源；方案 2 改 `tryFallbackHome` 优先选 list 与 types 同时非空的源，并分别保留 typesSite/listSite 候选，不再因后续 list 非空源丢弃已记录的 typesSite |
 
 
-六十七个补丁按 0001 → 0002 → … → 0068 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066、0067、0068 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一、七十二、七十三节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+六十九个补丁按 0001 → 0002 → … → 0070 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066、0067、0068、0069、0070 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一、七十二、七十三、七十四、七十五节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1223,6 +1225,8 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0065 三端完整打包与产物核验 | 编译 1m07s 通过；三端 `assembleLeanbackUniversalArmeabi_v7aRelease` / `assembleMobileUniversalArmeabi_v7aRelease` / `assembleLeanbackPyUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（13m27s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；本次手机端 mapping 中 `LiveDialog -> h3.B` 含 `setBackgroundInsetStart/Top/End/Bottom` 四处调用映射、`VodFragment -> i3.v` 含 `rebuildPages` 映射，且 `Lh3/B;`、`Li3/v;` 两个类已核实存在于签名手机 APK `classes.dex`；0065 补丁在 0064 应用基线上 `git apply --check` 零冲突，`check0065.sh` 输出「结构校验通过」，workflow 0064+0065 断言单独执行通过，双份 workflow YAML 三个 job 解析正常；签名包 SHA256：leanback `bd4e1cdc…`（31,201,881 B）、leanbackPy `4235b2b7…`（43,028,498 B）、mobile `b6f33a47…`（43,073,124 B） |
 | 0066 三端完整打包与产物核验 | 编译 50s 通过；三端 assemble BUILD SUCCESSFUL（13m23s，529 tasks：31 executed / 498 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机端 mapping 确认 `LiveDialog` 含 `initialMaxHeight`/`availableHeight` 映射、`TypeFragment` 含 `observeHomeResult` 映射，签名手机 APK `classes.dex` 检出请求去重日志字面量，`aapt2` 确认 `LiveSourceDialog` 样式资源已打包；0066 补丁在 0065 应用基线（`wf0066inc`）上 `git apply --check` 零冲突、应用后 6 个文件与 `patchgen8`/`verify16` 字节一致、无 `.rej`/`.orig`；`check0066.sh` 在完整源码树输出「结构校验通过」，workflow 0064+0065+0066 断言（`wf0066_assert.sh`）通过，旧 0063/0064 冲突断言已同步更新；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `fb68d333…`（31201881 B）、leanbackPy `bdd12fbf…`（43028498 B）、mobile `410d785d…`（43073124 B） |
 | 0068 三端完整打包与产物核验 | 编译 1m26s 通过；三端 assemble BUILD SUCCESSFUL（22m17s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机/电视两端 APK dex 均检出 0067 重试日志字面量 `home empty attempt=`，0068 电视端 `HomeActivity.onItemClick` 切页改动经编译与基线 apply 确认；0067、0068 补丁在 `wf0066up`（纯上游 2362d684 顺序应用至 0067/0068）上 `git apply --check` 零冲突、应用后文件与 `patchgen8` 字节一致、无 `.rej`/`.orig`；`check0068.sh` 输出「结构校验通过」，`wf0068_assert.sh` 在应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `ac75bdf2…`（31205977 B）、leanbackPy `b51a30f8…`（43028498 B）、mobile `5f4413b1…`（43073124 B） |
+| 0069 三端完整打包与产物核验 | 编译 1m10s 通过；三端 assemble BUILD SUCCESSFUL（任务数与耗时见构建日志）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；三端 APK dex 均检出 0069 兜底日志字面量 `home list empty key=`；0069 补丁在 `wf0066up`（纯上游 2362d684 顺序应用至 0068）上 `git apply --check` 零冲突、应用后文件与 `patchgen8` 字节一致、无 `.rej`/`.orig`；`check0069.sh` 输出「结构校验通过」，`wf0069_assert.sh` 在应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `15bd0382…`（31205977 B）、leanbackPy `8f9611ed…`（43028498 B）、mobile `227c74ec…`（43073124 B） |
+| 0070 三端完整打包与产物核验 | 编译 1m04s 通过；三端 assemble BUILD SUCCESSFUL（529 tasks：42 executed，10m03s）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；三端 APK dex 均检出 0070 来源提示字面量 `已从 ` / `自动跳转至`，`resources.arsc` 均检出 `fallbackHint`；补丁 0001–0070 在纯上游 `2362d68` 上顺序 `git apply --check` / `git apply` 全部零 fuzz、零 `.rej`/`.orig`，5 个改动文件与构建树内容一致；`check0070.sh` 输出「结构校验通过」，`wf0070_assert.sh` 应用树通过；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `438ad35a…`（31205977 B）、leanbackPy `254ea3ce…`（43032594 B）、mobile `e19bd258…`（43073124 B） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1678,7 +1682,23 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 - **根因**：`HomeActivity.onItemClick(Class item)`（`TypePresenter` 分类 tab 点击回调）的上游原始实现为 `if (pager.getCurrentItem()==0) SiteDialog.create(this).show(); else updateFilter(item);`——把「点击分类 tab」误当成「首页选源 / 分类页切换筛选」。遥控器交互下切页靠方向键/焦点移动不经过该回调，故未暴露；触摸屏点击分类 tab 必然触发 `onItemClick`，于是首页下点任何分类都弹「选择主页源」（SiteDialog）。
 - **修复**：改为 `int position = mAdapter.indexOf(item); if (position >= 0) mBinding.pager.setCurrentItem(position);`，点击分类 tab 直接切到对应分类页，与手机端 `VodFragment` 分类点击行为一致。`updateFilter` 仍保留在 `dispatchKeyEvent` 的菜单键路径，筛选功能不受影响。
 
-## 七十四、Android 4.4 上的已知边界
+## 七十四、0069：首页源返回空列表时兜底切换（1 个文件，修改 1）
+
+需求：首页只要设为「豆瓣搜索」就不显示列表（电视/手机两端一致）。
+
+- **根因（第三方数据源失效，非 App 源码 bug）**：豆瓣搜索源 `cy_douban_search`（`api=csp_DoubanSearch`，type=3）依赖 `frodo.douban.com/api/v2`。豆瓣后端已于 2026 年强制要求 HMAC-SHA1 请求签名——实测 `GET https://frodo.douban.com/api/v2/movie/hot_gaia?apikey=...` 直接返回 `{"code":997,"msg":"invalid_request_997","localized_message":"签名缺失"}`。spider 内只有固定 `apiKey`（无签名逻辑），其 `homeList` 字节码 `catch → 返回空 ArrayList` 把错误静默吞掉，于是首页列表**恒为空且不向上抛异常**。
+- **为什么 0067 重试无效**：0067 对「空列表重试」针对的是「首次 TLS 前静默失败、warm up 后可成功」的偶发场景；而这里是「签名校验必失败」的确定性空列表，重试多少次都一样。
+- **修复**：`SiteViewModel.homeContent()` 里 `loadHome` 返回 `result.getList()` 为空时，同样调用 `tryFallbackHome` 兜底；`tryFallbackHome` 改为优先选「list 非空」的源（首页推荐依赖 list，退而选 types 非空的源），并把「临时切换 + 提示」逻辑抽为 `pickHome`。兜底仍为内存级 `setHomeTemp`，不写回配置。
+
+## 七十五、0070：首页兜底同源与来源小字提示（5 个文件，修改 5）
+
+需求：0069 后「切到豆瓣荐片再切回豆瓣搜索有列表，但分类与豆瓣荐片不同」，且标题栏仍显示豆瓣搜索；要求在同步标题栏的基础上加小字提示从哪个站点跳转而来，并落地方案 1+2。
+
+- **根因**：分类栏（`TypeAdapter`）取自 `SiteViewModel.homeContent()` 发出的 `Result.getTypes()`，列表取自同一 `Result.getList()`，而分类页请求 key（`PageAdapter.getItem()` → `TypeFragment.getVideo()`）取自 `VodConfig.get().getHome()`；0069 的 `pickHome()` 只 `setHomeTemp` 改了 home 与返回 `Result`，没有同步标题栏，且 `tryFallbackHome` 遇到「list 非空但无分类」的源会直接 `pickHome` 并丢弃已记录的 `typesSite`，再加上 `VodFragment.homeContent()` 在异步结果到达前就用旧站点 key 提前 `rebuildPages()`，造成分类、列表、标题栏、子页 key 三方错位。此外 `csp_DoubanSearch`（`DoubanSearch.CLASSES`）与 `csp_Douban`（`COLLECTIONS/GENRES/SORTS`）本来就是两套独立硬编码分类表。
+- **方案 1（同步 + 来源小字）**：`SiteViewModel` 新增 `volatile String fallbackFrom`，`homeContent()` 开头清空、`pickHome()` 记录来源站点名；手机端 `VodFragment.setAdapter()` 与电视端 `HomeActivity.setTypes()` 在兜底结果到达后重新调用标题栏设置，并按 `fallbackFrom` 显示/隐藏两端标题栏下方的小字 `@+id/fallbackHint`：「已从 X 自动跳转至 Y」；手机端去掉 `homeContent()` 中异步结果到达前的提前 `rebuildPages()`，统一由 `setAdapter()` 重建。
+- **方案 2（候选同源）**：`tryFallbackHome` 优先选 `list` 与 `types` 同时非空的源立即命中；否则分别保留 `typesSite` 与 `listSite` 候选，遍历结束后优先 `listSite`、次选 `typesSite`，不再因后续站点 `list` 非空而覆盖丢弃已记录的 `typesSite`。兜底仍为内存级 `setHomeTemp`，不写回配置，重启恢复。
+
+## 七十六、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1734,3 +1754,5 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 52. **手机直播弹窗电视端化与点播首屏加载（0066）**：手机直播源弹窗改用电视同款 MaterialComponents Alert 弹窗主题并复用电视端布局与宽度/窗口参数流程，首帧前列表上限即按屏幕可视高度扣除预留计算，弹窗不再超出屏幕；手机点播页首次进入由 `initData()` 主动加载首页并对同站请求去重，首页推荐 Tab 订阅父页 LiveData 自动刷新，`SiteViewModel` 请求固定使用本次线程池引用。
 53. **点播首页首次空白根治（0067）**：电视/手机两端点播首页首次空白、切源两次才出的根因在共享的 `SiteViewModel.loadHome`——np.protect 加固 spider（如 DoubanSearch）首次 `homeContent` 网络调用在 TLS 层前静默失败返回空 list，改为对空结果自动重试至多 2 次（间隔 500ms），缓存实例 warm up 后即可成功，两端一次修复。
 54. **电视端分类 tab 点击切页（0068）**：`HomeActivity.onItemClick(Class)` 上游误把「点击分类」当「首页选源/切筛选」，触摸屏点分类弹选源对话框；改为按 `indexOf` 定位后 `setCurrentItem` 切到对应分类页。
+55. **首页源空列表兜底（0069）**：豆瓣 `frodo.douban.com` API 已强制 HMAC-SHA1 签名，`DoubanSearch` 首页列表恒空且不抛异常；`homeContent` 里 `loadHome` 返回空 list 也走 `tryFallbackHome`，且兜底优先选 list 非空的源（抽 `pickHome` 复用临时切换+提示）。
+56. **首页兜底同源与来源小字提示（0070）**：兜底结果到达后同步手机/电视标题栏，并在标题栏下方用 `@+id/fallbackHint` 小字显示「已从 X 自动跳转至 Y」；去掉异步结果到达前的提前 `rebuildPages()`；`tryFallbackHome` 优先选 list 与 types 同时非空的源、分别保留 typesSite/listSite 候选，使分类栏、列表、标题栏与子页 key 全部同源。

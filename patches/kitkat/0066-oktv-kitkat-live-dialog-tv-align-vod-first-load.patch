@@ -1,0 +1,425 @@
+From 66eca58683f07db1d49afbf13852b1571ea5376d Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 11:41:12 +0800
+Subject: [PATCH] kitkat patch 0066: align mobile live dialog with TV and fix
+ first-open vod home loading
+
+---
+ .../android/tv/model/SiteViewModel.java       |  8 +-
+ .../android/tv/ui/dialog/LiveDialog.java      | 87 +++++++++++--------
+ .../android/tv/ui/fragment/TypeFragment.java  | 16 ++++
+ .../android/tv/ui/fragment/VodFragment.java   | 60 ++++++++++---
+ app/src/mobile/res/layout/dialog_live.xml     |  4 +-
+ app/src/mobile/res/values/styles.xml          |  3 +
+ 6 files changed, 122 insertions(+), 56 deletions(-)
+
+diff --git a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+index 2370e3e..bba3261 100644
+--- a/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
++++ b/app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java
+@@ -573,12 +573,14 @@ public class SiteViewModel extends ViewModel {
+ 
+     private void execute(MutableLiveData<Result> result, Callable<Result> callable) {
+         if (executor != null) executor.shutdownNow();
+-        executor = Executors.newFixedThreadPool(2);
+-        executor.execute(() -> {
++        // 0066: 捕获本次请求自己的线程池引用，避免连续两次请求时前一个外线程把 callable 提交进后一个线程池
++        final ExecutorService pool = Executors.newFixedThreadPool(2);
++        executor = pool;
++        pool.execute(() -> {
+             long start = System.currentTimeMillis();
+             try {
+                 if (Thread.interrupted()) return;
+-                Result value = executor.submit(callable).get(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS);
++                Result value = pool.submit(callable).get(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS);
+                 LogFile.d("SiteViewModel", "done in " + (System.currentTimeMillis() - start) + "ms list=" + value.getList().size() + " types=" + value.getTypes().size() + " msg=" + value.getMsg());
+                 result.postValue(value);
+             } catch (Throwable e) {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+index 0a030f1..6c754a0 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/dialog/LiveDialog.java
+@@ -15,6 +15,7 @@ import android.widget.LinearLayout;
+ import android.widget.TextView;
+ 
+ import androidx.appcompat.app.AlertDialog;
++import androidx.appcompat.view.ContextThemeWrapper;
+ import androidx.fragment.app.Fragment;
+ 
+ import com.fongmi.android.tv.R;
+@@ -54,21 +55,23 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         this.activity = activity;
+         this.fragment = null;
+         this.callback = (LiveCallback) activity;
+-        init(activity);
++        init();
+     }
+ 
+     private LiveDialog(Fragment fragment) {
+         this.activity = fragment.getActivity();
+         this.fragment = fragment;
+         this.callback = (LiveCallback) fragment;
+-        init(activity);
++        init();
+     }
+ 
+-    private void init(Activity activity) {
++    private void init() {
+         this.binding = DialogLiveBinding.inflate(LayoutInflater.from(activity));
+-        // 0065: Material3 弹窗默认给窗口背景设置 backgroundInset（竖屏上下各 80dp），导致内容底部按钮画在背景缩进之外的透明区；
+-        // 四向 inset 全部置 0，保证弹窗背景完整包裹所有内容
+-        this.dialog = new MaterialAlertDialogBuilder(activity)
++        // 0066: 手机端整体对齐电视端 LiveDialog；弹窗主题显式指定电视同款 MaterialComponents Alert 样式，
++        // 不再套用移动 AppTheme(Material3) 的 ThemeOverlay.Material3.MaterialAlertDialog，消除 M3 布局/边距差异。
++        // 四向 backgroundInset 仍置 0，保证背景完整包裹内容。
++        ContextThemeWrapper themeContext = new ContextThemeWrapper(activity, R.style.LiveSourceDialog);
++        this.dialog = new MaterialAlertDialogBuilder(themeContext)
+                 .setView(binding.getRoot())
+                 .setBackgroundInsetStart(0)
+                 .setBackgroundInsetTop(0)
+@@ -134,7 +137,7 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         if (urlDialog.getWindow() != null) TextInput.watch(urlDialog.getWindow().getDecorView());
+     }
+ 
+-    /** 转发宿主 Activity / Fragment 的文件选择结果，导入到「直播(导入)」源并自动选中 */
++    /** 转发宿主 Activity 的文件选择结果，导入到「直播(导入)」源并自动选中 */
+     public boolean onActivityResult(int requestCode, Intent data) {
+         if (requestCode != FileChooser.REQUEST_PICK_FILE || data == null || data.getData() == null) return false;
+         Activity host = fragment != null ? fragment.getActivity() : activity;
+@@ -149,25 +152,28 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+ 
+     private void setRecyclerView() {
+         binding.recycler.setAdapter(adapter);
+-        binding.recycler.setItemAnimator(null);
+         binding.recycler.setHasFixedSize(true);
+-        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
+-        // 0055/0063: 列表先按 264dp 上限设置，弹窗显示后再按实际可用高度校正（适配任意分辨率与字体缩放）
+-        recyclerMax = px(264);
++        binding.recycler.setItemAnimator(null);
++        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
++        // 0063/0066: 首次测量前直接按屏幕可视高度扣除非列表预留空间（140dp）设定上限，首帧就不会超出屏幕
++        recyclerMax = initialMaxHeight();
+         binding.recycler.setMaxHeight(recyclerMax);
+         binding.recycler.post(() -> binding.recycler.scrollToPosition(LiveConfig.getHomeIndex()));
+     }
+ 
+     private void setDialog() {
+-        // 0064: 直播源列表为空时也要弹出弹窗，否则新装/未导入源的用户永远看不到「本地导入 / 订阅网络地址」按钮
++        // 0064: 直播源列表为空时也照常弹出弹窗，方便直接导入本地源或设置订阅地址
++        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
++        // 0063/0066: 与电视端一致的宽度自适应和 show() 前参数设置顺序
++        int width = Math.max((int) (dm.widthPixels * 0.4f), px(300));
++        int targetWidth = Math.min(width, dm.widthPixels - px(24));
+         dialog.getWindow().setDimAmount(0);
++        WindowManager.LayoutParams params = dialog.getWindow().getAttributes();
++        params.width = targetWidth;
++        params.height = WindowManager.LayoutParams.WRAP_CONTENT;
++        dialog.getWindow().setAttributes(params);
+         dialog.show();
+-        // 0065: show 之后窗口已关联 token，显式按内容高度自适应并设置宽度，避免 getAttributes 默认值或高度非 WRAP_CONTENT 造成内容越界
+-        if (dialog.getWindow() != null) {
+-            DisplayMetrics dm = binding.getRoot().getResources().getDisplayMetrics();
+-            int width = Math.min(dm.widthPixels - px(24), px(420));
+-            dialog.getWindow().setLayout(Math.max(width, px(200)), ViewGroup.LayoutParams.WRAP_CONTENT);
+-        }
++        if (dialog.getWindow() != null) dialog.getWindow().setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+         binding.getRoot().post(this::prepareButtons);
+     }
+ 
+@@ -208,7 +214,24 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+         fitRecyclerHeight(0);
+     }
+ 
+-    /** 0063/0064: 按可用高度预算列表上限后，再实测按钮在屏幕上的位置做闭环微调，保证底部按钮始终在屏幕内 */
++    /** 0066: 首帧前预算列表上限（可视高 - 非列表预留 140dp，64dp~296dp） */
++    private int initialMaxHeight() {
++        return Math.max(px(64), Math.min(px(296), availableHeight() - px(140)));
++    }
++
++    /** 取 Activity 窗口可视高度（扣除状态栏/导航栏），避免直接用 heightPixels 把弹窗算进系统栏区域 */
++    private int availableHeight() {
++        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
++        int avail = dm.heightPixels;
++        if (activity.getWindow() != null && activity.getWindow().getDecorView() != null) {
++            Rect rect = new Rect();
++            activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
++            if (rect.height() > 0 && rect.height() < avail) avail = rect.height();
++        }
++        return avail;
++    }
++
++    /** 0063/0066: 按实测非列表总高度（root 高 - 列表高）计算列表上限，并复核按钮屏幕坐标不越界 */
+     private void fitRecyclerHeight(int depth) {
+         fitRecyclerHeight(depth, 0);
+     }
+@@ -225,35 +248,23 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+             }
+             DisplayMetrics dm = root.getResources().getDisplayMetrics();
+             if (adjust == 0) {
+-                // 0065: 直接实测「非列表部分」占用的总高度（按钮区高度+边距、根布局上下 padding、decor 与 root 高度差），
+-                // 从屏幕可视高度中扣除并预留上下安全边距，不再猜测固定窗口装饰高度
+-                Rect rect = new Rect();
+-                dialog.getWindow().getDecorView().getWindowVisibleDisplayFrame(rect);
+-                int avail = rect.height() > 0 ? rect.height() : dm.heightPixels;
+-                int buttonsH = buttons.getHeight();
+-                ViewGroup.LayoutParams blp = buttons.getLayoutParams();
+-                if (blp instanceof ViewGroup.MarginLayoutParams) buttonsH += ((ViewGroup.MarginLayoutParams) blp).topMargin;
+-                int padV = root.getPaddingTop() + root.getPaddingBottom();
+-                View decor = dialog.getWindow().getDecorView();
+-                int chrome = decor.getHeight() > root.getHeight() ? decor.getHeight() - root.getHeight() : 0;
+-                chrome = Math.min(chrome, px(96));
+-                int max = Math.max(px(64), Math.min(px(264), avail - chrome - padV - buttonsH - px(56)));
++                // root 是 LinearLayout 且只含列表与按钮组：非列表总高 = root 实测高 - 列表实测高（含 padding/边距）
++                int nonList = root.getHeight() - binding.recycler.getHeight();
++                int max = Math.max(px(48), Math.min(px(296), availableHeight() - px(48) - nonList));
+                 if (max != recyclerMax) {
+                     recyclerMax = max;
+                     binding.recycler.setMaxHeight(max);
+                 }
+             }
+-            // 0064/0065: 直接取按钮底部屏幕坐标与窗口背景底边/屏幕可视下沿比较，若超出则按超出像素压缩列表并复测
++            // 0064: 直接实测按钮屏幕坐标与可视下沿比较，若仍超出则按超出像素压缩列表复测
+             int[] btnLoc = new int[2];
+             int[] decLoc = new int[2];
+             binding.importUrlBtn.getLocationOnScreen(btnLoc);
+             View decor = dialog.getWindow().getDecorView();
+             decor.getLocationOnScreen(decLoc);
+-            Rect vis = new Rect();
+-            decor.getWindowVisibleDisplayFrame(vis);
+             int btnBottom = btnLoc[1] + binding.importUrlBtn.getHeight();
+-            int visBottom = vis.height() > 0 ? vis.bottom : dm.heightPixels;
+-            int limitBottom = Math.min(decLoc[1] + decor.getHeight(), visBottom) - px(4);
++            int visBottom = dm.heightPixels;
++            int limitBottom = Math.min(decLoc[1] + decor.getHeight(), visBottom) - px(8);
+             if (btnBottom > limitBottom && adjust < 8) {
+                 int next = Math.max(px(48), recyclerMax - (btnBottom - limitBottom) - px(4));
+                 if (next < recyclerMax) {
+@@ -266,7 +277,7 @@ public class LiveDialog implements LiveAdapter.OnClickListener {
+     }
+ 
+     private int px(int dp) {
+-        return px(binding.getRoot().getResources().getDisplayMetrics(), dp);
++        return px(activity.getResources().getDisplayMetrics(), dp);
+     }
+ 
+     private static int px(DisplayMetrics dm, int dp) {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/TypeFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/TypeFragment.java
+index 768f41b..810368a 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/TypeFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/TypeFragment.java
+@@ -110,6 +110,22 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
+         mExtends = getExtend();
+         setRecyclerView();
+         setViewModel();
++        observeHomeResult();
++    }
++
++    /** 0066: 首页推荐页直接订阅父页首页结果 LiveData。
++     * 原先只在 initData 读一次 getParent().getResult()，若子页先触发加载或 LiveData 随后才投递，
++     * 页面会一直停留在空列表；改为订阅后数据到达/更新都会自动刷新，且按当前 viewLifecycleOwner 生命周期回收。 */
++    private void observeHomeResult() {
++        if (!isHome()) return;
++        VodFragment parent = getParent();
++        if (parent == null) return;
++        parent.getResultLiveData().observe(getViewLifecycleOwner(), result -> {
++            if (result == null || !isHome() || !mPages.isEmpty() || mBinding == null) return;
++            mScroller.reset();
++            mAdapter.clear();
++            setAdapter(result);
++        });
+     }
+ 
+     @Override
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+index b6702c4..638ed28 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/fragment/VodFragment.java
+@@ -15,6 +15,7 @@ import androidx.fragment.app.Fragment;
+ import androidx.fragment.app.FragmentManager;
+ import androidx.fragment.app.FragmentStatePagerAdapter;
+ import androidx.fragment.app.FragmentTransaction;
++import androidx.lifecycle.LiveData;
+ import androidx.lifecycle.ViewModelProvider;
+ import androidx.viewbinding.ViewBinding;
+ import androidx.viewpager.widget.ViewPager;
+@@ -87,6 +88,9 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     private Runnable mRunnable;
+     private List<String> mHots;
+     private Result mResult;
++    // 0066: 记录当前正在请求首页结果的源 key，用于合并首次 initData 与初始 RefreshEvent 的重复请求
++    private String mLoadingSiteKey;
++    private PageAdapter mPageAdapter;
+ 
+     public static VodFragment newInstance() {
+         return new VodFragment();
+@@ -155,7 +159,8 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+         mBinding.type.setHasFixedSize(true);
+         mBinding.type.setItemAnimator(null);
+         mBinding.type.setAdapter(mAdapter = new TypeAdapter(this));
+-        mBinding.pager.setAdapter(new PageAdapter(getChildFragmentManager()));
++        mPageAdapter = new PageAdapter(getChildFragmentManager());
++        mBinding.pager.setAdapter(mPageAdapter);
+     }
+ 
+     private void setViewModel() {
+@@ -183,6 +188,12 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+         mBinding.hot.setText(mHots.get(new SecureRandom().nextInt(11)));
+     }
+ 
++    @Override
++    protected void initData() {
++        // 0066: 首次进入点播页主动加载首页，不再只依赖 MainActivity 一次性非粘性 RefreshEvent.video()
++        homeContent(false);
++    }
++
+     private Result handle(Result result) {
+         List<Class> types = new ArrayList<>();
+         for (Class type : result.getTypes()) if (result.getFilters().containsKey(type.getTypeId())) type.setFilters(result.getFilters().get(type.getTypeId()));
+@@ -194,10 +205,13 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     }
+ 
+     private void setAdapter(Result result) {
++        mLoadingSiteKey = null;
+         mResult = result;
+         handle(result);
+         mAdapter.clear();
+         mAdapter.addAll(result);
++        // 0066: 同步移除全部旧 TypeFragment 后重建 PageAdapter（FragmentStatePagerAdapter 的 tag 仅按 position，
++        // 不显式移除会按旧 tag 找回旧参数 Fragment）；首页 Tab 内容由父页 LiveData 订阅保证最终一致。
+         rebuildPages();
+         LogFile.d("VodFragment", "home result list=" + result.getList().size() + " types=" + result.getTypes().size() + " tabs=" + mAdapter.getItemCount());
+         setFabVisible(0);
+@@ -205,24 +219,21 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+         checkRetry();
+     }
+ 
+-    /** 0065: 先同步移除全部旧 TypeFragment 再挂全新 PageAdapter。
+-     * 旧实现直接 setAdapter 或在旧 adapter 上 POSITION_NONE 刷新时，remove 事务尚未提交，
+-     * FragmentStatePagerAdapter 按 tag 找回旧 Fragment（arguments 仍是旧站点 key/typeId 且 init=true 不再加载），
+-     * 导致豆瓣等站点前几次切站/刷新显示空白或旧分类，多切几次碰巧新建 Fragment 才出列表。 */
++    /** 0066: 同步提交移除全部旧 TypeFragment，再挂全新 PageAdapter，确保新页带当前源参数新建 */
+     private void rebuildPages() {
+         if (mBinding == null || !isAdded()) return;
+         FragmentManager fm = getChildFragmentManager();
+-        List<Fragment> children = new ArrayList<>(fm.getFragments());
+         FragmentTransaction tx = fm.beginTransaction();
+         boolean removed = false;
+-        for (Fragment child : children) {
++        for (Fragment child : new ArrayList<>(fm.getFragments())) {
+             if (child instanceof TypeFragment) {
+                 tx.remove(child);
+                 removed = true;
+             }
+         }
+         if (removed) tx.commitNowAllowingStateLoss();
+-        mBinding.pager.setAdapter(new PageAdapter(fm));
++        mPageAdapter = new PageAdapter(fm);
++        mBinding.pager.setAdapter(mPageAdapter);
+         mBinding.pager.setCurrentItem(0, false);
+     }
+ 
+@@ -282,7 +293,7 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     }
+ 
+     private void onRetry(View view) {
+-        homeContent();
++        homeContent(true);
+     }
+ 
+     private void onFilter(View view) {
+@@ -315,11 +326,24 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+     }
+ 
+     private void homeContent() {
++        homeContent(false);
++    }
++
++    private void homeContent(boolean force) {
++        String key = getSite().getKey();
++        if (TextUtils.isEmpty(key)) {
++            // 首次 onResume 早于配置解析完成时跳过空 key 请求，等 MainActivity 配置完成广播触发正式加载
++            LogFile.d("VodFragment", "homeContent skipped: empty home site key");
++            return;
++        }
++        if (!force && key.equals(mLoadingSiteKey)) {
++            LogFile.d("VodFragment", "homeContent skipped: already loading key=" + key);
++            return;
++        }
++        mLoadingSiteKey = key;
+         setSiteText();
+         showProgress();
+-        setFabVisible(0);
+-        mAdapter.clear();
+-        mResult = null;
++        if (mAdapter.getItemCount() == 0) setFabVisible(0);
+         mViewModel.homeContent();
+         rebuildPages();
+     }
+@@ -351,6 +375,11 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+         return mResult == null ? new Result() : mResult;
+     }
+ 
++    /** 0066: 首页推荐 Tab 直接订阅父页首页结果 LiveData，避免只读一次 mResult 快照 */
++    public LiveData<Result> getResultLiveData() {
++        return mViewModel.result;
++    }
++
+     private void setConfig() {
+         Notify.dismiss();
+         RefreshEvent.video();
+@@ -434,7 +463,7 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+         }
+         VodConfig.get().setHome(item);
+         setSiteText();
+-        homeContent();
++        homeContent(true);
+     }
+ 
+     @Override
+@@ -491,6 +520,11 @@ public class VodFragment extends BaseFragment implements SiteCallback, FilterCal
+             return mAdapter.getItemCount();
+         }
+ 
++        @Override
++        public int getItemPosition(@NonNull Object object) {
++            return POSITION_NONE;
++        }
++
+         @Override
+         public void destroyItem(@NonNull ViewGroup container, int position, @NonNull Object object) {
+             super.destroyItem(container, position, object);
+diff --git a/app/src/mobile/res/layout/dialog_live.xml b/app/src/mobile/res/layout/dialog_live.xml
+index 0990b84..ec33cbc 100644
+--- a/app/src/mobile/res/layout/dialog_live.xml
++++ b/app/src/mobile/res/layout/dialog_live.xml
+@@ -11,7 +11,7 @@
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+-        app:maxHeight="264dp" />
++        app:maxHeight="296dp" />
+ 
+     <!-- 0049/0050: 导入本地 txt / m3u / m3u8 或网络 URL 到「直播(导入)」源 -->
+     <LinearLayout
+@@ -49,4 +49,4 @@
+ 
+     </LinearLayout>
+ 
+-</LinearLayout>
+\ No newline at end of file
++</LinearLayout>
+diff --git a/app/src/mobile/res/values/styles.xml b/app/src/mobile/res/values/styles.xml
+index e1e1af6..00b52f2 100644
+--- a/app/src/mobile/res/values/styles.xml
++++ b/app/src/mobile/res/values/styles.xml
+@@ -60,4 +60,7 @@
+         <item name="android:color">@color/indicator</item>
+     </style>
+ 
++    <!-- 0066: 直播源弹窗沿用电视端 MaterialComponents Alert 弹窗主题，避免手机 AppTheme 的 Material3 弹窗样式改变窗口尺寸与内边距 -->
++    <style name="LiveSourceDialog" parent="Theme.MaterialComponents.Light.Dialog.Alert" />
++
+ </resources>
+-- 
+2.55.0.windows.3
+

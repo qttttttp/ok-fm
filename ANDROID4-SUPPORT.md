@@ -1,6 +1,6 @@
 # OK影视 2.5.8 — Android 4.4（KitKat / API 19）兼容改造说明
 
-本文档说明 `patches/kitkat/` 六十四个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
+本文档说明 `patches/kitkat/` 六十五个补丁对 **OK影视**（`okcaptain/TV`，版本 `2.5.8` / `versionCode 258`）做了哪些改动，以及改动的依据与已知边界。
 
 - 上游仓库：`https://github.com/okcaptain/TV`
 - 固定提交：`2362d6845f4b91b7846b5cd77f947cd5884e0894`
@@ -81,9 +81,10 @@
 | `0063-oktv-kitkat-live-dialog-fit-screen.patch` | 2（修改 2） | 直播源选择弹窗按屏幕分辨率自适应：两端 `LiveDialog` 显示后按窗口可见区域实测可用高、按钮区与根内边距动态校正 `CustomRecyclerView` 最大高度（`fitRecyclerHeight`），按钮文字折行时自动改为上下排列（`prepareButtons`）；电视端弹窗宽度改为「屏宽 40% 且至少 300dp、不超过屏宽 - 24dp」 |
 | `0064-oktv-kitkat-mobile-live-buttons-vod-home.patch` | 4（修改 4） | 手机版直播源弹窗导入/订阅按钮与点播首页列表修复：两端 `LiveDialog` 去掉空直播源列表不弹窗的拦截（空源也能打开弹窗导入/订阅），列表高度在预算基础上按按钮实测屏幕坐标闭环微调（`fitRecyclerHeight`），手机端弹窗宽度自适应加宽（上限 420dp）、根内边距调为 16dp；手机端 `VodFragment.handle` 在 `categories` 为空或未匹配时保留蜘蛛全部首页分类，ViewPager `PageAdapter` 改为 `POSITION_NONE` 并用 `super.destroyItem` 销毁旧页，切站后不再复用旧参数 Fragment |
 | `0065-oktv-kitkat-dialog-inset-vod-pager.patch` | 4（修改 4） | 直播弹窗背景 inset 与手机豆瓣列表二次修复：两端 `LiveDialog` 四向 `backgroundInset` 全部置 0（消除 Material3 背景缩进导致底部按钮画在弹窗卡片外的问题），`show()` 后显式 `setLayout(width, WRAP_CONTENT)` 并按实测非列表总高度计算列表上限、保留按钮底边屏幕坐标闭环复核；手机端 `VodAdapter.addAll` 插入位置修正为 `mItems.size()`（原 `+1` 使首插全部错位），`VodFragment` 改为同步移除全部旧 `TypeFragment` 后再挂全新 `PageAdapter`（消除旧 tag 找回旧参数 Fragment） |
+| `0066-oktv-kitkat-live-dialog-tv-align-vod-first-load.patch` | 6（修改 6） | 手机直播弹窗整体对齐电视端 + 点播页首次空白根治：手机 `LiveDialog` 复用电视端 builder 参数顺序、宽度公式、`SpaceItemDecoration(1,16)`、296dp 列表结构与 `setDialog()` 流程，弹窗主题显式指定 `LiveSourceDialog`（parent `Theme.MaterialComponents.Light.Dialog.Alert`，与电视端 MaterialComponents 弹窗一致，摆脱手机 Material3 弹窗样式差异），首帧前即按可视高扣除 140dp 预留计算列表上限；手机点播页补 `initData()` 首次主动 `homeContent()`（同站请求中去重、空 home key 等配置完成广播），首页推荐 Tab 订阅父页 `getResultLiveData()`（数据晚到自动刷新），`SiteViewModel.execute` 改用局部 final 线程池引用避免跨池提交取消 |
 
 
-六十四个补丁按 0001 → 0002 → … → 0065 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
+六十五个补丁按 0001 → 0002 → … → 0066 顺序应用到上游提交即得到当前可构建版本（0034 为纯工作流修复，没有独立补丁文件；0035、0036、0037、0038、0039、0040、0041、0042、0043、0044、0045、0046、0047、0048、0049、0050、0051、0052、0053、0054、0055、0056、0057、0058、0059、0060、0061、0062、0063、0064、0065、0066 见下文第三十七、三十八、三十九、四十、四十二、四十四、四十五、四十六、四十七、四十八、四十九、五十一、五十二、五十三、五十四、五十五、五十六、五十七、五十八、五十九、六十一、六十二、六十三、六十四、六十五、六十六、六十七、六十八、六十九、七十、七十一节，验证记录见第三十九节）（0004 会删除 0001–0003 中未涉及的上游 `Updater` 等文件）。
 
 ---
 
@@ -1218,6 +1219,7 @@ E/JarDiag: np lookup SignGate.boot -> null
 | 0063 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：27 executed / 502 up-to-date，13m34s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,073,124 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端计数 `LiveDialog`=85/85/52 / `prepareButtons`=7 / `fitRecyclerHeight`=10；`git apply --check` 在 `wf0063apply`（0059 基线 + 0060 + 0061 + 0062 + 0063）零冲突，`wf0063apply` 运行 `check0063.sh` 输出「结构校验通过」；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（85a887cc / 1582a48e / c1bef2cb）|
 | 0064 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL（529 tasks：30 executed / 499 up-to-date，13m21s）；签名产物 `leanback` 31,201,881 B / `leanbackPy` 43,028,498 B / `mobile` 43,073,124 B；`apksigner verify` v1+v2 通过（证书 SHA-256 `6dd0c411…6d`）；`aapt2 badging` 包名 `com.ok`/`com.okp`/`com.ok`、`targetSdk 28`、`versionName 2.5.8 (258)`；R8 `mapping.txt` 三端计数 `LiveDialog`=78/78/51 / `fitRecyclerHeight`=4 / `VodFragment`=103/103/145；签名手机 APK dex 中确认含 `home result list=` 与 `getItemPosition`；`git apply --check` 在 `wf0064apply`（0063 应用基线 + 0064）零冲突，运行 `check0063.sh` 与 `check0064.sh` 均输出「结构校验通过」，workflow 0064 断言块单独运行通过；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（50b0e021 / f66c52a6 / 71f095f2）|
 | 0065 三端完整打包与产物核验 | 编译 1m07s 通过；三端 `assembleLeanbackUniversalArmeabi_v7aRelease` / `assembleMobileUniversalArmeabi_v7aRelease` / `assembleLeanbackPyUniversalArmeabi_v7aRelease` BUILD SUCCESSFUL（13m27s，529 tasks：28 executed / 501 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；本次手机端 mapping 中 `LiveDialog -> h3.B` 含 `setBackgroundInsetStart/Top/End/Bottom` 四处调用映射、`VodFragment -> i3.v` 含 `rebuildPages` 映射，且 `Lh3/B;`、`Li3/v;` 两个类已核实存在于签名手机 APK `classes.dex`；0065 补丁在 0064 应用基线上 `git apply --check` 零冲突，`check0065.sh` 输出「结构校验通过」，workflow 0064+0065 断言单独执行通过，双份 workflow YAML 三个 job 解析正常；签名包 SHA256：leanback `bd4e1cdc…`（31,201,881 B）、leanbackPy `4235b2b7…`（43,028,498 B）、mobile `b6f33a47…`（43,073,124 B） |
+| 0066 三端完整打包与产物核验 | 编译 50s 通过；三端 assemble BUILD SUCCESSFUL（13m23s，529 tasks：31 executed / 498 up-to-date）；zipalign + apksigner v1+v2 签名通过，证书 SHA-256 `6dd0c411…751fc06d` 不变；手机端 mapping 确认 `LiveDialog` 含 `initialMaxHeight`/`availableHeight` 映射、`TypeFragment` 含 `observeHomeResult` 映射，签名手机 APK `classes.dex` 检出请求去重日志字面量，`aapt2` 确认 `LiveSourceDialog` 样式资源已打包；0066 补丁在 0065 应用基线（`wf0066inc`）上 `git apply --check` 零冲突、应用后 6 个文件与 `patchgen8`/`verify16` 字节一致、无 `.rej`/`.orig`；`check0066.sh` 在完整源码树输出「结构校验通过」，workflow 0064+0065+0066 断言（`wf0066_assert.sh`）通过，旧 0063/0064 冲突断言已同步更新；双份五文档与 workflow cmp 一致、YAML 三 jobs 正常；签名包 SHA256：leanback `fb68d333…`（31201881 B）、leanbackPy `bdd12fbf…`（43028498 B）、mobile `410d785d…`（43073124 B） |
 | 0042 补丁对 0041 快照 `git apply --check` | `_ok/patchgen8` 提交 `b38d64a` 生成，156 行、2 个 `diff --git`（`VideoActivity.java`/`BaseActivity.java`）；在 0041 全量补丁树（`wfcheck42`）上 `git apply --whitespace=nowarn` 干净应用（0 reject），工作流结构校验 `结构校验通过`、YAML 3 jobs 通过 |
 | 0042 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31173186 B / `mobile` 43044238 B / `leanbackPy` 42997877 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`f223a2c8…` / `a9d74fc5…` / `d198873f…`） |
 | 0041 三端完整打包与产物核验（`verify16`） | 三端 `assemble*Release -x lint` BUILD SUCCESSFUL；产物 `leanback` 31172773 B / `mobile` 43044238 B / `leanbackPy` 42997624 B；`apksigner verify` v1+v2 通过；badging `com.ok`/`com.ok`/`com.okp`、`minSdk 19/21/21`；`ok_tv_kitkat/deliver/` 三端替换并更新 `SHA256SUMS.txt`（`2e4a5503…` / `a9d74fc5…` / `f3f47cb9…`） |
@@ -1634,7 +1636,29 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
   1. `VodFragment` 新增 `rebuildPages()`：先从 `getChildFragmentManager().getFragments()` 找出全部 `TypeFragment`，用 `beginTransaction().remove(...).commitNowAllowingStateLoss()` **同步提交移除**（立即从 FragmentManager 移除列表清除，后续 `findFragmentByTag` 必然为空），再 `setAdapter(new PageAdapter(fm))` 并定位第 0 页。`homeContent()` 与 `setAdapter(result)` 统一调用 `rebuildPages()`，移除 `POSITION_NONE` 刷新方式。
   2. `VodAdapter.addAll` 改为 `int position = mItems.size();`。
 
-## 七十一、Android 4.4 上的已知边界
+## 七十一、0066：手机直播弹窗对齐电视端与点播页首次空白根治（6 个文件，修改 6）
+
+需求：0065 装机实测反馈「弹窗超出屏幕」「点播页首次打开还是没列表，在切换到其它源的接口后再切换回豆瓣搜索就有了」，要求手机直播弹窗直接改成和电视端一样。
+
+- **手机直播弹窗越界根因与对齐方案**：
+  1. **两端弹窗主题不同**：电视 `BaseTheme` 是 `Theme.MaterialComponents.Light.NoActionBar`，其 `MaterialAlertDialogBuilder` 经 `ThemeOverlay.MaterialComponents.MaterialAlertDialog` 生成 M2 弹窗（`mtrl_alert_dialog`）；手机 `BaseTheme` 是 `Theme.Material3.DayNight.NoActionBar`，弹窗 builder 叠加的是 `ThemeOverlay.Material3.MaterialAlertDialog`（`MaterialAlertDialog.Material3`、M3 布局与背景 ShapeDrawable 宏、M3 窗口动画/内边距），两端并非同一套弹窗窗口样式。
+  2. **首帧列表先用固定大上限测量**：0064/0065 首次 measure 前列表上限固定 264dp（或 296dp），在横屏、小屏或字体放大时，「列表 + 按钮区 + padding」首帧高度就超过屏幕可视高度，窗口居中重力导致上下越界，事后再 `post` 压缩也可能留下位置/背景残差。
+  3. **修复**：
+     - 手机 `res/values/styles.xml` 新增 `LiveSourceDialog`（`parent="Theme.MaterialComponents.Light.Dialog.Alert"`），手机 `LiveDialog` 用 `ContextThemeWrapper(activity, R.style.LiveSourceDialog)` 构建 `MaterialAlertDialogBuilder`，与电视端弹窗样式体系一致；保留四向 `backgroundInset` 置 0。
+     - 手机 `LiveDialog` 的字段与构造结构、列表装饰 `SpaceItemDecoration(1,16)`、`dialog_live.xml`（296dp 上限、12dp 按钮边距、16dp 根 padding）及 `setDialog()` 宽度公式（`max(屏宽×0.4, 300dp)` 且不超过 `屏宽-24dp`）与 `show()` 前设置 `params.width` / `WRAP_CONTENT` 顺序全部对齐电视端（仅保留手机 `create(Fragment)`、`FileChooser.from(fragment)` 回调差异）。
+     - 新增 `initialMaxHeight()` 在首次 measure 前即按 Activity 窗口可视高度（`getWindowVisibleDisplayFrame`）扣除非列表预留 `140dp` 计算列表上限（64dp~296dp），首帧就不超出屏幕；显示后 `fitRecyclerHeight` 用实测 `nonList = root.getHeight() - recycler.getHeight()` 精确修正并复核按钮屏幕坐标。
+- **手机点播页首次空白的真实根因（与切源两次才出列表完全对应）**：
+  1. **`VodFragment` 自身从不主动发起首次首页加载**：`homeContent()` 只被 `setSite()`、`onRetry()` 和 `RefreshEvent.VIDEO` 广播调用，`initView()`/`initData()` 均未调用。首次进入点播页只能被动等 `MainActivity` 在接口加载成功回调里发的一次性非粘性 `RefreshEvent.video()`；若在 Fragment 未就绪/未订阅或恢复视图时错过，点播页就只停在进度条。而切到别的源再切回豆瓣会走 `setSite()` → 直接调用 `homeContent()`，所以列表立刻出来。
+  2. **`onResume` 早于配置解析完成时 home key 为空**：Fragment 首次恢复时若 `VodConfig.load` 还没写入 `home`，直接请求会拿空站点 key 发无效请求，挤占/取消后续真正首页请求。
+  3. **`SiteViewModel.execute` 线程池引用竞态**：字段 `executor` 每次请求重新赋值，内层任务却写 `executor.submit(callable)`（读字段而非本次池子）。连续触发两次请求时，前一个外线程会把 `callable` 投递进后一个新建的池子里执行，与取消/中断交错，导致首次请求结果被取消或被另一请求结果覆盖。
+  4. **首页 Tab 只读一次 `getParent().getResult()` 快照**：若子页 `initData` 触发时父页 `mResult` 尚未就绪或结果后来更新，首页 Tab 没有再次订阅刷新机制。
+  5. **修复**：
+     - `VodFragment` 覆写 `initData()` 调 `homeContent(false)` 首次必主动加载；`homeContent(boolean force)` 对空 `key` 跳过并等待配置完成后的 `RefreshEvent.video()`，对相同 `key` 正在进行的请求做去重（手动重试 `onRetry` 与切站 `setSite` 传 `force=true` 强制刷新）；切源加载期间不再清空 `mAdapter` 把 pager 置 0 页。
+     - `TypeFragment` 新增 `observeHomeResult()`：`isHome()` 时通过 `parent.getResultLiveData()` 订阅父页 `mViewModel.result`（生命周期绑定子页 `getViewLifecycleOwner()`），结果晚到或更新都会清空旧列表并自动重填推荐页。
+     - `SiteViewModel.execute` 改为 `final ExecutorService pool = Executors.newFixedThreadPool(2); executor = pool; pool.execute(...)`，内部统一 `pool.submit(callable)`，每次请求严格在自己的池子里提交。
+     - 保留同步移除全部旧 `TypeFragment` 再挂新 `PageAdapter` 的 `rebuildPages()`（`FragmentStatePagerAdapter` 不支持覆写 `getItemId`，tag 只按 position，显式移除最稳妥）。
+
+## 七十二、Android 4.4 上的已知边界
 
 1. **TLS**：`SSLCompat` 在 API 19 上为 okhttp3 与 `HttpsURLConnection` 默认工厂（0037 起）打开 TLS 1.1/1.2、全量 TLS cipher 与 SNI（0038 起），0039 起优先使用捆绑的 BouncyCastle BCTLS 纯 Java JSSE 提供 GCM/SHA256/SHA384 套件并信任全部证书；但仅支持 TLS 1.3 的站点仍无法连接（BCJSSE 1.68 最高 TLS1.2，这是实现限制）。
 2. **FFmpeg 扩展**：`nextlib-media3ext` 的原生库声明 `minSdk 21`。本补丁已把其构造失败降级为“跳过 FFmpeg 扩展、使用内置解码器”，不会崩溃；若设备上扩展可加载则功能保持。
@@ -1687,3 +1711,4 @@ CCTV-1,http://74.91.26.218:82/live/cctv1hd.m3u8
 49. **直播源弹窗分辨率适配（0063）**：列表最大高度在弹窗显示后按窗口实际可用高度与实测按钮区/内边距动态校正；按钮文字折行时自动上下排列；电视端弹窗宽度至少 300dp（不超过屏宽 - 24dp）。低分辨率、竖屏、高密度或系统大字体下，底部「本地导入 / 订阅网络地址」两个按钮都保持可见。
 50. **手机版直播弹窗与点播首页兼容（0064）**：两端直播源弹窗在列表为空时也照常显示导入/订阅按钮；按钮位置按屏幕坐标实测闭环校正；手机端点播首页在站点未配置 `categories` 时保留全部分类，首页列表非空显示「推荐」页，为空但有分类时显示分类页并自动加载首个分类。
 51. **弹窗背景内边距与手机点播页重建（0065）**：直播源弹窗背景四向 inset 置 0，背景完整包裹列表与底部导入/订阅按钮，按钮底边超出窗口或屏幕可视下沿时自动压缩列表复测；手机端首页结果更新/切站时先同步移除旧 `TypeFragment` 再建新 `PageAdapter`，豆瓣等未配 `categories` 的站点首次切换即按当前站点参数加载首页推荐或首个分类。
+52. **手机直播弹窗电视端化与点播首屏加载（0066）**：手机直播源弹窗改用电视同款 MaterialComponents Alert 弹窗主题并复用电视端布局与宽度/窗口参数流程，首帧前列表上限即按屏幕可视高度扣除预留计算，弹窗不再超出屏幕；手机点播页首次进入由 `initData()` 主动加载首页并对同站请求去重，首页推荐 Tab 订阅父页 LiveData 自动刷新，`SiteViewModel` 请求固定使用本次线程池引用。

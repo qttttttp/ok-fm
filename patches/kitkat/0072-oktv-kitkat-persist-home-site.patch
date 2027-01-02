@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: oktv-kitkat <oktv-kitkat@local>
+Date: Sat, 2 Jan 2027 21:55:00 +0800
+Subject: [PATCH] kitkat patch 0072: persist home site across restarts and move portal bind below category bar
+
+---
+diff --git a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+index a3641eb..869fbd1 100644
+--- a/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
++++ b/app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java
+@@ -18,6 +18,7 @@
+ import com.github.catvod.net.OkHttp;
+ import com.github.catvod.utils.Json;
+ import com.github.catvod.utils.LogFile;
++import com.github.catvod.utils.Prefers;
+ import com.github.catvod.utils.Path;
+ import com.google.gson.JsonElement;
+ import com.google.gson.JsonObject;
+@@ -225,9 +226,13 @@
+             site.setJar(parseJar(site, spider));
+             sites.add(site.trans().sync());
+         }
++        // 0072: 首页站点以独立 Prefers 为准（按接口地址隔离），数据库 home 作为兜底；
++        // 避免多接口配置行或缓存覆盖导致重启后读回旧站点
++        String savedKey = getSavedHomeKey();
+         for (Site site : sites) {
+-            if (site.getKey().equals(config.getHome())) {
++            if (site.getKey().equals(savedKey)) {
+                 setHome(site);
++                break;
+             }
+         }
+     }
+@@ -248,7 +253,13 @@
+ 
+     private void initOther(JsonObject object) {
+         if (parses.size() > 0) parses.add(0, Parse.god());
+-        if (home == null) setHome(sites.isEmpty() ? new Site() : sites.get(0));
++        // 0072: 所选站点本次不在接口列表中时只做内存回退，不覆写 Prefers 与数据库记住的首页站点
++        if (home == null) {
++            Site first = sites.isEmpty() ? new Site() : sites.get(0);
++            this.home = first;
++            first.setActivated(true);
++            for (Site item : getSites()) item.setActivated(first);
++        }
+         if (parse == null) setParse(parses.isEmpty() ? new Parse() : parses.get(0));
+         setRules(Rule.arrayFrom(object.getAsJsonArray("rules")));
+         setDoh(Doh.arrayFrom(object.getAsJsonArray("doh")));
+@@ -349,6 +360,20 @@
+     /** 0071: 用户持久化保存的首页站点，临时兜底或页面固定源都不会改写它 */
+     public Site getSavedHome() {
+         return home == null ? new Site() : home;
++    }
++
++    /** 0072: 首页站点独立偏好键，按接口地址隔离，避免多接口配置行互相覆盖 */
++    private String getHomePrefKey() {
++        return "vod_home_" + (config == null || config.getUrl() == null ? "" : config.getUrl());
++    }
++
++    /** 0072: 用户记住的首页站点 key，Prefers 优先，数据库配置行兜底 */
++    public String getSavedHomeKey() {
++        String pref = Prefers.getString(getHomePrefKey(), "");
++        String db = config == null ? "" : config.getHome();
++        String key = TextUtils.isEmpty(pref) ? db : pref;
++        LogFile.d("VodConfig", "saved home key=" + key + " pref=" + pref + " db=" + db + " url=" + (config == null ? "" : config.getUrl()));
++        return key;
+     }
+ 
+     public String getWall() {
+@@ -379,6 +404,7 @@
+         this.home = home;
+         this.home.setActivated(true);
+         config.home(home.getKey()).save();
++        Prefers.put(getHomePrefKey(), home.getKey());
+         for (Site item : getSites()) item.setActivated(home);
+     }
+ 
+@@ -400,6 +426,11 @@
+     /** 0071: 每次主动加载首页前清除上次自动兜底，重新尝试用户保存的首页站点 */
+     public void clearTempHome() {
+         this.tempHome = null;
++    }
++
++    /** 0072: 返回普通点播首页时清除专页源，避免主页一直显示短剧/音乐/动漫固定页源 */
++    public void clearPortalHome() {
++        this.portalHome = null;
+     }
+ 
+     private void setWall(String wall) {
+diff --git a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+index 8ee772e..9f451b4 100644
+--- a/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
++++ b/app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java
+@@ -226,6 +226,13 @@
+     }
+ 
+     @Override
++    protected void onResume() {
++        super.onResume();
++        // 0072: 从短剧/音乐/动漫专页返回普通首页时清除固定页源
++        VodConfig.get().clearPortalHome();
++    }
++
++    @Override
+     protected void onDestroy() {
+         super.onDestroy();
+         WallConfig.get().clear();
+diff --git a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+index 6e4dc28..d7fc8b5 100644
+--- a/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
++++ b/app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java
+@@ -583,6 +583,10 @@
+     @Override
+     protected void onResume() {
+         super.onResume();
++        // 0072: 短剧/音乐/动漫专页继承 HomeActivity，仅普通首页返回时清除固定页源
++        if (!(this instanceof MusicActivity) && !(this instanceof ShortDramaActivity) && !(this instanceof AnimeActivity)) {
++            VodConfig.get().clearPortalHome();
++        }
+         mClock.start();
+         setTitleView();
+         setHomeUI();
+diff --git a/app/src/mobile/res/layout/fragment_vod.xml b/app/src/mobile/res/layout/fragment_vod.xml
+index 362a037..aca06f0 100644
+--- a/app/src/mobile/res/layout/fragment_vod.xml
++++ b/app/src/mobile/res/layout/fragment_vod.xml
+@@ -105,21 +105,6 @@
+                 android:layout_marginEnd="12dp"
+                 android:background="?attr/selectableItemBackgroundBorderless"
+                 android:src="@drawable/ic_action_keep" />
+-
+-            <!-- 0071: 在首页把当前站点设为短剧 / 音乐 / 动漫站点 -->
+-            <TextView
+-                android:id="@+id/portalSite"
+-                android:layout_width="wrap_content"
+-                android:layout_height="24dp"
+-                android:layout_marginEnd="8dp"
+-                android:background="?attr/selectableItemBackgroundBorderless"
+-                android:gravity="center"
+-                android:paddingStart="4dp"
+-                android:paddingEnd="4dp"
+-                android:singleLine="true"
+-                android:text="@string/portal_bind_button"
+-                android:textColor="@color/white"
+-                android:textSize="11sp" />
+ 
+             <ImageView
+                 android:id="@+id/history"
+@@ -158,6 +143,24 @@
+             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+             tools:listitem="@layout/adapter_type" />
+ 
++        <!-- 0072: 专页源移到分类导航下方，遥控器/触摸更易选中 -->
++        <TextView
++            android:id="@+id/portalSite"
++            android:layout_width="wrap_content"
++            android:layout_height="28dp"
++            android:layout_gravity="end"
++            android:layout_marginStart="16dp"
++            android:layout_marginEnd="16dp"
++            android:layout_marginBottom="4dp"
++            android:background="@drawable/selector_item_round"
++            android:gravity="center"
++            android:paddingStart="10dp"
++            android:paddingEnd="10dp"
++            android:singleLine="true"
++            android:text="@string/portal_bind_button"
++            android:textColor="@color/white"
++            android:textSize="12sp" />
++
+     </com.google.android.material.appbar.AppBarLayout>
+ 
+     <com.fongmi.android.tv.ui.custom.CustomViewPager
+diff --git a/app/src/leanback/res/layout/activity_home.xml b/app/src/leanback/res/layout/activity_home.xml
+index 703c7e1..2589dba 100644
+--- a/app/src/leanback/res/layout/activity_home.xml
++++ b/app/src/leanback/res/layout/activity_home.xml
+@@ -70,19 +70,6 @@
+             android:layout_height="wrap_content"
+             android:layout_weight="1"
+             android:orientation="vertical">
+-            <!-- 0071: 在首页把当前站点设为短剧 / 音乐 / 动漫站点 -->
+-            <TextView
+-                android:id="@+id/portalSite"
+-                android:layout_width="wrap_content"
+-                android:layout_height="wrap_content"
+-                android:layout_gravity="right|center_vertical"
+-                android:background="@drawable/selector_item"
+-                android:focusable="true"
+-                android:padding="4dp"
+-                android:text="@string/portal_bind_button"
+-                android:textColor="@color/white"
+-                android:textSize="12sp" />
+-
+             <TextView
+                 android:id="@+id/clock"
+                 android:layout_width="wrap_content"
+@@ -135,6 +122,25 @@
+             app:focusOutEnd="true"
+             app:focusOutFront="true" />
+ 
++        <!-- 0072: 专页源移到分类导航下方，遥控器从分类栏向下即可聚焦 -->
++        <TextView
++            android:id="@+id/portalSite"
++            android:layout_width="wrap_content"
++            android:layout_height="36dp"
++            android:layout_gravity="end"
++            android:layout_marginStart="24dp"
++            android:layout_marginEnd="24dp"
++            android:layout_marginBottom="8dp"
++            android:background="@drawable/selector_item"
++            android:focusable="true"
++            android:gravity="center"
++            android:paddingStart="12dp"
++            android:paddingEnd="12dp"
++            android:singleLine="true"
++            android:text="@string/portal_bind_button"
++            android:textColor="@color/white"
++            android:textSize="14sp" />
++
+         <com.fongmi.android.tv.ui.custom.CustomViewPager
+             android:id="@+id/pager"
+             android:layout_width="match_parent"
+-- 
+2.55.0.windows.3

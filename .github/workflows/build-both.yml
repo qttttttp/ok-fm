@@ -1,7 +1,7 @@
 name: Build OK影视 Android 4.4 (KitKat)
 
 # 以 okcaptain/TV（OK影视，版本 2.5.8，versionCode 258）为上游，
-# 现场拉取固定提交并应用 patches/kitkat 下的 70 个补丁（0001-0003 Android 4.4 兼容；
+# 现场拉取固定提交并应用 patches/kitkat 下的 71 个补丁（0001-0003 Android 4.4 兼容；
 # 0004 去掉应用自更新并修复电视版选择本地接口/文件，适配 Android 17 分区存储；
 # 0005 修复电视版鼠标/飞鼠/触摸屏点击按钮需点两次的问题；
 # 0006 修复电视版列表触摸滑动松手后回弹到原焦点位置的问题；
@@ -873,6 +873,16 @@ jobs:
           done
           ! grep -q 'musicSiteText' app/src/leanback/res/layout/activity_setting_custom.xml || { echo "!! 0071 电视端设置仍保留旧固定源添加入口"; exit 1; }
           ! grep -q 'dramaSiteText' app/src/mobile/res/layout/fragment_setting_custom.xml || { echo "!! 0071 手机端设置仍保留旧固定源添加入口"; exit 1; }
+          # 0072: 首页站点重启记忆 + 专页源返回主页清除
+          grep -q 'private String getHomePrefKey()' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0072 VodConfig 缺少首页站点独立偏好键"; exit 1; }
+          grep -q 'public String getSavedHomeKey()' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0072 VodConfig 缺少记住首页站点 key"; exit 1; }
+          grep -q 'Prefers.put(getHomePrefKey(), home.getKey());' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0072 VodConfig 未持久化首页站点"; exit 1; }
+          grep -q 'String savedKey = getSavedHomeKey();' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0072 VodConfig 启动未读回记住的首页站点"; exit 1; }
+          grep -q 'public void clearPortalHome()' app/src/main/java/com/fongmi/android/tv/api/config/VodConfig.java || { echo "!! 0072 VodConfig 缺少清除专页源方法"; exit 1; }
+          grep -q 'VodConfig.get().clearPortalHome();' app/src/mobile/java/com/fongmi/android/tv/ui/activity/MainActivity.java || { echo "!! 0072 手机端主页未清除专页源"; exit 1; }
+          grep -q 'VodConfig.get().clearPortalHome();' app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java || { echo "!! 0072 电视端主页未清除专页源"; exit 1; }
+          grep -q '专页源移到分类导航下方' app/src/mobile/res/layout/fragment_vod.xml || { echo "!! 0072 手机端专页源未移到分类导航下方"; exit 1; }
+          grep -q '专页源移到分类导航下方' app/src/leanback/res/layout/activity_home.xml || { echo "!! 0072 电视端专页源未移到分类导航下方"; exit 1; }
           echo "结构校验通过"
 
       # ---------- 2. JDK ----------
@@ -1319,7 +1329,8 @@ jobs:
           - 0069：首页源返回空推荐列表时兜底切换可用源（豆瓣 frodo API 已强制签名，优先选 list 非空的源）。
           - 0070：首页兜底同步标题栏并加来源小字「已从 X 自动跳转至 Y」，兜底优先选 list 与 types 同源的源、保留候选不丢弃。
           - 0071：首页站点记忆修复（`VodConfig` 分离持久化 `home` 与临时兜底/固定页源），首页「专页源」一键把当前站点设为短剧/音乐/动漫站点并新增 `AnimeActivity`。
-          - 本仓库 `patches/kitkat/0001…0071` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
+          - 0072：首页站点重启记忆（按接口地址隔离的独立 Prefers 持久化与读回），返回普通首页时清除专页源固定页源，两端「专页源」入口移到分类导航下方。
+          - 本仓库 `patches/kitkat/0001…0072` 为对上游的完整改动，工作流每次从上游固定提交拉取源码并应用补丁后构建，可完全复现
           MD
           } > notes.md
 
